@@ -208,7 +208,11 @@ model_list:
 
   - model_name: sabiroute-nvidia
     litellm_params:
-      model: nvidia_nim/meta/llama3-70b-instruct
+      # meta/llama3-70b-instruct was retired by NIM and 404s on every call.
+      # Verified 2026-11-27: this key reaches 30 NIM models; the nemotron-3
+      # models below all return a real completion through the gateway.
+      model: nvidia_nim/nvidia/nemotron-3.5-bolt-e4b
+      api_base: https://integrate.api.nvidia.com/v1
       api_key: os.environ/NVIDIA_NIM_API_KEY
       num_retries: 1
     capabilities: *unverified_capabilities
@@ -232,7 +236,10 @@ model_list:
 
   - model_name: sabiroute-pollinations
     litellm_params:
-      model: openai/gpt-6-luna
+      # The gateway rejects "gpt-6-luna" with Invalid model or alias. Pollinations
+      # exposes its default model as the bare name "openai". Verified 2026-11-27:
+      # openai/openai against this base returns a real completion.
+      model: openai/openai
       api_base: https://gen.pollinations.ai/v1
       api_key: os.environ/POLLINATION_API_KEY
       num_retries: 1
