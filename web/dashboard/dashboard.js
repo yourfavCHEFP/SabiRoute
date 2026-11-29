@@ -2,7 +2,7 @@
    SabiRoute Console - v3
    Vanilla IIFE. No framework, no build step, no external asset.
    DOM is built with createElement/textContent only.
-   Strictly read-only: GET against the five admin endpoints.
+   Read-only except the two explicit gateway lifecycle calls.
    ============================================================ */
 (function () {
   "use strict";
@@ -16,7 +16,9 @@
     metrics: "/admin/metrics",
     latency: "/admin/latency",
     errors: "/admin/errors",
-    usage: "/admin/usage"
+    usage: "/admin/usage",
+    recent: "/admin/requests/recent",
+    caps: "/admin/gateway/capabilities"
   };
 
   var VIEWS = [
@@ -204,9 +206,48 @@
     data: null,
     error: null,
     keyRejected: false,
+    // {restart, shutdown, reason} from /admin/gateway/capabilities, which
+    // evaluates all three lifecycle gates server-side. null until the first
+    // poll lands, and null again if that call itself failed.
+    caps: null,
     updatedAt: null,
-    filter: ""
+    filter: "",
+    // Topology selection is local and cheap. Only `filter` touches the table.
+    sel: "",
+    hover: "",
+    // Successes observed in the *previous* health snapshot, per route. The
+    // health payload is cumulative, so "ok this poll" is a difference between
+    // two real measurements and never an invented number. On the first poll
+    // there is no previous sample, so the delta is unknown (null) and the
+    // spoke gets no packet.
+    okPrev: {},
+    okNow: {},
+    qsModel: "",
+    lastReqTs: null,
+    reqFresh: false,
+    // Lifecycle reconnect state. A failed reconnect is remembered so the
+    // banner can say so instead of spinning forever.
+    reconnecting: false,
+    reconnectFailed: false,
+    reconnectBanner: "",
+    reconnectUntil: 0
   };
+
+  // Cumulative-success deltas, recomputed once per successful poll.
+  function updateOkDeltas() {
+    var deps = deployments(), next = {}, delta = {};
+    for (var i = 0; i < deps.length; i++) {
+      var name = String(pick(deps[i], ["route", "model", "model_name", "name", "key"]) || "");
+      if (!name) { continue; }
+      var total = num(pick(deps[i], ["total_successes", "successes"]));
+      next[name] = total;
+      if (total === null) { delta[name] = null; continue; }
+      var prev = state.okPrev[name];
+      delta[name] = (typeof prev === "number") ? Math.max(0, total - prev) : null;
+    }
+    state.okPrev = next;
+    state.okNow = delta;
+  }
 
   var railEl = document.getElementById("rail");
   var stageEl = document.getElementById("stage");
@@ -229,7 +270,7 @@
     mark.appendChild(icon("shield", 18));
     var btext = el("div", "brand-text");
     btext.appendChild(el("div", "brand-name", "SabiRoute"));
-    btext.appendChild(el("div", "brand-ver", "CONSOLE · READ-ONLY"));
+    btext.appendChild(el("div", "brand-ver", "CONSOLE · READ-ONLY EXCEPT LIFECYCLE"));
     brand.appendChild(mark);
     brand.appendChild(btext);
     railEl.appendChild(brand);
@@ -307,8 +348,46 @@
     });
     actions.appendChild(refresh);
     actions.appendChild(forget);
+
+    // Two quiet text buttons, below the live chip, per spec 5.4.
+    actions.appendChild(lifecycleButton("restart", state.caps));
+    actions.appendChild(lifecycleButton("shutdown", state.caps));
+
+    // The reason is rendered, not just put in a title attribute: a disabled
+    // button takes no pointer events, so a tooltip on it is unreachable.
+    if (state.caps && state.caps.reason &&
+        (state.caps.restart === false || state.caps.shutdown === false)) {
+      var why = el("p", "rail-note", state.caps.reason);
+      why.id = "lifecycle-why";
+      actions.appendChild(why);
+    }
+
     foot.appendChild(actions);
     railEl.appendChild(foot);
+  }
+
+  /* One lifecycle button, disabled with a stated reason when the server says
+     the action would be refused. `/admin/gateway/capabilities` evaluates all
+     three gates and returns `reason` naming the caller's own observed source,
+     so a refused operator learns what to add instead of getting a bare 403.
+
+     `caps` is null until the first poll lands, and stays null when that call
+     itself failed. In that case the button stays ENABLED and the server
+     remains the authority: guessing "disabled" would strand an operator whose
+     gate is actually open, which is worse than a 403 they can read. */
+  function lifecycleButton(action, caps) {
+    var btn = el("button", "btn quiet", action === "restart" ? "Restart" : "Shut down");
+    btn.type = "button";
+    if (caps && caps[action] === false) {
+      btn.disabled = true;
+      btn.classList.add("is-gated");
+      // Points at the single reason paragraph renderRail appends after both
+      // buttons, so either control announces the same explanation.
+      btn.setAttribute("aria-describedby", "lifecycle-why");
+    } else {
+      btn.addEventListener("click", function () { confirmLifecycle(action); });
+    }
+    return btn;
   }
 
   function railStat(label, value) {
@@ -356,6 +435,8 @@
   function renderStage() {
     clear(stageEl);
     stageEl.appendChild(buildTopbar());
+    var banner = buildReconnectBanner();
+    if (banner) { stageEl.appendChild(banner); }
     stageEl.appendChild(buildVerdict());
 
     if (state.view === "overview") { renderOverview(); }
@@ -365,7 +446,6 @@
     else { renderTokens(); }
 
     stageEl.appendChild(buildFoot());
-    armTopology();
   }
 
   function buildTopbar() {
@@ -373,7 +453,7 @@
     var left = el("div");
     var view = VIEWS.filter(function (v) { return v.id === state.view; })[0] || VIEWS[0];
     left.appendChild(el("h1", "page-title", view.title));
-    left.appendChild(el("div", "page-sub", view.sub + " · nothing on this page changes gateway state"));
+    left.appendChild(el("div", "page-sub", view.sub + " · read-only except the two lifecycle actions"));
     bar.appendChild(left);
 
     var right = el("div", "topbar-right");
@@ -431,13 +511,21 @@
   }
 
   function renderOverview() {
+    // Spec section 1 order: hero/triad, quick start beside recent requests,
+    // then the map (the map is the summary, the table is the detail).
     stageEl.appendChild(buildStats());
+    var two = el("div", "home-row two");
+    two.appendChild(buildQuickStart());
+    two.appendChild(buildRecentRequests());
+    stageEl.appendChild(two);
     stageEl.appendChild(buildTopologyPanel());
+    stageEl.appendChild(buildDeployCards());
     stageEl.appendChild(buildTopRoutesPanel());
     var split = el("div", "split");
     split.appendChild(buildErrorsPanel());
     split.appendChild(buildTokensPanel());
     stageEl.appendChild(split);
+    stageEl.appendChild(buildPipelineStrip());
   }
 
   function buildStats() {
@@ -480,63 +568,100 @@
     return t;
   }
 
-  function buildTopologyPanel() {
-    var panel = el("section", "panel");
-    var head = el("div", "panel-head");
-    var left = el("div");
-    left.appendChild(el("h2", "panel-title", "Provider topology"));
-    var deps = deployments(), up = 0;
-    for (var i = 0; i < deps.length; i++) { if (stateOf(deps[i]).tone === "up") { up++; } }
-    left.appendChild(el("div", "panel-sub", up + " active · " + (deps.length - up) + " not active"));
-    head.appendChild(left);
+  /* ---------- Obsidian provider topology ----------
+     Built to console-v4.1-spec.md section 2 as amended by the 2026-11-28
+     design review (fixes 1-5):
+       - role="group", never role="img": role="img" flattens every tabindex
+         child and would make A15 unpassable on its own.
+       - state lives on a shape channel first, colour second, so the map
+         survives greyscale and red-green colour blindness.
+       - motion is gated on the poll delta, never on a windowed total, so
+         "stop the traffic, the map goes still" is literally true (A14).
+       - select is local and cheap; only the explicit filter control touches
+         the table.
+       - route names come from /admin/health verbatim. Nothing is invented.
+     ---------- */
+  var TOPO = { w: 1200, h: 560, cx: 600, cy: 300, rx: 419, ry: 240 };
+  var TOPO_NARROW = "(max-width: 900px)";
 
-    var legend = el("div", "legend");
-    legend.appendChild(legendItem("up", "Active"));
-    legend.appendChild(legendItem("warn", "Held"));
-    legend.appendChild(legendItem("bad", "Error"));
-    legend.appendChild(legendItem("unknown", "Unknown"));
-    head.appendChild(legend);
-    panel.appendChild(head);
-
-    var body = el("div", "panel-body flush");
-    var topo = el("div", "topology");
-    topo.id = "topology";
-
-    var ambient = document.createElement("canvas");
-    ambient.className = "ambient";
-    ambient.setAttribute("aria-hidden", "true");
-    topo.appendChild(ambient);
-
-    var layer = document.createElement("canvas");
-    layer.className = "layer";
-    layer.setAttribute("role", "img");
-    layer.setAttribute("aria-label", "Deployment topology: SabiRoute hub and its provider deployments");
-    topo.appendChild(layer);
-
-    if (!deps.length) {
-      var empty = el("div", "topology-empty");
-      var ei = el("span", "te-ico");
-      ei.appendChild(icon("hub", 22));
-      empty.appendChild(ei);
-      empty.appendChild(el("div", "te-title", "No provider telemetry yet"));
-      empty.appendChild(el("div", "te-sub",
-        "The hub is shown alone. Provider nodes appear as soon as /admin/health reports a deployment."));
-      topo.appendChild(empty);
-    }
-
-    body.appendChild(topo);
-    panel.appendChild(body);
-    return panel;
+  function spokePoint(i, count) {
+    var ang = (i * (360 / count) - 90) * Math.PI / 180;
+    return { x: TOPO.cx + TOPO.rx * Math.cos(ang), y: TOPO.cy + TOPO.ry * Math.sin(ang) };
   }
 
-  function legendItem(kind, label) {
-    var s = el("span", "legend-item");
-    s.appendChild(el("span", "legend-dot " + kind));
+  // Two letters from the PROVIDER word, not the namespace prefix. Using the
+  // first two words made every sabiroute-* route read "S" + first letter, so
+  // cerebras, cloudflare and cohere all rendered "SC", openai and openrouter
+  // both "SO", gemini and groq both "SG" - nine distinct glyphs for fourteen
+  // routes, which is why the topology looked like five unnamed providers.
+  // Taking the provider word's first two letters gives 14 unique glyphs.
+  function glyphOf(name) {
+    var parts = String(name).split(/[^A-Za-z0-9]+/), words = [];
+    for (var i = 0; i < parts.length; i++) { if (parts[i]) { words.push(parts[i]); } }
+    if (!words.length) { return "?"; }
+    var provider = words[words.length - 1];
+    // openai and openrouter both abbreviate to "OP". Strip a leading "open"
+    // first so they become AI and RO. This is the only collision left after
+    // taking the provider word rather than the namespace prefix.
+    if (/^open/i.test(provider) && provider.length > 5) {
+      provider = provider.slice(4);
+    }
+    if (provider.length >= 2) { return provider.slice(0, 2).toUpperCase(); }
+    if (words.length >= 2) { return (words[0].charAt(0) + provider.charAt(0)).toUpperCase(); }
+    return provider.toUpperCase();
+  }
+
+  // The route name as a reader says it, without the namespace prefix.
+  function routeLabel(name) {
+    return String(name).replace(/^sabiroute-/, "");
+  }
+
+  function toneClass(tone) {
+    if (tone === "up") { return "up"; }
+    if (tone === "warn") { return "held"; }
+    if (tone === "bad") { return "down"; }
+    return "unknown";
+  }
+  function stateWord(cls) {
+    if (cls === "up") { return "up"; }
+    if (cls === "held") { return "held in cooldown"; }
+    if (cls === "down") { return "down"; }
+    return "unknown";
+  }
+
+  function svgEl(tag, attrs) {
+    var n = document.createElementNS(SVGNS, tag);
+    if (attrs) {
+      for (var k in attrs) {
+        if (Object.prototype.hasOwnProperty.call(attrs, k)) { n.setAttribute(k, String(attrs[k])); }
+      }
+    }
+    return n;
+  }
+
+  function swatch(kind, label) {
+    var s = el("span");
+    s.appendChild(el("i", "sw " + kind));
     s.appendChild(el("span", null, label));
     return s;
   }
 
-  function routeRecords() {
+  function avgOf(rec) { return num(pick(rec, ["average_ms", "avg_ms", "mean_ms"])); }
+  function lastOf(rec) { return num(pick(rec, ["last_ms", "last", "latest_ms"])); }
+  function okOf(rec) { return num(pick(rec, ["total_successes", "successes"])); }
+  function failOf(rec) { return num(pick(rec, ["total_failures", "failures"])); }
+
+  function topoAriaLabel(name, rec, cls) {
+    var bits = [name, stateWord(cls)];
+    var avg = avgOf(rec);
+    bits.push(avg === null ? "no latency sample" : Math.round(avg) + " milliseconds average");
+    var s = holdSeconds(rec);
+    if (num(s) !== null) { bits.push(Math.round(num(s)) + " seconds cooldown remaining"); }
+    return bits.join(", ");
+  }
+
+  /* ---------- routes shared by the map, the table and the chips ---------- */
+  function mergedRoutes() {
     var deps = deployments(), lat = latencyRows(), byRoute = {};
     for (var i = 0; i < lat.length; i++) {
       var name = pick(lat[i], ["route", "model", "model_name", "name", "key"]);
@@ -555,11 +680,501 @@
     if (!out.length && lat.length) {
       for (var j = 0; j < lat.length; j++) { out.push(lat[j]); }
     }
+    out.sort(function (a, b) {
+      return String(a.route).localeCompare(String(b.route));
+    });
+    return out;
+  }
+
+  function routeRecords() {
+    var out = mergedRoutes();
     var q = state.filter.trim().toLowerCase();
     if (q) {
       out = out.filter(function (r) { return String(r.route).toLowerCase().indexOf(q) !== -1; });
     }
     return out;
+  }
+
+  /* ---------- topology panel ---------- */
+  function buildTopologyPanel() {
+    var panel = el("section", "panel");
+    var head = el("div", "panel-head");
+    var left = el("div");
+    left.appendChild(el("h2", "panel-title", "Provider topology"));
+
+    var routes = mergedRoutes(), up = 0;
+    for (var i = 0; i < routes.length; i++) { if (stateOf(routes[i]).tone === "up") { up++; } }
+    left.appendChild(el("div", "panel-sub", routes.length
+      ? up + " up · " + (routes.length - up) + " not up · names read from /admin/health"
+      : "No deployments reporting. The hub is shown alone."));
+    head.appendChild(left);
+
+    var side = el("div", "panel-head-side");
+    var lg = el("div", "topo-legend");
+    lg.appendChild(swatch("up", "up"));
+    lg.appendChild(swatch("held", "held"));
+    lg.appendChild(swatch("down", "down"));
+    lg.appendChild(swatch("unknown", "unknown"));
+    side.appendChild(lg);
+    head.appendChild(side);
+    panel.appendChild(head);
+
+    var body = el("div", "panel-body flush");
+    var wrap = el("div", "topo-wrap");
+    var narrow = window.matchMedia(TOPO_NARROW).matches;
+    wrap.appendChild(narrow ? buildTopoSpine(routes) : buildTopoSvg(routes));
+    body.appendChild(wrap);
+    body.appendChild(buildTopoStrip(routes));
+    panel.appendChild(body);
+    return panel;
+  }
+
+  function buildTopoSvg(routes) {
+    var svg = svgEl("svg", {
+      viewBox: "0 0 " + TOPO.w + " " + TOPO.h,
+      preserveAspectRatio: "xMidYMid meet",
+      "class": "topo-svg",
+      role: "group",
+      "aria-label": "Provider topology: " + routes.length +
+        " routes around the SabiRoute hub. Press Tab to move between routes."
+    });
+
+    var count = routes.length;
+    var gSpokes = svgEl("g"), gRate = svgEl("g");
+    var gAmbient = svgEl("g"), gPulse = svgEl("g"), gNodes = svgEl("g");
+
+    travelUsed = 0;  // one render, one budget, so a burst cannot exceed the cap
+    for (var i = 0; i < count; i++) {
+      var rec = routes[i], name = String(rec.route);
+      var cls = toneClass(stateOf(rec).tone);
+      var p = spokePoint(i, count);
+      var d = "M" + TOPO.cx + " " + TOPO.cy + " L" + p.x.toFixed(1) + " " + p.y.toFixed(1);
+
+      // Persistence: while the last poll saw a delta, the spoke keeps a faint
+      // glow until the next poll replaces it. A 0.5s event followed by 14.5s
+      // of stillness is what reads as a dead map.
+      var glowed = typeof state.okNow[name] === "number" && state.okNow[name] > 0;
+      var line = svgEl("path", {
+        id: "spoke-" + i,
+        "class": "spoke " + cls + (glowed ? " spoke-glow" : ""),
+        d: d
+      });
+      gSpokes.appendChild(line);
+      gRate.appendChild(rateTick(p, rec, cls));
+      gAmbient.appendChild(ambientPulse(p, cls, i));
+      gPulse.appendChild(pollPulse(p, d, name, cls));
+      gNodes.appendChild(buildTopoNode(rec, name, cls, p, line));
+    }
+
+    var hub = svgEl("g", {
+      "class": "hub-hit",
+      role: "button",
+      tabindex: "0",
+      "aria-label": "SabiRoute hub. Clear the selected route."
+    });
+    hub.appendChild(svgEl("circle", { "class": "hub-ring o", cx: TOPO.cx, cy: TOPO.cy, r: 74 }));
+    hub.appendChild(svgEl("circle", { "class": "hub-core", cx: TOPO.cx, cy: TOPO.cy, r: 54 }));
+    var hubRing = svgEl("circle", { "class": "hub-ring", cx: TOPO.cx, cy: TOPO.cy, r: 54 });
+    hub.appendChild(hubRing);
+    // Hub breath: scales with the aggregate delta of this poll, bounded to
+    // 0.4-0.8s, fires once and freezes. Causal, so it must stop with traffic.
+    var agg = 0;
+    for (var ak in state.okNow) {
+      if (typeof state.okNow[ak] === "number") { agg += state.okNow[ak]; }
+    }
+    if (agg > 0) {
+      hubRing.appendChild(svgEl("animate", {
+        attributeName: "opacity",
+        values: "0.2;0.7;0.2",
+        dur: (0.4 + Math.min(agg, 40) / 100).toFixed(2) + "s",
+        fill: "freeze"
+      }));
+    }
+    var ht = svgEl("text", { "class": "hub-t", x: TOPO.cx, y: TOPO.cy - 3 });
+    ht.textContent = "SABIROUTE";
+    var hs = svgEl("text", { "class": "hub-s", x: TOPO.cx, y: TOPO.cy + 12 });
+    hs.textContent = count + " routes";
+    hub.appendChild(ht);
+    hub.appendChild(hs);
+    hub.addEventListener("click", function () { selectTopo(""); });
+    hub.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectTopo(""); }
+    });
+
+    svg.appendChild(gSpokes);
+    svg.appendChild(gAmbient);
+    svg.appendChild(gRate);
+    svg.appendChild(gPulse);
+    svg.appendChild(gNodes);
+    svg.appendChild(hub);
+    return svg;
+  }
+
+  /* Narrow screens get a vertical spine at fixed pixel sizes. The same state
+     language and the same selection behaviour, so it stays one component. */
+  function buildTopoSpine(routes) {
+    var svg = svgEl("svg", {
+      viewBox: "0 0 360 " + (80 + routes.length * 44 + 16),
+      preserveAspectRatio: "xMinYMin meet",
+      "class": "topo-svg topo-spine",
+      role: "group",
+      "aria-label": "Provider topology as a vertical spine: " + routes.length +
+        " routes below the SabiRoute hub."
+    });
+    var rail = svgEl("path", {
+      "class": "spine-rail",
+      d: "M40 80 L40 " + (72 + routes.length * 44)
+    });
+    svg.appendChild(rail);
+
+    svg.appendChild(svgEl("circle", { "class": "hub-core", cx: 40, cy: 40, r: 26 }));
+    var t = svgEl("text", { "class": "hub-s", x: 40, y: 43 });
+    t.textContent = "SR";
+    svg.appendChild(t);
+
+    for (var i = 0; i < routes.length; i++) {
+      var rec = routes[i], name = String(rec.route);
+      var cls = toneClass(stateOf(rec).tone);
+      var y = 80 + i * 44;
+      var g = svgEl("g", {
+        "class": "spine-row node " + cls + (state.sel === name ? " sel" : ""),
+        role: "button",
+        tabindex: "0",
+        "aria-label": topoAriaLabel(name, rec, cls)
+      });
+      g.appendChild(svgEl("rect", { x: 22, y: y - 17, width: 34, height: 34, rx: 9 }));
+      var gl = svgEl("text", { x: 39, y: y + 3.5 });
+      gl.textContent = glyphOf(name);
+      g.appendChild(gl);
+      g.appendChild(stateMark(72, y, cls));
+      var nm = svgEl("text", { "class": "spine-name", x: 84, y: y + 3.5 });
+      nm.textContent = name;
+      g.appendChild(nm);
+      attachTopoInput(g, name, null);
+      svg.appendChild(g);
+    }
+    return svg;
+  }
+
+  function rateTick(p, rec, cls) {
+    /* Rate as a static, honest mark: a tick whose length steps by order of
+       magnitude of observed successes. It never moves, so it can never be
+       mistaken for activity, and it survives grayscale and reduced motion. */
+    var ok = okOf(rec);
+    if (ok === null || ok <= 0) { return svgEl("g"); }
+    var len = ok >= 100 ? 4 : ok >= 10 ? 3 : 2;
+    var t = 0.62;
+    var x = TOPO.cx + (p.x - TOPO.cx) * t;
+    var y = TOPO.cy + (p.y - TOPO.cy) * t;
+    var dx = p.x - TOPO.cx, dy = p.y - TOPO.cy;
+    var m = Math.sqrt(dx * dx + dy * dy) || 1;
+    var nx = -dy / m * len, ny = dx / m * len;
+    return svgEl("line", {
+      "class": "rate " + cls,
+      x1: (x - nx).toFixed(1), y1: (y - ny).toFixed(1),
+      x2: (x + nx).toFixed(1), y2: (y + ny).toFixed(1)
+    });
+  }
+
+  var TRAVEL_PER_ROUTE = 3, TRAVEL_TOTAL = 12, travelUsed = 0;
+
+  // RR-8/RR-9: a background tab must do no work. CSS animation is paused via
+  // the is-hidden class on <html>; spawns are refused outright below, so no
+  // element is created that would then need pausing.
+  document.addEventListener("visibilitychange", function () {
+    document.documentElement.classList.toggle("is-hidden", document.hidden === true);
+  });
+
+  function pollPulse(p, d, name, cls) {
+    /* A dash travelling provider -> hub, one per observed success, capped so a
+       burst cannot strobe. Direction is the meaning: a request completed since
+       the last poll, not a flash at a fixed radius. The dash is drawn on a
+       reversed path (provider -> hub) so 100 -> 0 always reads as travel
+       inward, whatever order the spoke itself was built in. */
+    var delta = state.okNow[name];
+    if (document.hidden === true) { return svgEl("g"); }  // hidden tab: no spawns
+    /* Reduced motion: same rule as ambientPulse below - SMIL ignores CSS, so the
+       element must never be created rather than hidden. Relying on a CSS
+       display:none belt would leave a running <animate> on an invisible path,
+       and would make the behaviour unprovable without media emulation. */
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      return svgEl("g");
+    }
+    if (typeof delta !== "number" || delta <= 0 || cls !== "up") { return svgEl("g"); }
+    var g = svgEl("g", { "class": "travel" });
+    var inward = "M" + p.x.toFixed(1) + " " + p.y.toFixed(1) + " L" + TOPO.cx + " " + TOPO.cy;
+    var want = Math.min(delta, TRAVEL_PER_ROUTE);
+    for (var i = 0; i < want && travelUsed < TRAVEL_TOTAL; i++) {
+      travelUsed += 1;
+      var seg = svgEl("path", {
+        "class": "pulse pulse-travel",
+        d: inward,
+        pathLength: "100",
+        "stroke-dasharray": "10 90",
+        "stroke-dashoffset": "100"
+      });
+      seg.appendChild(svgEl("animate", {
+        attributeName: "stroke-dashoffset", from: "100", to: "0",
+        dur: "0.5s", begin: (i * 0.08).toFixed(2) + "s", fill: "freeze"
+      }));
+      g.appendChild(seg);
+    }
+    return g;
+  }
+
+  function ambientPulse(p, cls, idx) {
+    /* Ambient layer: one slow dash that keeps travelling while the route is
+       healthy, so the map never sits motionless between polls. It encodes
+       HEALTH, not traffic. It is a separate class (.pulse-ambient) from the
+       traffic dash (.pulse-travel), so stopping a route's traffic still
+       empties the traffic layer and A14 keeps passing on its own selector.
+       Suppressed entirely under reduced motion: SMIL cannot be paused by CSS,
+       so the element must never be created rather than hidden. */
+    if (document.hidden === true) { return svgEl("g"); }
+    if (cls !== "up") { return svgEl("g"); }
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      return svgEl("g");
+    }
+    var g = svgEl("g", { "class": "travel-ambient" });
+    var inward = "M" + p.x.toFixed(1) + " " + p.y.toFixed(1) + " L" + TOPO.cx + " " + TOPO.cy;
+    var seg = svgEl("path", {
+      "class": "pulse pulse-ambient",
+      d: inward,
+      pathLength: "100",
+      "stroke-dasharray": "9 91",
+      "stroke-dashoffset": "100"
+    });
+    seg.appendChild(svgEl("animate", {
+      attributeName: "stroke-dashoffset", from: "100", to: "0",
+      dur: "3.2s", repeatCount: "indefinite",
+      // Stagger by node index so fourteen dashes never march in lockstep.
+      begin: (idx * 0.23).toFixed(2) + "s", fill: "freeze"
+    }));
+    g.appendChild(seg);
+    return g;
+  }
+
+  function stateMark(cx, cy, cls) {
+    /* The primary state channel. Four shapes, distinguishable at 21px and in
+       greyscale: filled circle (up), quarter ring (held), bar (down),
+       hollow circle (unknown). */
+    var g = svgEl("g", { "class": "mark " + cls, transform: "translate(" + cx + " " + cy + ")" });
+    if (cls === "up") {
+      g.appendChild(svgEl("circle", { r: 3.4, "class": "mk-fill" }));
+    } else if (cls === "unknown") {
+      g.appendChild(svgEl("circle", { r: 3.4, "class": "mk-hollow" }));
+    } else if (cls === "held") {
+      g.appendChild(svgEl("path", { "class": "mk-arc", d: "M0 -5 A5 5 0 0 1 5 0" }));
+      g.appendChild(svgEl("path", { "class": "mk-arc", d: "M0 5 A5 5 0 0 1 -5 0" }));
+    } else {
+      g.appendChild(svgEl("path", { "class": "mk-bar", d: "M-4 -4 L4 4" }));
+      g.appendChild(svgEl("path", { "class": "mk-bar", d: "M4 -4 L-4 4" }));
+    }
+    return g;
+  }
+
+  function buildTopoNode(rec, name, cls, p, line) {
+    var selected = state.sel === name;
+    var g = svgEl("g", {
+      "class": "node " + cls + (selected ? " sel" : ""),
+      tabindex: "0",
+      role: "button",
+      "aria-label": topoAriaLabel(name, rec, cls)
+    });
+    // Perspective cue: the lower half reads nearer. The node is never
+    // larger than the hub.
+    g.style.setProperty("--ns", p.y < TOPO.cy ? "0.94" : "1");
+
+    g.appendChild(svgEl("rect", {
+      x: (p.x - 22).toFixed(1), y: (p.y - 22).toFixed(1),
+      width: 44, height: 44, rx: 12
+    }));
+
+    var glyph = svgEl("text", { x: p.x.toFixed(1), y: (p.y + 3.5).toFixed(1) });
+    glyph.textContent = glyphOf(name);
+    g.appendChild(glyph);
+
+    // Every route carries its name, not just the two-letter glyph. Placed
+    // radially outside the node so it never sits under the shape, and
+    // anchored by side so the left and right arcs read outward, not across
+    // the hub. Previously the name existed only in the hover tooltip and the
+    // aria-label, so an unnamed map was the default view.
+    var _ldx = p.x - TOPO.cx, _ldy = p.y - TOPO.cy;
+    var _llen = Math.sqrt(_ldx * _ldx + _ldy * _ldy) || 1;
+    var _lx = p.x + (_ldx / _llen) * 38;
+    var _ly = p.y + (_ldy / _llen) * 26;
+    var _anchor = _lx < TOPO.cx - 70 ? "end"
+      : (Math.abs(_lx - TOPO.cx) < 70 ? "middle" : "start");
+    var label = svgEl("text", {
+      "class": "node-label",
+      x: _lx.toFixed(1),
+      y: (_ly + 3).toFixed(1)
+    });
+    label.textContent = routeLabel(name);
+    // Anchor through the CSSOM, not a style attribute. A style attribute set
+    // with setAttribute on this SVG text did not parse into CSSOM here, so
+    // the declaration was silently ignored and .node text's text-anchor:
+    // middle centred every label on its own node — the left and right arcs
+    // read inward instead of outward. Assigning the property applies.
+    // Statics live in the .node .node-label rule in the stylesheet.
+    label.style.textAnchor = _anchor;
+    g.appendChild(label);
+
+    g.appendChild(stateMark(p.x + 15, p.y - 15, cls));
+
+    var secs = holdSeconds(rec);
+    if (cls === "held" && num(secs) !== null) {
+      var n = Math.max(0, Math.round(num(secs)));
+      var r = 26, c = 2 * Math.PI * r;
+      var arc = svgEl("circle", {
+        "class": "arc", cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: r,
+        "stroke-dasharray": c.toFixed(1), "stroke-dashoffset": "0",
+        transform: "rotate(-90 " + p.x.toFixed(1) + " " + p.y.toFixed(1) + ")"
+      });
+      arc.appendChild(svgEl("animate", {
+        attributeName: "stroke-dashoffset", from: "0", to: c.toFixed(1),
+        dur: "1s", repeatCount: "indefinite", calcMode: "linear"
+      }));
+      g.appendChild(arc);
+      var rem = svgEl("text", { "class": "arc-num", x: p.x.toFixed(1), y: (p.y + 40).toFixed(1) });
+      rem.textContent = n + "s";
+      g.appendChild(rem);
+    }
+
+    if (selected) {
+      var cap = svgEl("text", {
+        "class": "pin-cap", x: p.x.toFixed(1),
+        y: (p.y + (p.y > TOPO.cy ? 54 : -30)).toFixed(1)
+      });
+      cap.textContent = "SELECTED";
+      g.appendChild(cap);
+    }
+
+    attachTopoInput(g, name, line);
+    return g;
+  }
+
+  function attachTopoInput(g, name, line) {
+    function hot(on) {
+      if (line) {
+        if (on) { line.classList.add("hot"); } else { line.classList.remove("hot"); }
+      }
+      if (!state.sel) {
+        state.hover = on ? name : "";
+        renderTopoStrip();
+      }
+    }
+    g.addEventListener("mouseenter", function () { hot(true); });
+    g.addEventListener("mouseleave", function () { hot(false); });
+    g.addEventListener("focus", function () { hot(true); });
+    g.addEventListener("blur", function () { hot(false); });
+    g.addEventListener("click", function () { selectTopo(state.sel === name ? "" : name); });
+    g.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+        e.preventDefault();
+        selectTopo(state.sel === name ? "" : name);
+        // The rebuild above destroys this element, so put focus back on the
+        // node for the same route or the keyboard user is stranded.
+        refocusTopoNode(name);
+      }
+    });
+  }
+
+  /* ---------- the fixed strip: one surface for hover, focus and selection ---------- */
+  function buildTopoStrip(routes) {
+    var strip = el("div", "topo-strip");
+    strip.id = "topo-strip";
+    strip.setAttribute("aria-live", "polite");
+    renderIntoStrip(strip, routes);
+    return strip;
+  }
+
+  function renderTopoStrip() {
+    var strip = document.getElementById("topo-strip");
+    if (strip) { renderIntoStrip(strip, mergedRoutes()); }
+  }
+
+  function renderIntoStrip(strip, routes) {
+    clear(strip);
+    var name = state.sel || state.hover;
+    var rec = null;
+    for (var i = 0; i < routes.length; i++) {
+      if (String(routes[i].route) === name) { rec = routes[i]; break; }
+    }
+
+    if (!name || !rec) {
+      strip.appendChild(el("div", "ts-idle",
+        routes.length
+          ? "Focus or select a route to read its detail here."
+          : "No deployments are reporting."));
+      return;
+    }
+
+    var cls = toneClass(stateOf(rec).tone);
+    var row = el("div", "ts-row");
+
+    var main = el("div", "ts-main");
+    var nm = el("div", "ts-name");
+    nm.appendChild(el("span", null, name));
+    nm.appendChild(el("span", "ts-state " + cls, stateWord(cls)));
+    main.appendChild(nm);
+
+    var facts = [];
+    var avg = avgOf(rec), last = lastOf(rec), ok = okOf(rec), fail = failOf(rec);
+    var secs = holdSeconds(rec);
+    facts.push("avg " + (avg === null ? DASH : Math.round(avg) + " ms"));
+    facts.push("last " + (last === null ? DASH : Math.round(last) + " ms"));
+    facts.push("ok " + (ok === null ? DASH : ok));
+    facts.push("fail " + (fail === null ? DASH : fail));
+    if (num(secs) !== null) { facts.push("cooldown " + Math.round(num(secs)) + "s"); }
+    main.appendChild(el("div", "ts-facts", facts.join("  ·  ")));
+    row.appendChild(main);
+
+    var actions = el("div", "ts-actions");
+    if (state.filter === name) {
+      var clearBtn = el("button", "ts-btn", "Clear filter");
+      clearBtn.type = "button";
+      clearBtn.addEventListener("click", function () { applyFilter(""); });
+      actions.appendChild(clearBtn);
+    } else {
+      var filt = el("button", "ts-btn", "Show only this route in the table");
+      filt.type = "button";
+      filt.addEventListener("click", function () { applyFilter(name); });
+      actions.appendChild(filt);
+    }
+    var sel = el("button", "ts-btn ghost", "Deselect");
+    sel.type = "button";
+    sel.addEventListener("click", function () { selectTopo(""); });
+    actions.appendChild(sel);
+    row.appendChild(actions);
+    strip.appendChild(row);
+  }
+
+  function selectTopo(name) {
+    state.sel = name || "";
+    state.hover = "";
+    renderStage();
+  }
+
+  /* selectTopo -> renderStage rebuilds the whole topology SVG, so the <g> that
+     was focused is destroyed and the browser drops focus to <body>. A keyboard
+     user who pressed Enter lost their place and had to Tab in from the top of
+     the page again (found by the A15 check). Re-focus the rebuilt node for the
+     same route, by the label it renders rather than by index, so the pin and
+     the focus land on the same provider after the rebuild. */
+  function refocusTopoNode(name) {
+    var svg = document.querySelector(".topo-svg");
+    if (!svg) { return; }
+    var want = routeLabel(name);
+    var nodes = svg.querySelectorAll("g.node");
+    for (var i = 0; i < nodes.length; i++) {
+      var lbl = nodes[i].querySelector(".node-label");
+      if (lbl && lbl.textContent === want) { nodes[i].focus(); return; }
+    }
+  }
+  function applyFilter(name) {
+    state.filter = name || "";
+    renderStage();
   }
 
   function buildTopRoutesPanel() {
@@ -771,255 +1386,551 @@
     return panel;
   }
 
+  /* ---------- quick start (spec 3) ---------- */
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        var okay = document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (okay) { resolve(); } else { reject(new Error("copy rejected")); }
+      } catch (e) { reject(e); }
+    });
+  }
+
+  function copyButton(text, label) {
+    var b = el("button", "copy", label);
+    b.type = "button";
+    b.addEventListener("click", function () {
+      copyText(text).then(function () {
+        b.textContent = "Copied";
+        b.setAttribute("data-done", "1");
+        window.setTimeout(function () {
+          b.textContent = label;
+          b.setAttribute("data-done", "0");
+        }, 1400);
+      }, function () {
+        toast("Copy failed - select the text instead");
+      });
+    });
+    return b;
+  }
+
+  function snippetNode(origin) {
+    var frag = document.createDocumentFragment();
+    function seg(text, cls) {
+      if (cls) { frag.appendChild(el("span", cls, text)); }
+      else { frag.appendChild(document.createTextNode(text)); }
+    }
+    var body = JSON.stringify({
+      model: state.qsModel,
+      messages: [{ role: "user", content: "hello" }]
+    });
+    seg("# one request, one decision\n", "c");
+    seg("curl", "k");
+    seg(" -s " + origin + "/v1/chat/completions \\\n", "s");
+    seg("  -H", "k");
+    seg(' "Authorization: Bearer $SABIROUTE_API_KEY" \\\n', "s");
+    seg("  -H", "k");
+    seg(' "Content-Type: application/json" \\\n', "s");
+    seg("  -d", "k");
+    seg(" '" + body + "'\n", "s");
+    return frag;
+  }
+
+  function buildQuickStart() {
+    var panel = el("section", "panel");
+    var head = el("div", "panel-head");
+    var left = el("div");
+    left.appendChild(el("h2", "panel-title", "Quick start"));
+    left.appendChild(el("div", "panel-sub", "A first request, in under a minute."));
+    head.appendChild(left);
+    panel.appendChild(head);
+
+    var origin = window.location.origin;
+    var urlRow = el("div", "qs-url");
+    urlRow.appendChild(el("code", null, origin));
+    urlRow.appendChild(copyButton(origin, "Copy"));
+    panel.appendChild(urlRow);
+
+    var routes = mergedRoutes();
+    var names = [];
+    for (var i = 0; i < routes.length; i++) { names.push(String(routes[i].route)); }
+    if (!state.qsModel || names.indexOf(state.qsModel) === -1) {
+      state.qsModel = names.length ? names[0] : "model-alias";
+    }
+
+    var pre = el("pre", "qs-snippet");
+    pre.appendChild(snippetNode(origin));
+    panel.appendChild(pre);
+    var copyRow = el("div", "qs-copy-row");
+    copyRow.appendChild(copyButton(
+      "curl -s " + origin + "/v1/chat/completions -H \"Authorization: Bearer $SABIROUTE_API_KEY\" " +
+        "-H \"Content-Type: application/json\" -d '" +
+        JSON.stringify({ model: state.qsModel, messages: [{ role: "user", content: "hello" }] }) + "'",
+      "Copy curl"
+    ));
+    panel.appendChild(copyRow);
+
+    var aliases = el("div", "qs-aliases");
+    var shown = names.slice(0, 10);
+    for (var j = 0; j < shown.length; j++) {
+      (function (nm) {
+        var chip = el("button", "alias", nm);
+        chip.type = "button";
+        chip.setAttribute("aria-pressed", state.qsModel === nm ? "true" : "false");
+        chip.addEventListener("click", function () {
+          state.qsModel = nm;
+          renderStage();
+        });
+        aliases.appendChild(chip);
+      })(shown[j]);
+    }
+    if (!shown.length) {
+      aliases.appendChild(el("span", "qs-why",
+        "Aliases appear here when /admin/health reports a deployment."));
+    }
+    panel.appendChild(aliases);
+    panel.appendChild(buildPrereqs(routes));
+    return panel;
+  }
+
+  /* Prerequisite checks carry real state. Unknown is a legitimate outcome and
+     is rendered as its own mark, never as a failure. */
+  function buildPrereqs(routes) {
+    var box = el("div", "qs-checks");
+    var checks = [keyStoreCheck(), litellmCheck(routes), adminCheck()];
+    for (var i = 0; i < checks.length; i++) {
+      var c = checks[i];
+      var row = el("div", "qs-check " + c.state);
+      row.appendChild(el("span", "qs-dot",
+        c.state === "pass" ? "✓" : c.state === "fail" ? "✗" : "?"));
+      var body = el("div");
+      body.appendChild(el("span", null, c.label));
+      body.appendChild(el("span", "qs-why", c.why));
+      row.appendChild(body);
+      box.appendChild(row);
+    }
+    return box;
+  }
+
+  function keyStoreCheck() {
+    var label = "Key store configured";
+    if (state.keyRejected) {
+      return { label: label, state: "unknown",
+        why: "The admin credential was rejected, so nothing could be measured." };
+    }
+    if (!state.data) {
+      return { label: label, state: "unknown",
+        why: "Not measured yet: no poll has completed." };
+    }
+    if (state.data.metrics) {
+      return { label: label, state: "pass",
+        why: "/admin/metrics answered, which needs a working key store." };
+    }
+    return { label: label, state: "fail",
+      why: "/admin/metrics did not answer, so request accounting is unavailable." };
+  }
+
+  function litellmCheck(routes) {
+    var label = "LiteLLM reachable";
+    if (state.keyRejected) {
+      return { label: label, state: "unknown",
+        why: "The admin credential was rejected, so nothing could be measured." };
+    }
+    if (!state.data || !state.data.health) {
+      return { label: label, state: "unknown",
+        why: "No health payload has arrived yet." };
+    }
+    if (!routes.length) {
+      return { label: label, state: "unknown",
+        why: "No deployment is reporting, so reachability is not observable." };
+    }
+    var served = 0, known = 0;
+    for (var i = 0; i < routes.length; i++) {
+      var ok = okOf(routes[i]);
+      if (ok !== null) { known++; if (ok > 0) { served++; } }
+    }
+    if (!known) {
+      return { label: label, state: "unknown",
+        why: "Health is reporting, but no success counter is readable." };
+    }
+    if (served) {
+      return { label: label, state: "pass",
+        why: served + " of " + routes.length + " routes have served at least one request." };
+    }
+    return { label: label, state: "fail",
+      why: "No route has completed a request since process start." };
+  }
+
+  function adminCheck() {
+    var label = "Admin key accepted";
+    if (state.keyRejected) {
+      return { label: label, state: "fail",
+        why: "A request returned 401 or 403; the stored credential was cleared." };
+    }
+    if (!state.data) {
+      return { label: label, state: "unknown", why: "No poll has completed yet." };
+    }
+    if (state.error) {
+      return { label: label, state: "fail",
+        why: "At least one admin endpoint failed: " + (state.error.message || "unknown error") };
+    }
+    return { label: label, state: "pass",
+      why: "Every admin endpoint accepted this credential." };
+  }
+
+  /* ---------- recent requests (spec 4) ---------- */
+  function recentRows() {
+    if (!state.data || !state.data.recent) { return []; }
+    var list = state.data.recent.requests;
+    if (!Array.isArray(list)) { return []; }
+    return list.filter(function (r) { return r !== null && typeof r === "object"; });
+  }
+
+  function updateRecentFreshness() {
+    var rows = recentRows();
+    var newest = rows.length ? String(pick(rows[0], ["ts"]) || "") : "";
+    state.reqFresh = !!(newest && state.lastReqTs && newest !== state.lastReqTs);
+    state.lastReqTs = newest;
+  }
+
+  function shortTime(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) { return iso || DASH; }
+    function two(n) { return n < 10 ? "0" + n : String(n); }
+    return two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds());
+  }
+
+  function statusClass(status) {
+    if (status === null) { return "st-warn"; }
+    if (status < 400) { return "st-ok"; }
+    if (status < 500) { return "st-warn"; }
+    return "st-bad";
+  }
+
+  function buildRecentRequests() {
+    var panel = el("section", "panel");
+    var head = el("div", "panel-head");
+    var left = el("div");
+    left.appendChild(el("h2", "panel-title", "Recent requests"));
+    left.appendChild(el("div", "panel-sub",
+      "Six fields. No prompt text, no response text, no client address."));
+    head.appendChild(left);
+    panel.appendChild(head);
+
+    var rows = recentRows();
+    if (!rows.length) {
+      var e = el("div", "empty");
+      e.appendChild(el("b", null, "No requests since start"));
+      e.appendChild(el("div", "empty-sub",
+        "Send one with the curl block and it appears here."));
+      panel.appendChild(e);
+      return panel;
+    }
+
+    var t = el("table", "req-table");
+    var thead = el("thead"), htr = el("tr");
+    var heads = [["Time", ""], ["Route", ""], ["Status", ""], ["ms", "r"], ["Tokens", "r"]];
+    for (var h = 0; h < heads.length; h++) {
+      htr.appendChild(el("th", heads[h][1], heads[h][0]));
+    }
+    thead.appendChild(htr);
+    t.appendChild(thead);
+
+    var tbody = el("tbody");
+    var limit = rows.length < 6 ? rows.length : 6;
+    for (var i = 0; i < limit; i++) {
+      var r = rows[i], tr = el("tr");
+      if (i === 0 && state.reqFresh) { tr.className = "is-new"; }
+      var ts = String(pick(r, ["ts"]) || "");
+      tr.appendChild(el("td", "t", shortTime(ts)));
+      tr.appendChild(el("td", null, String(pick(r, ["route"]) || DASH)));
+      var status = num(pick(r, ["status"]));
+      var cat = String(pick(r, ["category"]) || "");
+      var cell = el("td");
+      cell.appendChild(el("span", "status " + statusClass(status),
+        status === null ? DASH : String(status)));
+      if (cat && cat !== "ok") { cell.appendChild(el("span", "cat", " " + cat)); }
+      tr.appendChild(cell);
+      tr.appendChild(el("td", "r", fmt(pick(r, ["latency_ms"]))));
+      tr.appendChild(el("td", "r", fmt(pick(r, ["tokens"]))));
+      tbody.appendChild(tr);
+    }
+    t.appendChild(tbody);
+    panel.appendChild(t);
+    return panel;
+  }
+
+  /* ---------- deployment card grid (spec 1e) ---------- */
+  function countLabel(value) {
+    return value === null ? DASH : String(value);
+  }
+
+  function buildDeployCards() {
+    // The grid is the only surface the explicit filter touches.
+    var routes = routeRecords();
+    if (!routes.length) {
+      var empty = el("div", "empty");
+      empty.appendChild(el("b", null,
+        state.filter ? "No route matches the filter" : "No deployments reporting"));
+      empty.appendChild(el("div", "empty-sub", state.filter
+        ? "Clear the filter in the topology strip to see every route."
+        : "Cards appear as soon as /admin/health reports a deployment."));
+      return empty;
+    }
+    var grid = el("div", "grid");
+    for (var i = 0; i < routes.length; i++) {
+      grid.appendChild(buildDeployCard(routes[i]));
+    }
+    return grid;
+  }
+
+  function buildDeployCard(rec) {
+    var name = String(rec.route);
+    var cls = toneClass(stateOf(rec).tone);
+    var card = el("article", "card" + (cls === "down" ? " down" : ""));
+
+    var top = el("div", "card-top");
+    top.appendChild(el("div", "glyph", glyphOf(name)));
+
+    var ident = el("div");
+    ident.appendChild(el("div", "card-name", name));
+    var slug = pick(rec, ["model", "model_name", "upstream_model", "litellm_model"]);
+    if (slug && String(slug) !== name) {
+      ident.appendChild(el("div", "card-slug", String(slug)));
+    }
+    top.appendChild(ident);
+
+    var metric = el("div", "card-metric");
+    var avg = avgOf(rec);
+    metric.appendChild(el("div", "metric-v",
+      avg === null ? DASH : Math.round(avg) + " ms"));
+    var last = lastOf(rec);
+    metric.appendChild(el("div", "metric-d d-flat",
+      last === null ? "no sample" : "last " + Math.round(last) + " ms"));
+    top.appendChild(metric);
+    card.appendChild(top);
+
+    // The state word is printed, not only coloured: the pip is a second
+    // channel, never the only one.
+    var foot = el("div", "card-foot");
+    foot.appendChild(el("span", "pip " + cls));
+    foot.appendChild(el("span", null,
+      stateWord(cls) + " · " + countLabel(okOf(rec)) + " ok · " +
+      countLabel(failOf(rec)) + " fail"));
+    card.appendChild(foot);
+    return card;
+  }
+
+  /* ---------- pipeline strip (spec 1f) ---------- */
+  function buildPipelineStrip() {
+    var strip = el("div", "pl-strip");
+    strip.setAttribute("aria-label", "Request path");
+
+    var serving = 0;
+    var names = Object.keys(state.okNow);
+    for (var i = 0; i < names.length; i++) {
+      var delta = state.okNow[names[i]];
+      if (typeof delta === "number" && delta > 0) { serving++; }
+    }
+    // Motion here means the same thing it means on the map: something
+    // completed since the last poll. Otherwise the strip sits still.
+    var live = serving > 0;
+
+    var steps = [
+      { label: "Client", dot: true },
+      { label: "SabiRoute", hot: true },
+      { label: "Health", suffix: " gate" },
+      { label: "Score", suffix: " v1" },
+      { label: "LiteLLM" },
+      { label: "Provider" }
+    ];
+    for (var s = 0; s < steps.length; s++) {
+      if (s > 0) { strip.appendChild(el("span", "pl-link" + (live ? " live" : ""))); }
+      var step = steps[s];
+      var node = el("span", "pl-node" + (step.hot ? " hot" : ""));
+      if (step.dot) { node.appendChild(el("span", "pl-dot")); }
+      node.appendChild(el("b", null, step.label));
+      if (step.suffix) { node.appendChild(document.createTextNode(step.suffix)); }
+      strip.appendChild(node);
+    }
+    return strip;
+  }
+
+  /* ---------- lifecycle (spec 5) ----------
+     Three server-side gates decide whether this works: admin auth, loopback
+     only, and SABIROUTE_ALLOW_LIFECYCLE=1. The console cannot see the env gate
+     from here - the spec defines no discovery surface - so the buttons are
+     always offered and the gate's own 403 is shown verbatim on attempt. That
+     is why the footer states the condition rather than hiding the controls. */
+  var LIFECYCLE_COPY = {
+    restart: {
+      title: "Restart the gateway?",
+      body: "The gateway will stop serving for a few seconds.",
+      confirm: "Restart",
+      banner: "Gateway restarting…"
+    },
+    shutdown: {
+      title: "Shut down the gateway?",
+      body: "The gateway will stop until started again.",
+      confirm: "Shut down",
+      banner: "Gateway shutting down…"
+    }
+  };
+
+  function authHeader() {
+    var key = readKey();
+    return key ? { Authorization: "Bearer " + key } : {};
+  }
+
+  function confirmLifecycle(action) {
+    var copy = LIFECYCLE_COPY[action];
+    if (!copy) { return; }
+    var back = el("div", "modal-back");
+    var box = el("div", "modal");
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-labelledby", "lifecycle-title");
+
+    var title = el("h3", "modal-title", copy.title);
+    title.id = "lifecycle-title";
+    box.appendChild(title);
+    box.appendChild(el("p", "modal-body", copy.body));
+
+    var row = el("div", "modal-actions");
+    var closed = false;
+    function close() {
+      if (closed) { return; }
+      closed = true;
+      if (back.parentNode) { back.parentNode.removeChild(back); }
+      document.removeEventListener("keydown", onKey);
+    }
+    function onKey(e) { if (e.key === "Escape") { close(); } }
+
+    var cancel = el("button", "btn", "Cancel");
+    cancel.type = "button";
+    cancel.addEventListener("click", close);
+
+    var go = el("button", "btn is-stop", copy.confirm);
+    go.type = "button";
+    go.addEventListener("click", function () { close(); postLifecycle(action); });
+
+    row.appendChild(cancel);
+    row.appendChild(go);
+    box.appendChild(row);
+    back.appendChild(box);
+    back.addEventListener("click", function (e) { if (e.target === back) { close(); } });
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(back);
+    go.focus();
+  }
+
+  function postLifecycle(action) {
+    fetch("/admin/gateway/" + action, {
+      method: "POST",
+      credentials: "omit",
+      cache: "no-store",
+      headers: authHeader()
+    }).then(function (response) {
+      if (response.status === 403) {
+        return response.json().then(function (body) {
+          toast(body.detail || "Lifecycle is disabled");
+        }, function () { toast("Lifecycle refused (403)"); });
+      }
+      if (!response.ok) {
+        toast("Lifecycle call failed (" + response.status + ")");
+        return;
+      }
+      startReconnect(action);
+    }, function () {
+      toast("Lifecycle call failed: network");
+    });
+  }
+
+  function startReconnect(action) {
+    state.reconnecting = true;
+    state.reconnectFailed = false;
+    state.reconnectBanner = (LIFECYCLE_COPY[action] || {}).banner || "Reconnecting…";
+    state.reconnectUntil = Date.now() + 30000;
+    document.body.classList.add("is-reconnecting");
+    renderStage();
+    pollUntilBack();
+  }
+
+  function stopReconnect(failed) {
+    state.reconnecting = false;
+    state.reconnectFailed = !!failed;
+    document.body.classList.remove("is-reconnecting");
+    renderStage();
+  }
+
+  function pollUntilBack() {
+    if (!state.reconnecting) { return; }
+    fetch(ENDPOINTS.health, {
+      credentials: "omit",
+      cache: "no-store",
+      headers: authHeader()
+    }).then(function (response) {
+      if (response.ok) {
+        stopReconnect(false);
+        load();
+        return;
+      }
+      nextReconnectPoll();
+    }, function () {
+      nextReconnectPoll();
+    });
+  }
+
+  function nextReconnectPoll() {
+    if (Date.now() > state.reconnectUntil) {
+      // A spinner that never resolves is a lie; say it plainly instead.
+      stopReconnect(true);
+      return;
+    }
+    window.setTimeout(pollUntilBack, 1000);
+  }
+
+  function buildReconnectBanner() {
+    if (!state.reconnecting && !state.reconnectFailed) { return null; }
+    var banner = el("div", "banner" + (state.reconnectFailed ? " is-bad" : ""));
+    banner.setAttribute("role", "status");
+    banner.appendChild(el("b", null, state.reconnectFailed
+      ? "Gateway did not come back."
+      : state.reconnectBanner));
+    banner.appendChild(el("span", null, state.reconnectFailed
+      ? " Start it manually."
+      : " Polling /admin/health once a second."));
+    return banner;
+  }
+
   function buildFoot() {
     var foot = el("div", "stage-foot");
-    foot.appendChild(el("span", null, "Read-only. Nothing on this page changes gateway state."));
+    var sentence = el("span");
+    sentence.appendChild(document.createTextNode("Read-only except "));
+    sentence.appendChild(el("b", null, "Restart"));
+    sentence.appendChild(document.createTextNode(" and "));
+    sentence.appendChild(el("b", null, "Shut down"));
+    sentence.appendChild(document.createTextNode(
+      ", which stop the gateway. They are disabled unless "));
+    sentence.appendChild(el("code", null, "SABIROUTE_ALLOW_LIFECYCLE=1"));
+    sentence.appendChild(document.createTextNode("."));
+    foot.appendChild(sentence);
     foot.appendChild(el("span", null, "SabiRoute decides. LiteLLM executes."));
     return foot;
   }
 
   /* ---------- motion ---------- */
-  var motion = { raf: 0, ro: null, nodes: [] };
-
-  function mulberry32(a) {
-    return function () {
-      a |= 0; a = (a + 0x6D2B79F5) | 0;
-      var t = Math.imul(a ^ (a >>> 15), 1 | a);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
-
-  function sizeCanvas(c) {
-    var r = c.getBoundingClientRect();
-    var dpr = Math.min(window.devicePixelRatio || 1, 2);
-    var w = Math.max(1, Math.round(r.width));
-    var h = Math.max(1, Math.round(r.height));
-    c.width = Math.round(w * dpr);
-    c.height = Math.round(h * dpr);
-    var ctx = c.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    return { ctx: ctx, w: w, h: h };
-  }
-
-  function buildAmbient() {
-    var rand = mulberry32(151515);
-    var rings = [
-      { frac: 0.30, count: 12, period: 46, tilt: -8, dir: 1 },
-      { frac: 0.47, count: 15, period: 54, tilt: -3, dir: -1 },
-      { frac: 0.64, count: 17, period: 64, tilt: 4, dir: 1 },
-      { frac: 0.83, count: 20, period: 78, tilt: 9, dir: -1 }
-    ];
-    var nodes = [];
-    for (var i = 0; i < rings.length; i++) {
-      var g = rings[i];
-      for (var k = 0; k < g.count; k++) {
-        nodes.push({
-          frac: g.frac, period: g.period,
-          tilt: (g.tilt * Math.PI) / 180, dir: g.dir,
-          phase: (k / g.count) * Math.PI * 2 + rand() * 0.25,
-          drift: rand() * Math.PI * 2,
-          r: 0.9 + rand() * 1.5
-        });
-      }
-    }
-    return nodes;
-  }
-
-  function readColors() {
-    var cs = getComputedStyle(document.documentElement);
-    function v(n, d) { var x = cs.getPropertyValue(n).trim(); return x || d; }
-    return {
-      lime: v("--lime", "#C8FF7A"),
-      amber: v("--amber", "#E3A73C"),
-      bad: v("--bad", "#FF6B5E"),
-      text3: v("--text-3", "#82827A"),
-      border: v("--border", "#2E2E2A"),
-      panel: v("--panel", "#151513"),
-      text: v("--text", "#F2F2F0")
-    };
-  }
-
-  function roundRect(ctx, x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
-  }
-
-  function armTopology() {
-    if (motion.raf) { window.cancelAnimationFrame(motion.raf); motion.raf = 0; }
-    var topo = document.getElementById("topology");
-    if (!topo) { return; }
-    var ambient = topo.querySelector("canvas.ambient");
-    var layer = topo.querySelector("canvas.layer");
-    if (!ambient || !layer) { return; }
-
-    topo.style.height = "360px";
-    if (!motion.nodes.length) { motion.nodes = buildAmbient(); }
-
-    var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    var a = sizeCanvas(ambient);
-    var l = sizeCanvas(layer);
-    var deps = deployments();
-
-    if (motion.ro) { motion.ro.disconnect(); }
-    if (typeof ResizeObserver !== "undefined") {
-      motion.ro = new ResizeObserver(function () {
-        a = sizeCanvas(ambient);
-        l = sizeCanvas(layer);
-        drawAmbient(a, 0);
-        drawLayer(l, 0, deps, reduce);
-      });
-      motion.ro.observe(topo);
-    }
-
-    var last = 0, acc = 0;
-    function frame(t) {
-      motion.raf = window.requestAnimationFrame(frame);
-      if (!last) { last = t; }
-      var dt = t - last;
-      last = t;
-      if (dt > 200) { dt = 200; }
-      acc += dt;
-      if (acc < 33) { return; }
-      acc = 0;
-      drawAmbient(a, t);
-      drawLayer(l, t, deps, reduce);
-    }
-
-    drawAmbient(a, 0);
-    drawLayer(l, 0, deps, reduce);
-    if (!reduce) { motion.raf = window.requestAnimationFrame(frame); }
-  }
-
-  function drawAmbient(cs, t) {
-    var ctx = cs.ctx, w = cs.w, h = cs.h, col = readColors();
-    ctx.clearRect(0, 0, w, h);
-    var cx = w / 2, cy = h * 0.52;
-    var base = Math.min(w, h) * 0.62;
-
-    for (var i = 0; i < motion.nodes.length; i++) {
-      var n = motion.nodes[i];
-      var ang = n.phase + (t / 1000) * ((Math.PI * 2) / n.period) * n.dir;
-      var drift = 1 + 0.014 * Math.sin((Math.PI * 2 * t) / 96000 + n.drift);
-      var rad = base * n.frac * drift;
-      var px = Math.cos(ang) * rad;
-      var py = Math.sin(ang) * rad * 0.58;
-      var x = cx + px * Math.cos(n.tilt) - py * Math.sin(n.tilt);
-      var y = cy + px * Math.sin(n.tilt) + py * Math.cos(n.tilt);
-      ctx.beginPath();
-      ctx.arc(x, y, n.r, 0, Math.PI * 2);
-      ctx.fillStyle = col.lime;
-      ctx.globalAlpha = 0.55;
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    var rings = [0.30, 0.47, 0.64, 0.83], tilts = [-8, -3, 4, 9];
-    ctx.strokeStyle = col.border;
-    ctx.globalAlpha = 0.42;
-    ctx.lineWidth = 1;
-    for (var r = 0; r < rings.length; r++) {
-      var rl = base * rings[r];
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate((tilts[r] * Math.PI) / 180);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rl, rl * 0.58, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  function drawLayer(cs, t, deps, reduce) {
-    var ctx = cs.ctx, w = cs.w, h = cs.h, col = readColors();
-    ctx.clearRect(0, 0, w, h);
-    var cx = w / 2, cy = h / 2;
-    var ringR = Math.min(w, h) * 0.34;
-
-    var pts = [];
-    for (var i = 0; i < deps.length; i++) {
-      var ang = (i / Math.max(1, deps.length)) * Math.PI * 2 - Math.PI / 2;
-      var wob = reduce ? 0 : Math.sin(t / 2400 + i) * 3;
-      pts.push({
-        x: cx + Math.cos(ang) * (ringR + wob),
-        y: cy + Math.sin(ang) * (ringR * 0.72 + wob),
-        rec: deps[i],
-        st: stateOf(deps[i])
-      });
-    }
-
-    for (var e = 0; e < pts.length; e++) {
-      var p = pts[e];
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.quadraticCurveTo((cx + p.x) / 2, (cy + p.y) / 2 - 14, p.x, p.y);
-      ctx.strokeStyle = p.st.tone === "up" ? col.lime
-                     : p.st.tone === "warn" ? col.amber
-                     : p.st.tone === "bad" ? col.bad : col.border;
-      ctx.globalAlpha = 0.28;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-
-    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.textBaseline = "middle";
-    for (var n = 0; n < pts.length; n++) {
-      var q = pts[n];
-      var pulse = reduce ? 0.5 : (Math.sin(t / 900 + n) + 1) / 2;
-      var toneCol = q.st.tone === "up" ? col.lime
-                  : q.st.tone === "warn" ? col.amber
-                  : q.st.tone === "bad" ? col.bad : col.text3;
-      var label = String(pick(q.rec, ["route", "model", "model_name", "name", "key"]) || DASH);
-      var tw = ctx.measureText(label).width;
-      var bw = tw + 34, bh = 26;
-      var bx = q.x - bw / 2, by = q.y - bh / 2;
-
-      roundRect(ctx, bx, by, bw, bh, 7);
-      ctx.fillStyle = col.panel;
-      ctx.fill();
-      ctx.strokeStyle = toneCol;
-      ctx.globalAlpha = 0.5 + 0.3 * pulse;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-
-      ctx.beginPath();
-      ctx.arc(bx + bw - 9, q.y, 2.6, 0, Math.PI * 2);
-      ctx.fillStyle = toneCol;
-      ctx.globalAlpha = 0.55 + 0.45 * pulse;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-
-      ctx.fillStyle = col.text;
-      ctx.textAlign = "left";
-      ctx.fillText(label, bx + 9, q.y);
-    }
-
-    var hw = 128, hh = 42;
-    roundRect(ctx, cx - hw / 2, cy - hh / 2, hw, hh, 10);
-    ctx.fillStyle = col.panel;
-    ctx.fill();
-    ctx.strokeStyle = col.lime;
-    ctx.globalAlpha = reduce ? 0.7 : 0.55 + 0.25 * ((Math.sin(t / 1400) + 1) / 2);
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-
-    ctx.fillStyle = col.lime;
-    ctx.font = "600 12px system-ui, -apple-system, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("SabiRoute", cx, cy);
-    ctx.textAlign = "left";
-  }
-
   function stamp() {
     var d = new Date();
     function two(n) { return n < 10 ? "0" + n : String(n); }
@@ -1044,9 +1955,12 @@
         else if (!firstErr) { firstErr = res[i].error; }
       }
       state.data = data;
+      state.caps = data.caps || null;
       state.error = firstErr;
       state.keyRejected = !!(firstErr && firstErr.code === "AUTH");
       state.updatedAt = stamp();
+      updateOkDeltas();
+      updateRecentFreshness();
       renderRail();
       renderStage();
       if (state.keyRejected) { toast("Credential rejected - cleared"); }
@@ -1066,6 +1980,28 @@
     window.addEventListener("hashchange", function () {
       routeFromHash();
       renderRail();
+      renderStage();
+    });
+
+    // Esc clears the topology selection and any table filter: the same
+    // affordance as the strip's buttons, reachable without a mouse.
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape") { return; }
+      if (!state.sel && !state.hover && !state.filter) { return; }
+      state.sel = "";
+      state.hover = "";
+      state.filter = "";
+      renderStage();
+    });
+
+    // The map swaps between the ellipse and the narrow spine at 900px. Watch
+    // the boundary rather than polling it, so the swap is not deferred to the
+    // next 15-second poll.
+    var narrowNow = window.matchMedia(TOPO_NARROW).matches;
+    window.addEventListener("resize", function () {
+      var narrow = window.matchMedia(TOPO_NARROW).matches;
+      if (narrow === narrowNow) { return; }
+      narrowNow = narrow;
       renderStage();
     });
     renderRail();

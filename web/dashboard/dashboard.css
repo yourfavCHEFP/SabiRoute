@@ -116,6 +116,24 @@ body::before {
   to   { background-position: 220% 0; }
 }
 
+/* RR-8/RR-9 hidden tab: a background tab does no animation work. The JS also
+   refuses to spawn causal elements while hidden, so this covers whatever was
+   already on screen when the tab was backgrounded. */
+html.is-hidden *,
+html.is-hidden *::before,
+html.is-hidden *::after {
+  animation-play-state: paused !important;
+}
+
+/* RR-8 ambient layer 2: faster (9s) and fainter, non-directional, encodes
+   nothing. The "amb-fast" prefix keeps it separable from the causal layer
+   (pulse-travel / spoke-glow) so QA can prove stopping traffic stops the
+   causal motion while the atmosphere continues. */
+.edge-glow.amb-fast {
+  animation-duration: 9s;
+  opacity: 0.35;
+}
+
 /* ---------- layout ---------- */
 .shell {
   position: relative;
@@ -297,6 +315,27 @@ body::before {
 }
 .btn:hover { border-color: var(--lime); color: var(--text); }
 .btn:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+/* A lifecycle button refuses its action server-side; render that refusal
+   instead of leaving a live button that answers with a bare 403. */
+.btn:disabled, .btn.is-gated {
+  opacity: .45;
+  cursor: not-allowed;
+  border-color: var(--border);
+  color: var(--text-3);
+  background: transparent;
+}
+/* Suppress the hover lift on a button that cannot act. */
+.btn:disabled:hover, .btn.is-gated:hover {
+  border-color: var(--border);
+  color: var(--text-3);
+  background: transparent;
+}
+.rail-note {
+  margin: 7px 0 0;
+  max-width: 34ch;
+  font: 500 10.5px/1.45 var(--mono);
+  color: #e3a73c;
+}
 .btn.is-danger:hover { border-color: var(--bad); color: var(--bad); }
 
 /* ---------- stage ---------- */
@@ -656,4 +695,517 @@ td.unknown { color: var(--text-3); }
   .stat:hover { transform: none; }
   .topology canvas.ambient { display: none; }
   * { transition-duration: 1ms !important; animation-duration: 1ms !important; }
+}
+
+/* ============================================================
+   v4.1 - topology, quick start, recent requests
+   Token aliases only. No palette value is redefined here: v4 is
+   approved and the shell keeps its colours. The v4.1 mock names two
+   tokens the v4 set spells differently, so they are aliased.
+   ============================================================ */
+:root {
+  --mono: var(--font-data);
+  --border-2: var(--border);
+}
+
+/* ---------- home section layout ---------- */
+.home-row { display: grid; gap: 16px; margin-top: 16px; }
+.home-row.two { grid-template-columns: 3fr 2fr; } /* 60/40 per spec 1 */
+
+/* ---------- Obsidian provider topology (spec 2) ---------- */
+.topo-wrap { position: relative; margin-top: 2px; }
+.topo-svg { display: block; width: 100%; height: auto; overflow: visible; }
+
+.spoke { fill: none; stroke-width: 1.5; }
+/* Ambient layer: a healthy spoke breathes, so the map never sits dead
+   between polls. This encodes HEALTH (the route is up), not traffic. The
+   travelling packet below still fires only on a positive delta, which is
+   what A14 tests: stop traffic, the packets stop, the breath does not. */
+.spoke.up {
+  stroke: rgba(200, 255, 122, 0.42);
+  animation: spoke-ambient 4.2s ease-in-out infinite;
+}
+@keyframes spoke-ambient {
+  0%, 100% { stroke-opacity: 0.55; }
+  50% { stroke-opacity: 1; }
+}
+.spoke.held { stroke: rgba(227, 167, 60, 0.62); stroke-dasharray: 3 3; }
+.spoke.down { stroke: rgba(255, 107, 94, 0.2); }
+.spoke.unknown { stroke: rgba(140, 140, 133, 0.2); }
+
+.node {
+  cursor: pointer;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(var(--ns, 1));
+  transition: transform 0.22s var(--ease);
+}
+.node rect { fill: var(--panel-2); stroke: var(--border-2); stroke-width: 1.4; }
+.node text { font: 11px/1 var(--mono); fill: var(--text-2); text-anchor: middle; }
+/* Two-class selector so it beats .node text (0,1,1). Every label carries a
+   readable provider name; the anchor is the only per-node part and is set
+   inline through the CSSOM in buildTopoNode. */
+.node .node-label {
+  font-size: 13px;
+  line-height: 1;
+  font-weight: 650;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  fill: #c8d4e4;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+}
+.node.up rect { stroke: rgba(200, 255, 122, 0.32); }
+.node.held rect { fill: rgba(227, 167, 60, 0.07); stroke: rgba(227, 167, 60, 0.5); }
+.node.held text { fill: var(--amber); }
+.node.down rect { fill: #0d0d0f; stroke: rgba(255, 107, 94, 0.3); stroke-dasharray: 2 2; }
+.node.down text { fill: var(--text-2); opacity: 0.45; }
+.node.unknown rect { stroke: var(--border-2); stroke-dasharray: 2 2; }
+.node.unknown text { fill: var(--text-3); }
+.node:hover, .node:focus-visible { transform: scale(calc(var(--ns, 1) * 1.06)); }
+.node:hover rect { stroke: rgba(200, 255, 122, 0.68); }
+.node.held:hover rect { stroke: rgba(227, 167, 60, 0.85); }
+.node.pinned rect { stroke: var(--lime); stroke-width: 1.6; }
+.node:focus { outline: none; }
+.node:focus-visible rect { stroke: var(--lime); stroke-width: 2; }
+
+.hub-ring { fill: none; stroke: var(--border-2); stroke-width: 1; }
+.hub-ring.o { stroke-dasharray: 2 5; stroke: rgba(200, 255, 122, 0.2); }
+.hub-core { fill: #0c0c0e; stroke: rgba(200, 255, 122, 0.28); }
+.hub-t {
+  font: 9.5px/1 var(--mono);
+  letter-spacing: 0.16em;
+  fill: var(--text-2);
+  text-anchor: middle;
+}
+.hub-s { font: 9px/1 var(--mono); fill: var(--text-3); text-anchor: middle; }
+.hub-hit { cursor: pointer; }
+
+.pkt { fill: var(--lime); opacity: 0.85; }
+.arc { fill: none; stroke: var(--amber); stroke-width: 1.6; stroke-linecap: round; }
+.arc-num { font: 9px/1 var(--mono); fill: var(--amber); text-anchor: middle; }
+
+.topo-legend { display: flex; gap: 18px; margin-top: 10px; font-size: 12px; color: var(--text-3); }
+.topo-legend span { display: flex; align-items: center; gap: 6px; }
+.sw { width: 14px; height: 1px; display: inline-block; }
+.sw.up { background: rgba(200, 255, 122, 0.55); }
+.sw.held { background: repeating-linear-gradient(90deg, var(--amber) 0 3px, transparent 3px 6px); }
+.sw.down { background: rgba(255, 107, 94, 0.4); }
+.sw.unknown { background: rgba(140, 140, 133, 0.45); }
+
+.topo-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-2);
+  border-radius: 99px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.topo-filter button {
+  background: none;
+  border: 0;
+  color: var(--text-3);
+  cursor: pointer;
+  font: inherit;
+  padding: 0 2px;
+}
+.topo-filter button:hover { color: var(--text); }
+
+/* ---------- quick start (spec 3) ---------- */
+.qs-url {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 9px 12px;
+  margin-bottom: 14px;
+}
+.qs-url code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--text);
+  flex: 1;
+  overflow-x: auto;
+}
+
+.copy {
+  font: 11px/1 var(--font-display);
+  color: var(--text-2);
+  background: var(--panel-3);
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  padding: 5px 9px;
+  cursor: pointer;
+  flex: none;
+}
+.copy:hover { color: var(--text); border-color: #3a3a40; }
+.copy[data-done="1"] { color: var(--lime); border-color: rgba(200, 255, 122, 0.4); }
+
+.qs-snippet {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.65;
+  background: #0b0b0d;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 14px 16px;
+  overflow-x: auto;
+  color: var(--text-2);
+  white-space: pre;
+}
+.qs-snippet .k { color: var(--violet); }
+.qs-snippet .s { color: var(--lime); }
+.qs-snippet .c { color: var(--text-3); }
+
+.qs-aliases { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; }
+.alias {
+  font: 12px/1 var(--mono);
+  color: var(--text-2);
+  background: var(--panel-2);
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  padding: 6px 9px;
+  cursor: pointer;
+}
+.alias:hover { border-color: var(--lime); color: var(--text); }
+.alias[aria-pressed="true"] { border-color: var(--lime); color: var(--text); }
+
+.qs-checks { margin-top: 16px; display: grid; gap: 8px; }
+.qs-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.qs-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  flex: none;
+  border: 1px solid;
+  margin-top: 1px;
+}
+.qs-check.pass .qs-dot {
+  border-color: rgba(200, 255, 122, 0.4);
+  color: var(--lime);
+  background: rgba(200, 255, 122, 0.1);
+}
+.qs-check.fail .qs-dot {
+  border-color: rgba(255, 107, 94, 0.45);
+  color: var(--bad);
+  background: rgba(255, 107, 94, 0.1);
+}
+.qs-check.unknown .qs-dot { border-color: var(--border-2); color: var(--text-3); }
+.qs-why { display: block; color: var(--text-3); font-size: 11.5px; margin-top: 1px; }
+
+/* ---------- recent requests (spec 4) ---------- */
+.req-table { width: 100%; border-collapse: collapse; }
+.req-table th {
+  font: 11px/1 var(--font-display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  text-align: left;
+  padding: 0 0 10px;
+  font-weight: 500;
+}
+.req-table th.r { text-align: right; }
+.req-table td {
+  font-size: 12px;
+  padding: 8px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.045);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.req-table td.r { text-align: right; }
+.req-table td.t { color: var(--text-3); }
+.req-table tr.is-new td { animation: rowIn 0.42s var(--ease); }
+
+@keyframes rowIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.status {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.st-ok { color: var(--lime); background: rgba(200, 255, 122, 0.1); }
+.st-bad { color: var(--bad); background: rgba(255, 107, 94, 0.12); }
+.st-warn { color: var(--amber); background: rgba(227, 167, 60, 0.12); }
+
+/* ---------- v4.1 motion preferences (first-class branch, spec 2.4) ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .node { transition: none; }
+  .pkt { display: none; }
+  .req-table tr.is-new td { animation: none; }
+  /* The ambient breath is decoration, so it goes. The spoke keeps a static
+     full-strength stroke instead, so health still reads without motion. */
+  .spoke.up { animation: none; stroke-opacity: 1; }
+  /* Belt and braces: ambientPulse refuses to build these under reduced
+     motion, since SMIL ignores CSS animation rules. */
+  .travel-ambient { display: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .qs-snippet { background: var(--panel-2); }
+}
+
+/* ---------- topology detail pass (design review fixes 1-4) ---------- */
+.panel-head-side { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+
+.spoke.hot { stroke: rgba(200, 255, 122, 0.4); }
+.spoke.unknown { stroke-dasharray: 1 4; }
+.spoke.down { stroke-dasharray: none; }
+
+.pulse { fill: none; stroke: var(--lime); stroke-width: 1; }
+/* RR-8 causal layer, class prefix "pulse-travel"/"spoke-glow": a legible dash
+   moving provider -> hub over 500ms, plus a faint glow that persists on the
+   spoke until the next poll. Both mean "a request completed", both stop when
+   traffic stops, and QA can select them by these names. */
+.pulse-travel { stroke: var(--lime); stroke-width: 2; stroke-linecap: round; }
+/* Ambient travel: the continuous "the map is alive" layer, deliberately
+   dimmer and slower than a traffic packet so the two never read as the same
+   thing. Encodes route health; see ambientPulse in dashboard.js. */
+.pulse-ambient { stroke: rgba(200, 255, 122, 0.55); stroke-width: 1.7; stroke-linecap: round; }
+.spoke.spoke-glow { stroke-opacity: 0.5; }
+
+.rate { stroke-width: 2; stroke-linecap: round; }
+.rate.up { stroke: rgba(200, 255, 122, 0.55); }
+.rate.held { stroke: rgba(227, 167, 60, 0.6); }
+.rate.down { stroke: rgba(255, 107, 94, 0.45); }
+.rate.unknown { stroke: rgba(140, 140, 133, 0.45); }
+
+/* The state channel: shape first, colour second. */
+.mark .mk-fill { fill: var(--lime); stroke: none; }
+.mark .mk-hollow { fill: none; stroke: var(--text-3); stroke-width: 1.2; }
+.mark .mk-arc { fill: none; stroke: var(--amber); stroke-width: 1.6; stroke-linecap: round; }
+.mark .mk-bar { fill: none; stroke: var(--bad); stroke-width: 1.6; stroke-linecap: round; }
+.mark.up .mk-fill { fill: var(--lime); }
+.mark.held .mk-arc { stroke: var(--amber); }
+.mark.down .mk-bar { stroke: var(--bad); }
+
+.node.sel rect { stroke: var(--lime); stroke-width: 2; }
+.pin-cap {
+  font: 9px/1 var(--mono);
+  letter-spacing: 0.12em;
+  fill: var(--lime);
+  text-anchor: middle;
+}
+
+.hub-hit:focus { outline: none; }
+.hub-hit:focus-visible .hub-core { stroke: var(--lime); stroke-width: 2; }
+
+/* Narrow screens: a vertical spine, same component, fixed pixel sizes. */
+.topo-spine { max-width: 420px; }
+.spine-rail { fill: none; stroke: var(--border-2); stroke-width: 1; }
+.spine-name { font: 12px/1 var(--mono); fill: var(--text-2); text-anchor: start; }
+.spine-row rect { fill: var(--panel-2); stroke: var(--border-2); }
+.spine-row.down rect { fill: #0d0d0f; }
+.spine-row:focus { outline: none; }
+.spine-row:focus-visible rect { stroke: var(--lime); stroke-width: 2; }
+
+/* The fixed detail strip: one surface for hover, focus and selection. */
+.topo-strip {
+  margin-top: 12px;
+  min-height: 44px;
+  border-top: 1px solid var(--border-soft);
+  padding-top: 10px;
+}
+.ts-idle { font-size: 12.5px; color: var(--text-3); }
+.ts-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.ts-name { font-family: var(--mono); font-size: 13px; color: var(--text); display: flex; align-items: center; gap: 10px; }
+.ts-state {
+  font: 10px/1 var(--mono);
+  letter-spacing: 0.06em;
+  padding: 3px 7px;
+  border-radius: 99px;
+  border: 1px solid var(--border-2);
+  color: var(--text-3);
+}
+.ts-state.up { color: var(--lime); border-color: rgba(200, 255, 122, 0.35); }
+.ts-state.held { color: var(--amber); border-color: rgba(227, 167, 60, 0.4); }
+.ts-state.down { color: var(--bad); border-color: rgba(255, 107, 94, 0.35); }
+.ts-facts { font-size: 12px; color: var(--text-3); margin-top: 5px; font-variant-numeric: tabular-nums; }
+.ts-actions { display: flex; gap: 8px; }
+.ts-btn {
+  font: 11px/1 var(--font-display);
+  color: var(--text-2);
+  background: var(--panel-3);
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.ts-btn:hover { color: var(--text); border-color: #3a3a40; }
+.ts-btn.ghost { background: none; }
+
+/* ---------- quick start extras ---------- */
+.qs-copy-row { display: flex; justify-content: flex-end; margin-top: 8px; }
+
+/* ---------- recent requests extras ---------- */
+.cat { font-size: 10.5px; color: var(--text-3); font-family: var(--mono); }
+
+/* ---------- deployment card grid (spec 1e) ----------
+   Class names are the mock's except the pipeline, which is namespaced .pl-*:
+   the topology owns .node and .dot in this sheet. */
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.card {
+  position: relative;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px 18px 15px;
+  overflow: hidden;
+  transition: border-color 0.2s var(--ease), background 0.2s var(--ease), transform 0.22s var(--ease);
+}
+.card:hover { border-color: #2c2c30; background: var(--panel-2); transform: translateY(-1px); }
+.card-top { display: flex; align-items: center; gap: 11px; }
+.glyph {
+  width: 34px; height: 34px; border-radius: 9px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  background: #191a14; border: 1px solid var(--border);
+  font: 600 13px/1 var(--font-display); color: var(--text-2); letter-spacing: -0.02em;
+}
+.card-name { font-weight: 600; font-size: 14px; letter-spacing: -0.01em; }
+.card-slug { color: var(--text-3); font: 400 11px/1.3 var(--font-data); margin-top: 3px; }
+.card-metric { margin-left: auto; text-align: right; }
+.metric-v { font: 500 13px/1 var(--font-data); letter-spacing: -0.01em; }
+.metric-d { font: 500 11px/1 var(--font-data); margin-top: 5px; }
+.d-ok { color: var(--lime); }
+.d-bad { color: var(--bad); }
+.d-flat { color: var(--text-3); }
+.card-foot {
+  display: flex; align-items: center; gap: 6px;
+  margin-top: 14px; padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
+  color: var(--text-3); font-size: 11px;
+}
+.pip { width: 5px; height: 5px; border-radius: 50%; background: var(--lime); }
+.pip.held { background: var(--amber); }
+.pip.down { background: var(--bad); }
+.pip.unknown { background: transparent; border: 1px solid var(--text-3); }
+.tag {
+  margin-left: auto; font: 500 11px/1 var(--font-data); letter-spacing: 0.05em;
+  text-transform: uppercase; color: var(--text-3);
+  border: 1px solid var(--border); border-radius: 5px; padding: 3px 6px;
+}
+.card.down { border-color: rgba(255, 107, 94, 0.34); background: rgba(255, 107, 94, 0.045); }
+.card.down .card-name { color: var(--text-2); }
+
+/* ---------- pipeline strip (spec 1f) ---------- */
+.pl-strip {
+  display: flex; align-items: center; gap: 0;
+  margin: 8px 0 6px; padding: 16px 18px;
+  background: var(--canvas-2);
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pl-node {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 11.5px; color: var(--text-3);
+  white-space: nowrap; letter-spacing: 0.01em;
+}
+.pl-node b { color: var(--text-2); font-weight: 550; }
+.pl-node .pl-dot { width: 4px; height: 4px; border-radius: 50%; background: #2e2e33; }
+.pl-node.hot { color: var(--lime); }
+.pl-node.hot b { color: var(--lime); }
+.pl-link {
+  flex: 1; min-width: 22px; height: 1px; margin: 0 10px; position: relative;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.1), transparent);
+}
+/* The dot travels only while the gateway is actually serving. A static strip
+   means "nothing completed since the last poll". */
+@media (prefers-reduced-motion: no-preference) {
+  .pl-link.live::after {
+    content: "";
+    position: absolute; top: -1.5px; width: 4px; height: 4px; border-radius: 50%;
+    background: var(--lime);
+    animation: plTravel 4.6s linear infinite;
+  }
+  @keyframes plTravel { from { left: -2%; } to { left: 100%; } }
+}
+
+/* ---------- lifecycle controls (spec 5) ---------- */
+.btn.quiet {
+  background: none;
+  border-color: transparent;
+  color: var(--text-3);
+}
+.btn.quiet:hover { color: var(--text); border-color: var(--border-2); background: var(--panel-2); }
+
+.modal-back {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  background: rgba(6, 6, 7, 0.72);
+  padding: 24px;
+}
+.modal {
+  width: min(420px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 20px 22px 18px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+.modal-title { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 8px; }
+.modal-body { font-size: 13px; color: var(--text-2); margin: 0 0 18px; line-height: 1.5; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.btn.is-stop { border-color: rgba(255, 107, 94, 0.45); color: var(--bad); }
+.btn.is-stop:hover { background: rgba(255, 107, 94, 0.1); color: var(--bad); }
+
+.banner {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 0 0 14px;
+  padding: 11px 14px;
+  border: 1px solid rgba(227, 167, 60, 0.35);
+  background: rgba(227, 167, 60, 0.07);
+  border-radius: 10px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.banner b { color: var(--amber); font-weight: 600; }
+.banner.is-bad { border-color: rgba(255, 107, 94, 0.4); background: rgba(255, 107, 94, 0.07); }
+.banner.is-bad b { color: var(--bad); }
+
+/* While the gateway is restarting the chip must stop claiming it is live. */
+body.is-reconnecting .live,
+body.is-reconnecting .live .dot { animation: none; }
+body.is-reconnecting .live { color: var(--text-3); border-color: var(--border-2); }
+body.is-reconnecting .live .dot { background: var(--text-3); box-shadow: none; }
+
+.stage-foot code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-2);
+  background: var(--panel-3);
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.stage-foot b { color: var(--text-2); font-weight: 550; }
+
+/* ---------- reduced motion: freeze motion, keep meaning ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .arc { display: none; }
+  .pulse { display: none; }
+  .node { transition: none; }
+  .card { transition: none; }
+  .card:hover { transform: none; }
 }

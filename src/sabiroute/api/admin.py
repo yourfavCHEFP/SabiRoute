@@ -1,6 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+import logging
+import os
+import signal
+import sys
+import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -20,6 +27,7 @@ from ..security.keys import (
     revoke_api_key,
     rotate_api_key,
 )
+from .completions import RECENT_REQUESTS
 
 router = APIRouter(
     prefix="/admin",
@@ -128,6 +136,150 @@ async def error_snapshot(request: Request) -> dict[str, Any]:
 @router.get("/usage")
 async def usage_snapshot(request: Request) -> dict[str, Any]:
     return cast(dict[str, Any], _state(request).usage.totals())
+
+
+#: Fail-closed default (owner ruling 2026-11-29): when
+#: SABIROUTE_LIFECYCLE_ALLOW_CIDRS is unset or empty, only loopback may drive a
+#: lifecycle action. A missing variable must never widen the surface that can
+#: stop the gateway, so LAN reach is an explicit opt-in rather than a default.
+LIFECYCLE_DEFAULT_CIDRS = ("127.0.0.1/32", "::1/128")
+
+logger = logging.getLogger(__name__)
+
+
+def _client_host(request: Request) -> str:
+    # request.client.host is the socket peer. Behind a reverse proxy that is the
+    # proxy's address and X-Forwarded-For is not trusted, so a proxied
+    # deployment allowlists the proxy, not the caller.
+    client = request.client
+    return client.host if client is not None else ""
+
+
+def _allowed_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    raw = os.environ.get("SABIROUTE_LIFECYCLE_ALLOW_CIDRS", "")
+    entries = [e.strip() for e in raw.split(",") if e.strip()]
+    if not entries:
+        entries = list(LIFECYCLE_DEFAULT_CIDRS)
+    nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for entry in entries:
+        try:
+            nets.append(ipaddress.ip_network(entry, strict=False))
+        except ValueError:
+            logger.warning("lifecycle: ignoring unparseable CIDR %r", entry)
+    return nets
+
+
+def _source_allowed(host: str) -> bool:
+    """Both address families are matched explicitly: Starlette reports the IPv6
+    loopback as "::1", which a dotted-quad-only check would refuse - looking
+    like the gate working while locking the operator out of their own machine."""
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(addr in net for net in _allowed_networks() if net.version == addr.version)
+
+
+def _lifecycle_disabled() -> bool:
+    # House style reads env at the point of use (main.py:205, gateway.py:297);
+    # this tree has no settings module, by owner ruling on 2026-11-28.
+    return os.environ.get("SABIROUTE_ALLOW_LIFECYCLE") != "1"
+
+
+def _refusal(request: Request) -> str | None:
+    """Why this request may not drive lifecycle, or None when it may.
+
+    The string names the observed source and the variable on purpose: a
+    fail-closed default is only acceptable when it explains itself, so a locked
+    out operator sees which entry to add instead of guessing.
+    """
+    host = _client_host(request)
+    if not _source_allowed(host):
+        return f"source {host or 'unknown'} is outside SABIROUTE_LIFECYCLE_ALLOW_CIDRS"
+    if _lifecycle_disabled():
+        return "SABIROUTE_ALLOW_LIFECYCLE is not 1"
+    return None
+
+
+def _require_lifecycle(request: Request) -> None:
+    """Gates 2 and 3. Gate 1 is the router's admin-auth dependency."""
+    reason = _refusal(request)
+    if reason is not None:
+        logger.warning("lifecycle refused: %s", reason)
+        raise HTTPException(status_code=403, detail=f"lifecycle disabled: {reason}")
+
+
+def _restart_process() -> None:  # pragma: no cover - replaces the process image
+    """Re-exec this process with the same argv: same PID, fresh config.
+
+    ``sys.orig_argv`` is the launcher command as typed, which is what must be
+    replayed. Under ``python -m uvicorn``, ``sys.argv`` starts at the module's
+    own path, so ``[sys.executable, *sys.argv]`` becomes
+    ``python /.../uvicorn/__main__.py``. That puts the uvicorn package
+    directory first on ``sys.path``, where ``uvicorn/logging.py`` shadows the
+    stdlib ``logging`` module and the new process dies on a circular import.
+    Verified 2026-11-29: the gateway failed to come back and the log showed
+    ``AttributeError: partially initialized module 'logging'``.
+    """
+    time.sleep(0.1)  # let the 202 leave the socket first
+    sys.stdout.flush()
+    sys.stderr.flush()
+    argv = list(getattr(sys, "orig_argv", None) or [sys.executable, *sys.argv])
+    os.execv(argv[0], argv)
+
+
+def _shutdown_process() -> None:  # pragma: no cover - signals the process
+    """SIGTERM to self once the response has had time to flush."""
+
+    def _terminate() -> None:
+        time.sleep(0.25)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=_terminate, name="sabiroute-shutdown", daemon=True).start()
+
+
+@router.post("/gateway/restart", status_code=202)
+async def restart_gateway(request: Request) -> dict[str, Any]:
+    """Restart the gateway. Admin auth, loopback, and the env gate must pass."""
+    _require_lifecycle(request)
+    logger.info("lifecycle restart accepted from %s", _client_host(request))
+    threading.Thread(target=_restart_process, name="sabiroute-restart", daemon=True).start()
+    return {"ok": True, "action": "restart"}
+
+
+@router.post("/gateway/shutdown", status_code=202)
+async def shutdown_gateway(request: Request) -> dict[str, Any]:
+    """Stop the gateway after the response is sent. All three gates apply."""
+    _require_lifecycle(request)
+    logger.info("lifecycle shutdown accepted from %s", _client_host(request))
+    _shutdown_process()
+    return {"ok": True, "action": "shutdown"}
+
+
+@router.get("/gateway/capabilities")
+async def gateway_capabilities(request: Request) -> dict[str, Any]:
+    """Report whether lifecycle would be permitted. Evaluates gates 1-3 and
+    performs nothing: no process is restarted, stopped or signalled.
+
+    ``reason`` is the human-readable why-disabled, empty when both would be
+    allowed. It names the caller's own observed source so a refused operator
+    learns what to add, and reveals nothing about other allowlist entries.
+    """
+    reason = _refusal(request)
+    allowed = reason is None
+    return {"restart": allowed, "shutdown": allowed, "reason": reason or ""}
+
+
+@router.get("/requests/recent")
+async def recent_requests_snapshot() -> dict[str, Any]:
+    """The bounded per-request ring, newest first.
+
+    Six fields only — ts, route, status, latency_ms, tokens, category. No
+    prompt text, no response text, no client address, no credential. Admin
+    auth is inherited from the router dependency, and the ring is bounded at
+    ``RECENT_REQUESTS_MAXLEN`` so this can never become a transcript.
+    """
+    return {"requests": RECENT_REQUESTS.snapshot()}
 
 
 @router.post("/api-keys", status_code=201)
