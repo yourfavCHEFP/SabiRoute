@@ -327,3 +327,149 @@ def test_every_data_panel_reports_its_own_freshness():
     assert "freshHead(" not in quick, (
         "the quick-start prose is static; it has no reading to date"
     )
+
+
+def test_stale_keeps_the_reading_it_marks_stale():
+    """STAGE-5 §6: STALE dates a reading, so the reading has to still be there.
+
+    ``load()`` rebuilds ``state.data`` every cycle. Before retention, a source
+    that failed dropped its payload at the same moment its snapshot was kept,
+    so the panel showed a STALE badge over an em dash — the mark pointed at a
+    number that had already been erased. ``state.lastGood`` now holds it.
+
+    The second half is what keeps this honest rather than convenient. Payload
+    presence is a *verdict* in places: the key-store check treats an answered
+    ``/admin/metrics`` as proof the key store works, and the LiteLLM check
+    reads health to decide reachability. If those read a retained payload, a
+    dead endpoint would report PASS from a reading hours old. So display and
+    verdict read through separate helpers, and ``metrics``/``daily`` are never
+    retained at all — metrics feeds headline tiles that carry no as-of line,
+    and a daily payload answers one specific request window.
+    """
+    script = read("dashboard.js")
+
+    assert re.search(r"lastGood:\s*\{\s*\}", script), (
+        "state.lastGood is missing; a failed cycle would blank the reading its "
+        "STALE mark refers to"
+    )
+    assert "state.lastGood[item.name] = item.value" in script, (
+        "the loader never records a last-good payload, so every STALE badge "
+        "would still sit over an em dash"
+    )
+
+    # Exactly which sources may be carried across a failure. Parsed rather than
+    # grepped so that adding `metrics` or `daily` here fails loudly.
+    retained_match = re.search(r"var RETAINED = \{(.*?)\};", script, re.DOTALL)
+    assert retained_match, "could not parse the RETAINED set"
+    retained = set(re.findall(r"([a-z]+):\s*1", retained_match.group(1)))
+    assert retained == {"health", "latency", "errors", "usage", "recent"}, (
+        f"retention moved: {sorted(retained)!r}"
+    )
+    for refused in ("metrics", "daily", "caps"):
+        assert refused not in retained, (
+            f"{refused!r} must not be retained: its surfaces carry no as-of "
+            "mark, so a carried-over payload would read as current"
+        )
+
+    # The display path may fall back; it must also refuse for anything not in
+    # RETAINED, so the set above is load-bearing and not documentation.
+    _, display = _strip_function(script, "readDisplay")
+    assert display, "readDisplay is missing"
+    assert "RETAINED[name]" in display, (
+        "readDisplay falls back without checking RETAINED, so an unbadged "
+        "source could be served stale data"
+    )
+    assert "state.lastGood[name]" in display, (
+        "readDisplay never reads state.lastGood; retention would be inert"
+    )
+
+    # The four row accessors feed panels, which do carry an as-of mark.
+    for fn in ("deployments", "latencyRows", "errorRows", "usageRows"):
+        _, body = _strip_function(script, fn)
+        assert body, f"{fn} is missing"
+        assert "readDisplay(" in body, (
+            f"{fn} bypasses readDisplay, so its panel loses the reading its "
+            "STALE mark labels"
+        )
+
+    # Verdict surfaces must not read a retained payload. keyStoreCheck infers
+    # "passed" from metrics merely being present, which is exactly the reading
+    # that must never be carried over.
+    _, keystore = _strip_function(script, "keyStoreCheck")
+    assert keystore, "keyStoreCheck is missing"
+    assert "readDisplay(" not in keystore, (
+        "keyStoreCheck reads the display path; a retained metrics payload "
+        "would report the key store as working after it stopped answering"
+    )
+    _, litellm = _strip_function(script, "litellmCheck")
+    assert litellm, "litellmCheck is missing"
+    assert "state.failed.health" in litellm, (
+        "litellmCheck does not check whether health answered this cycle, so a "
+        "retained reading could be reported as present reachability"
+    )
+
+    # The verdict line and the stat grid carry no as-of mark of their own.
+    for fn in ("buildVerdict", "buildStats"):
+        _, body = _strip_function(script, fn)
+        assert body, f"{fn} is missing"
+        assert "readLive(" in body, (
+            f"{fn} is an undated surface but reads through the display path"
+        )
+        assert "readDisplay(" not in body, (
+            f"{fn} has no as-of mark; it must not present retained data"
+        )
+
+
+def test_a_hung_endpoint_cannot_freeze_the_console():
+    """One silent endpoint must fail alone, not take every panel with it.
+
+    ``load()`` waits on ``Promise.all`` of every fetch, so a gateway that
+    accepts the connection and then never answers froze the whole page: no
+    panel refreshed and no freshness mark could advance, because the cycle
+    that would have set them never resolved. The interval then stacked more
+    cycles on top of the wedged one.
+
+    Two properties are asserted, because either one alone leaves the other
+    hole open: every request is bounded (so a silent endpoint becomes a failed
+    poll), and a cycle cannot start while another is running (so a slow
+    endpoint does not multiply into overlapping cycles).
+    """
+    script = read("dashboard.js")
+
+    bound = re.search(r"var FETCH_TIMEOUT_MS = (POLL_MS|\d+);", script)
+    assert bound, "FETCH_TIMEOUT_MS is missing; requests are unbounded again"
+    if bound.group(1) != "POLL_MS":
+        assert int(bound.group(1)) <= 15000, (
+            "a request bound longer than the poll period lets the interval "
+            "stack cycles on a wedged endpoint"
+        )
+
+    _, get = _strip_function(script, "getJSON")
+    assert get, "getJSON is missing; the timeout assertions would prove nothing"
+    assert "AbortController" in get, (
+        "getJSON does not abort a request that overruns; a silent endpoint "
+        "would hang the cycle again"
+    )
+    assert "FETCH_TIMEOUT_MS" in get, (
+        "FETCH_TIMEOUT_MS is declared but never used as the abort deadline"
+    )
+    assert "TIMEOUT" in get, (
+        "an aborted request is not given its own error code, so it would be "
+        "indistinguishable from a network error in the freshness path"
+    )
+    # Both settle paths must clear the timer, or a resolved request leaves a
+    # live abort pending behind it.
+    assert get.count("done();") >= 2, (
+        "the abort timer is not cleared on both the success and failure paths"
+    )
+    assert "clearTimeout" in get, "the abort timer is never cleared"
+
+    _, loader = _strip_function(script, "load")
+    assert loader, "load is missing"
+    assert "if (loadInFlight)" in loader, (
+        "load() does not guard against overlapping cycles"
+    )
+    assert script.count("loadInFlight = false") >= 3, (
+        "loadInFlight must be declared and released on both the success and "
+        "failure paths, or one throw stops polling for the life of the page"
+    )

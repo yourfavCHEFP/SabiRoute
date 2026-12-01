@@ -9,6 +9,10 @@
 
   var STORE_KEY = "sabiroute.console.admincredential";
   var POLL_MS = 15000;
+  // One poll period is also the point at which a request stops being slow and
+  // starts being a failed poll. Letting a request outlive its period is what
+  // lets the interval stack overlapping cycles.
+  var FETCH_TIMEOUT_MS = POLL_MS;
   var DASH = "—";
 
   // D-07: a three-state draw-time filter, never a topology-mode selector.
@@ -39,6 +43,12 @@
     recent: "/admin/requests/recent",
     caps: "/admin/gateway/capabilities"
   };
+
+  // Sources whose last good payload is kept so a failed cycle can still show
+  // the reading it marks STALE. The rest must read current or not at all:
+  // `metrics` and `caps` feed surfaces that carry no as-of line or that gate
+  // lifecycle actions, and a retained copy there would read as current.
+  var RETAINED = { health: 1, latency: 1, errors: 1, usage: 1, recent: 1 };
 
   var VIEWS = [
     { id: "overview", group: "Console", title: "Overview", sub: "Verdict and totals", icon: "pulse" },
@@ -125,12 +135,26 @@
     var key = readKey();
     var headers = { Accept: "application/json" };
     if (key) { headers.Authorization = "Bearer " + key; }
-    return fetch(path, {
+    // A gateway that accepts the connection and then never answers used to
+    // wedge the whole console: load() waits on Promise.all, so one silent
+    // endpoint froze every panel and the interval piled more attempts on top.
+    // Bound each request to one poll period. A request that misses that bound
+    // is a failed poll like any other, which the freshness marks already know
+    // how to show; silence is not allowed to pass for slowness.
+    var ctl = typeof AbortController === "function" ? new AbortController() : null;
+    var opts = {
       method: "GET",
       headers: headers,
       credentials: "omit",
       cache: "no-store"
-    }).then(function (res) {
+    };
+    if (ctl) { opts.signal = ctl.signal; }
+    var timer = ctl
+      ? window.setTimeout(function () { ctl.abort(); }, FETCH_TIMEOUT_MS)
+      : null;
+    function done() { if (timer !== null) { window.clearTimeout(timer); } }
+
+    return fetch(path, opts).then(function (res) {
       if (res.status === 401 || res.status === 403) {
         writeKey("");
         var err = new Error("credential rejected");
@@ -146,6 +170,19 @@
       return res.json().then(function (v) {
         return { value: v, snap: snapshotOf(res) };
       });
+    }).then(function (out) {
+      // Cleared here rather than on response headers: a body that stalls
+      // mid-read must still trip the bound.
+      done();
+      return out;
+    }, function (e) {
+      done();
+      if (e && e.name === "AbortError") {
+        var t = new Error("timed out after " + FETCH_TIMEOUT_MS + " ms");
+        t.code = "TIMEOUT";
+        throw t;
+      }
+      throw e;
     });
   }
 
@@ -266,6 +303,22 @@
     // Per endpoint too. A failed metrics call must not mark the request list
     // stale, because the request list did answer.
     failed: {},
+    // The last payload each source actually returned. state.data is rebuilt
+    // every cycle, so a failed source used to lose its reading at the same
+    // moment its snapshot was kept: the panel said STALE over an em dash. This
+    // keeps the reading so the mark has something to be stale about.
+    //
+    // Not a general fallback. Payload presence is itself a verdict in places
+    // (the key-store check reads `metrics`, the LiteLLM check reads `health`),
+    // and a retained payload must never pass for a fresh one there -- so
+    // display and verdict read through separate helpers below.
+    //
+    // `metrics` and `daily` are deliberately not retained: metrics feeds the
+    // rail counts, the verdict banner and the stat tiles, none of which carry
+    // an as-of line, so a stale copy would read as current; and a daily
+    // payload answers the specific window this cycle asked for, so carrying it
+    // over would relabel yesterday's answer as today's question.
+    lastGood: {},
     dailyError: null,
     // Topology selection is local and cheap. Only `filter` touches the table.
     sel: "",
@@ -394,7 +447,10 @@
     var m = metricsOf();
     foot.appendChild(railStat("Requests", fmt(pickNum(m, ["requests_total", "requests", "total"]))));
     foot.appendChild(railStat("Failed", fmt(pickNum(m, ["requests_failed", "failed", "failures"]))));
-    foot.appendChild(railStat("Deployments", String(deployments().length)));
+    // No as-of mark here either, and "0" would read as "no deployments" when
+    // the truth is "health did not answer", so a failed cycle shows a dash.
+    foot.appendChild(railStat("Deployments",
+      state.failed.health ? DASH : String(toRecords(readLive("health")).length)));
 
     var actions = el("div", "rail-actions");
     var refresh = el("button", "btn", "Refresh");
@@ -474,33 +530,62 @@
     return null;
   }
 
+  /* Rail nav counts. These sit outside every panel's freshness head, so they
+     read the current cycle only and drop to no-count when their source failed:
+     a number here would otherwise look as current as the nav it labels. */
   function countFor(id) {
     if (!state.data) { return null; }
-    if (id === "routing") { return String(deployments().length); }
-    if (id === "errors") { return String(errorRows().length); }
-    if (id === "tokens") { return String(usageRows().length); }
+    if (id === "routing") {
+      return state.failed.health ? null : String(toRecords(readLive("health")).length);
+    }
+    if (id === "errors") {
+      return state.failed.errors ? null : String(toCountRecords(readLive("errors")).length);
+    }
+    if (id === "tokens") {
+      return state.failed.usage ? null : String(toCountRecords(readLive("usage")).length);
+    }
     return null;
   }
+
+  /* Display path. A source that answered earlier and failed this cycle keeps
+     its last reading, which the panel's own freshness head then marks STALE.
+     A source that has never answered has nothing to keep and still reads as
+     unreachable, never as empty. */
+  function readDisplay(name) {
+    var cur = state.data ? state.data[name] : null;
+    if (cur) { return cur; }
+    if (state.failed && state.failed[name] && RETAINED[name]) {
+      return state.lastGood[name] || null;
+    }
+    return null;
+  }
+  /* Verdict path. Current cycle only: a retained payload must never be read as
+     evidence that something is working now. */
+  function readLive(name) { return state.data ? state.data[name] : null; }
 
   function metricsOf() {
     var d = state.data;
     if (!d || !isObj(d.metrics)) { return null; }
     return d.metrics;
   }
-  function deployments() { return state.data ? toRecords(state.data.health) : []; }
-  function latencyRows() { return state.data ? toRecords(state.data.latency) : []; }
-  function errorRows() { return state.data ? toCountRecords(state.data.errors) : []; }
-  function usageRows() { return state.data ? toCountRecords(state.data.usage) : []; }
+  function deployments() { return toRecords(readDisplay("health")); }
+  function latencyRows() { return toRecords(readDisplay("latency")); }
+  function errorRows() { return toCountRecords(readDisplay("errors")); }
+  function usageRows() { return toCountRecords(readDisplay("usage")); }
 
-  function meanLatency() {
-    var lat = latencyRows(), sum = 0, seen = 0;
-    for (var i = 0; i < lat.length; i++) {
-      var a = num(pick(lat[i], ["average_ms", "avg_ms", "mean_ms"]));
+  function meanOf(rows) {
+    var sum = 0, seen = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var a = num(pick(rows[i], ["average_ms", "avg_ms", "mean_ms"]));
       if (a !== null) { sum += a; seen++; }
     }
     if (!seen) { return null; }
     return Math.round((sum / seen) * 10) / 10;
   }
+  function meanLatency() { return meanOf(latencyRows()); }
+  /* Current cycle only. The verdict line and the stat tiles carry no as-of
+     mark, so an average there has to be measured now or not shown at all. */
+  function liveMeanLatency() { return meanOf(toRecords(readLive("latency"))); }
 
   // Identity of the route whose node currently holds focus, or null. Read
   // before a rebuild destroys the node so focus can be restored afterwards.
@@ -558,7 +643,10 @@
     var tone = "ok";
     var icoName = "shield";
 
-    var deps = deployments();
+    // The verdict is the loudest claim on the page and carries no as-of mark,
+    // so it is built from this cycle's readings only -- never from the ones a
+    // STALE badge is labelling elsewhere.
+    var deps = toRecords(readLive("health"));
     if (state.error) {
       parts.push(state.keyRejected ? "Credential rejected" : "Admin endpoint unreachable");
       tone = "bad";
@@ -591,7 +679,7 @@
       parts.push("failure count unknown");
     }
 
-    var mean = meanLatency();
+    var mean = liveMeanLatency();
     if (mean !== null) { parts.push("avg " + mean + " ms"); }
 
     var box = el("div", "verdict" + (tone === "warn" ? " tone-warn" : tone === "bad" ? " tone-bad" : ""));
@@ -642,12 +730,12 @@
     grid.appendChild(statTile("clock", "Rate limited", fmt(pickNum(m, ["requests_rate_limited", "rate_limited", "limited"])),
       "rejected by budget policy", "amber"));
 
-    var mean = meanLatency();
+    var mean = liveMeanLatency();
     grid.appendChild(statTile("clockup", "Mean latency",
       mean === null ? DASH : mean + " ms",
-      mean === null ? "no latency samples" : "across " + latencyRows().length + " models", ""));
+      mean === null ? "no latency samples" : "across " + toRecords(readLive("latency")).length + " models", ""));
 
-    var deps = deployments(), up = 0;
+    var deps = toRecords(readLive("health")), up = 0;
     for (var d = 0; d < deps.length; d++) { if (stateOf(deps[d]).tone === "up") { up++; } }
     grid.appendChild(statTile("server", "Deployments",
       deps.length ? up + "/" + deps.length : "0",
@@ -904,10 +992,13 @@
   function unmeasured(rec) { return toneOf(rec) === "unknown"; }
 
   function mapCounts(routes) {
-    // With no health answer no route has a state at all, so serving and
-    // attention are unknown (null, rendered as an em dash) while every route
-    // is counted as unmeasured. A 0 here would be a verdict, not a reading.
-    if (!state.data || !state.data.health) {
+    // Counted from the same rows the map is drawing. When health has failed
+    // this cycle those are the retained ones, sitting behind the panel's STALE
+    // mark, so the counts and the nodes cannot disagree about what is on
+    // screen. With no health answer ever, no route has a state at all, so
+    // serving and attention are unknown (rendered as an em dash) while every
+    // route counts as unmeasured: a 0 there would be a verdict, not a reading.
+    if (!readDisplay("health")) {
       return { all: routes.length, serving: null, attention: null, unknown: routes.length };
     }
     var serving = 0, attention = 0, unknown = 0;
@@ -2191,6 +2282,13 @@
       return { label: label, state: "unknown",
         why: "The admin credential was rejected, so nothing could be measured." };
     }
+    // The topology and route table may still be showing health's last reading
+    // behind a STALE mark. A retained reading cannot speak for reachability
+    // now, so this check answers unknown rather than re-reading it as fresh.
+    if (state.failed && state.failed.health) {
+      return { label: label, state: "unknown",
+        why: "Health has not answered this cycle, so reachability is not observable." };
+    }
     if (!state.data || !state.data.health) {
       return { label: label, state: "unknown",
         why: "No health payload has arrived yet." };
@@ -2503,8 +2601,9 @@
 
   /* ---------- recent requests (spec 4) ---------- */
   function recentRows() {
-    if (!state.data || !state.data.recent) { return []; }
-    var list = state.data.recent.items;
+    var payload = readDisplay("recent");
+    if (!payload) { return []; }
+    var list = payload.items;
     if (!Array.isArray(list)) { return []; }
     return list.filter(function (r) { return r !== null && typeof r === "object"; });
   }
@@ -2637,7 +2736,8 @@
 
     // A bounded table without a footer silently implies that only this many
     // requests happened. The bound follows the parameter the page requested.
-    var shown = state.data && state.data.recent ? num(state.data.recent.limit) : null;
+    var recentPayload = readDisplay("recent");
+    var shown = recentPayload ? num(pick(recentPayload, ["limit"])) : null;
     if (shown !== null && rows.length >= shown) {
       panel.appendChild(el("p", "req-foot",
         "Showing the most recent " + shown +
@@ -2942,7 +3042,15 @@
     return two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds());
   }
 
+  var loadInFlight = false;
+
   function load() {
+    // One cycle at a time. The interval can fire while a previous cycle is
+    // still waiting on a slow endpoint; overlapping cycles would double the
+    // load on a gateway that is already struggling, and a fast later cycle
+    // could overwrite a slower earlier one's fresher reading.
+    if (loadInFlight) { return Promise.resolve(); }
+    loadInFlight = true;
     var names = Object.keys(ENDPOINTS), jobs = [];
     for (var i = 0; i < names.length; i++) {
       (function (name) {
@@ -2960,7 +3068,7 @@
     ));
 
     return Promise.all(jobs).then(function (res) {
-      var data = {}, firstErr = null, dailyErr = null, coreOk = false;
+      var data = {}, firstErr = null, dailyErr = null;
       for (var i = 0; i < res.length; i++) {
         var item = res[i];
         if (item.name === "daily") {
@@ -2978,7 +3086,9 @@
         if (item.ok) {
           data[item.name] = item.value;
           state.snap[item.name] = item.snap;
-          coreOk = true;
+          // Keep the reading itself, not just its timestamp, so the next
+          // failed cycle can show the number its STALE mark refers to.
+          if (RETAINED[item.name]) { state.lastGood[item.name] = item.value; }
         } else if (!firstErr) { firstErr = item.error; }
       }
       state.data = data;
@@ -2996,6 +3106,13 @@
       renderRail();
       renderStage();
       if (state.keyRejected) { toast("Credential rejected - cleared"); }
+    }).then(function () {
+      loadInFlight = false;
+    }, function (err) {
+      // Released on the failure path too, or one unexpected throw would stop
+      // polling for the life of the page.
+      loadInFlight = false;
+      throw err;
     });
   }
 
