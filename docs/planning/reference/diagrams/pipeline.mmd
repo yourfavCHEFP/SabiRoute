@@ -1,0 +1,31 @@
+sequenceDiagram
+  autonumber
+  participant Client
+  participant API as SabiRoute API
+  participant Auth as Client-key auth
+  participant Admission as Rate/budget admission
+  participant Classify as Explicit classification
+  participant Router as Capability/health/router
+  participant LiteLLM
+  participant Provider
+  participant Store as Telemetry store
+  Client->>API: POST /v1/chat/completions
+  API->>Auth: authenticate and enforce body/credential policy
+  Auth-->>API: authenticated identity
+  API->>Admission: rate and budget checks/reservation
+  Admission-->>API: admitted or reject
+  API->>Classify: derive declared request type and required capabilities
+  Classify-->>API: classification (no prompt-text intent guess)
+  API->>Router: route policy + requirements + attempted set
+  Router-->>API: eligible deployment and decision evidence
+  API->>LiteLLM: one provider attempt
+  LiteLLM->>Provider: provider API call
+  Provider-->>LiteLLM: response or retryable failure
+  alt retryable failure and attempts remain
+    API->>Router: select next eligible deployment
+    Router-->>API: next deployment or exhausted
+  end
+  LiteLLM-->>API: final response
+  API->>Store: settle usage, budget, and telemetry
+  API-->>Client: normalized response
+  Note over API,Router: Free Pool allowlist is an additional pre-execution eligibility gate when enabled.

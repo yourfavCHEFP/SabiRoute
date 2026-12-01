@@ -1,13 +1,18 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..gateway import GatewayState
+from ..monitoring.usage_series import (
+    UnknownTimezoneError,
+    day_window_utc,
+    project_recent_requests,
+)
 from ..security.auth import require_admin_key
 from ..security.keys import (
     ApiKeyBudget,
@@ -24,6 +29,39 @@ router = APIRouter(
     tags=["admin"],
     dependencies=[Depends(require_admin_key)],
 )
+
+#: Hard cap on one aggregate request, so a single page load cannot scan the
+#: whole ledger. 366 days leaves room for a leap year plus a comparison window.
+MAX_USAGE_WINDOW_DAYS = 366
+
+#: Returned with every daily aggregate so the UI captions what each figure
+#: means instead of guessing. It lives in the response rather than the frontend
+#: so the definition always travels with the data it describes.
+USAGE_DEFINITIONS: dict[str, str] = {
+    "requests": (
+        "Every admitted request, including denied, failed and unfinished ones. "
+        "Not the number of successful completions."
+    ),
+    "succeeded": "Finalized requests whose HTTP final_status is 2xx.",
+    "failed": "Finalized requests whose HTTP final_status is present and non-2xx.",
+    "unfinished": (
+        "final_status IS NULL: admitted but never finalized (crash, cancellation "
+        "or shutdown mid-flight). Neither a success nor a failure; never folded "
+        "into either."
+    ),
+    "tokens": (
+        "Skip-null sums, per column. null means no request that day recorded that "
+        "column — an unknown, not a zero."
+    ),
+    "requests_with_token_usage": (
+        "How many requests that day recorded a total_tokens value. Compare with "
+        "'requests' to judge coverage."
+    ),
+    "day": (
+        "Calendar day in the requested timezone, derived from admission time "
+        "(created_at), not completion time."
+    ),
+}
 
 
 class CreateApiKeyRequest(BaseModel):
@@ -100,6 +138,89 @@ async def error_snapshot(request: Request) -> dict[str, Any]:
 @router.get("/usage")
 async def usage_snapshot(request: Request) -> dict[str, Any]:
     return cast(dict[str, Any], _state(request).usage.totals())
+
+
+@router.get("/usage/daily")
+async def usage_daily(
+    request: Request,
+    from_date: Annotated[date, Query(alias="from")],
+    to_date: Annotated[date, Query(alias="to")],
+    timezone_name: Annotated[str, Query(alias="tz")] = "UTC",
+) -> dict[str, Any]:
+    """Cross-key, date-ranged ledger aggregate, one bucket per calendar day.
+
+    Semantics live in :mod:`sabiroute.monitoring.usage_series` and are stated
+    in the response's ``definitions`` block so the UI can caption honestly.
+    Days with no ledger rows are absent — never zero-filled.
+    """
+    if to_date <= from_date:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": {
+                    "message": "The 'to' date must be after the 'from' date.",
+                    "type": "invalid_date_range",
+                }
+            },
+        )
+    if (to_date - from_date).days > MAX_USAGE_WINDOW_DAYS:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": {
+                    "message": (
+                        "The requested window exceeds "
+                        f"{MAX_USAGE_WINDOW_DAYS} days."
+                    ),
+                    "type": "date_range_too_wide",
+                }
+            },
+        )
+    try:
+        start, end = day_window_utc(
+            start=from_date, end=to_date, timezone_name=timezone_name
+        )
+    except UnknownTimezoneError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": {"message": str(exc), "type": "unknown_timezone"}},
+        ) from exc
+
+    store = _key_store(request)
+    state = _state(request)
+    days = await state.store_executor.run(
+        store.aggregate_daily_usage,
+        start=start,
+        end=end,
+        timezone_name=timezone_name,
+    )
+    first_recorded_at = await state.store_executor.run(store.first_usage_recorded_at)
+    return {
+        "window": {
+            "from": from_date.isoformat(),
+            "to": to_date.isoformat(),
+            "timezone": timezone_name,
+        },
+        "first_recorded_at": first_recorded_at,
+        "empty": not days,
+        "days": days,
+        "definitions": USAGE_DEFINITIONS,
+    }
+
+
+@router.get("/requests/recent")
+async def recent_requests(
+    request: Request,
+    limit: int = Query(default=20, ge=1, le=100),
+) -> dict[str, Any]:
+    """Newest-first cross-key ledger rows, six fields, no content (A13)."""
+    store = _key_store(request)
+    state = _state(request)
+    events = await state.store_executor.run(store.list_recent_usage, limit=limit)
+    return {
+        "limit": limit,
+        "items": project_recent_requests(events, limit=limit),
+    }
 
 
 @router.post("/api-keys", status_code=201)

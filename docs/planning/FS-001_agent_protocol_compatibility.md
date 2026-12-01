@@ -1,0 +1,121 @@
+# FS-001: Agent-protocol compatibility kit
+
+- **Status:** Proposed (see `APPROVALS.md`)
+- **Date / owner:** 22 November 2026 / SabiRoute owner
+- **Existing phases:** 01 (gateway request path), 09 (authentication), 10 (budgets), 11 (capability derivation), 14 (benchmarks), 18 (regression tests); setup CLI overlaps feature 9 (config-as-code and setup CLI)
+- **Base commit:** `9f162dede9f1320ec52f6cc654e1269b2e1e7e10`
+- **Scope source:** `SCOPE_v1.md`, additions A1 (protocol compatibility), A2 (prompt-cache passthrough), A3 (OpenTelemetry export)
+- **Effort:** author's estimate, unverified: milestones M0 to M3 about 9 to 13 ideal days; M5 about 2 to 4; M4 is counted inside feature 9 (8 days). Re-estimate after the discovery task in `prompts/01_fs001_discovery.md`.
+
+## User and task
+
+A developer or small team (D-01) points a coding agent at SabiRoute by setting a base URL and key, then works normally: Claude Code (Anthropic Messages protocol), Codex-style clients (OpenAI Responses protocol), and chat-completions clients such as editors. SabiRoute should apply the same authentication, budgets, capability checks, routing and telemetry whichever protocol the client speaks.
+
+## Problem and verified evidence
+
+**[Verified, repository clone, 2026-11-22]**
+- Model traffic enters through `POST /v1/chat/completions` only. No `/v1/messages` or `/v1/responses` route exists, and a search found no `/v1/models` route.
+- Clients authenticate with `Authorization: Bearer`, and `src/sabiroute/api/completions.py` rejects credentials supplied in the request body.
+- Streaming is implemented (`LiteLLMStream`, stream options handling). Tool and tool-choice usage is detected for capability eligibility (`capabilities.py`, `request_transform/capability.py`).
+- A `request_transform/` package exists with `canonical.py`, `pipeline.py`, `guard.py`, `compression.py`. The author has not read `canonical.py` and does not know whether it can represent tool calls and system prompts for new protocols.
+- Request body-size and deadline middleware exist (`api/body_limit.py`, `api/deadline.py`).
+- LiteLLM is pinned at 1.110.2 in `uv.lock`.
+
+**[Per the planning files, not re-verified]** OmniRoute documents agent setup for Claude Code, Codex, Cursor, OpenCode, Cline and Copilot. This is the main place it is ahead for the coding-agent audience.
+
+**[Inference]** Without Anthropic-style and Responses-style endpoints, Claude Code and Codex users cannot use SabiRoute directly, so every agent-facing differentiator (including memory) is unreachable for them. This is table stakes to reach parity, not a differentiator on its own.
+
+## Goals and non-goals
+
+**Goals**
+1. Anthropic Messages API route that works with Claude Code for text, system prompts, multi-turn, streaming and tool use.
+2. OpenAI Responses API route that works with Codex-style clients for text, streaming and function tools.
+3. `GET /v1/models` that lists the virtual models a key may use.
+4. All new routes feed the existing pipeline. No bypass, no second policy path.
+5. Prompt-cache passthrough and optional OpenTelemetry export.
+6. A setup CLI that prints (and optionally writes) client configuration.
+7. A published compatibility matrix by client and version.
+
+**Non-goals (first release)**
+- Claiming compatibility with every client or every protocol feature (batches, files API, computer-use tools, audio, embeddings).
+- Image or document content blocks unless the capability layer can verify the selected provider supports them. Unsupported content must be rejected with a protocol-native 400, never silently dropped.
+- Exposing LiteLLM's own proxy routes directly. That would skip SabiRoute's policy.
+- Any novelty claim. This feature is parity work.
+
+## Design
+
+**Edge adapters.** Each protocol gets a request adapter (protocol request to the internal canonical form), a response adapter (provider result to protocol response) and a stream adapter (provider chunks to protocol events). The pipeline in the middle is unchanged: authentication, rate and budget admission, explicit classification, capability eligibility, passive health, deterministic selection, one LiteLLM attempt with bounded fallback, settlement and telemetry.
+
+**Capability derivation.** Tools, tool choice, streaming and any vision or document content are translated into the same capability requirements the chat path already derives, so unsupported combinations are excluded from candidates with an explainable reason.
+
+**Authentication.** Accept the credential styles these clients send (bearer token and an API-key header style) and map both to the same key verification and scoping path. Verify each client's current behavior before certifying it. Keys in the body remain rejected.
+
+**Tool-call fidelity.** Preserve tool call ids, parallel calls, streamed argument fragments and tool results across translation. A tool result or tool call that cannot be represented is an error, not a silent drop.
+
+**Errors.** Map pipeline errors (401, 403, 429 budget or rate, 400 validation, 5xx and upstream failures) into each protocol's native error shape and event, including errors that happen after streaming has started.
+
+**Mid-stream behavior.** Match the existing `/v1/chat/completions` semantics (inspect `completions.py`): no silent provider switch after the first byte unless current policy already does that. Emit a protocol-native terminal error event.
+
+**Prompt-cache passthrough (A2).** Preserve cache-control markers on content blocks when the selected provider supports them; otherwise strip them and record that in the route-decision record. Record cache read and cache creation token counts as separate nullable fields. Keep any SabiRoute-added content (for example memory, per ADR-001) after the cacheable prefix. Do not claim savings until measured. Verify LiteLLM 1.110.2 behavior first.
+
+**OpenTelemetry (A3).** Off by default. One span per pipeline stage with request id, route-decision id, deployment, status and token counts. No prompts, completions, memory text or keys in any attribute.
+
+**Setup CLI (M4).** `sabiroute setup <client>` prints configuration by default (dry run). `--write` writes only to a path the user confirms, makes a backup first, and writes an environment-variable reference, never the key itself. Each template records the client version and date it was last verified against. Starting points to verify against current client docs, not facts: Claude Code reads a base-URL and an auth-token environment variable (the repository's own `claude.yml` already sets `ANTHROPIC_BASE_URL`); Codex uses a custom model-provider entry in its TOML config. Confirm whether the pinned Codex version requires the Responses protocol for custom providers.
+
+## Data model, API and configuration
+
+- **Tables:** none in the first release.
+- **Telemetry fields (nullable):** `client_protocol` (`openai_chat`, `anthropic_messages`, `openai_responses`), `cache_read_tokens`, `cache_creation_tokens`, `cache_control_dropped`.
+- **Routes:** `POST /v1/messages`, `POST /v1/responses`, `GET /v1/models`. Each behind its own flag, default off until its conformance suite passes. A disabled route returns 404.
+- **Configuration keys (proposed):** `protocols.anthropic_messages.enabled`, `protocols.openai_responses.enabled`, `models_endpoint.enabled`, `prompt_cache.passthrough`, `otel.enabled`.
+
+## Security, privacy and license
+
+- Same authentication, scoping, rate limits, budgets, body limits and deadlines on every protocol. Uniform error bodies that leak no internal detail.
+- Never log keys or prompt content. Telemetry and spans carry ids and counts only.
+- Implement from public protocol documentation. If any OmniRoute code or tests are reused, keep the MIT notice; do not import LiteLLM's `enterprise/` directory. This is engineering guidance, not legal advice.
+
+## Milestones
+
+| ID | Milestone | Ideal days (estimate) | Done when |
+|---|---|---|---|
+| M0 | `GET /v1/models` | 1 | Lists only the virtual models the key may use; no provider secrets or hidden deployments |
+| M1 | Anthropic Messages, non-streaming, text and system prompts | 2-3 | A stub-upstream conformance suite passes; policies identical to chat path |
+| M2 | Anthropic streaming and tool use | 3-4 | Event ordering, tool ids and argument fragments correct; mid-stream error event |
+| M3 | OpenAI Responses (text, streaming, function tools) | 3-5 | Conformance suite passes against a stub upstream |
+| M4 | Setup CLI | 2-4 (inside feature 9) | Dry run prints valid config; write mode backs up and never writes secrets |
+| M5 | Prompt-cache passthrough and OpenTelemetry export | 2-4 | Cache fields populated; no sensitive attribute in any span |
+
+## Acceptance tests
+
+- **Translation unit tests:** system prompt, multi-turn, tool use and tool results, parallel tool calls, unsupported content rejected.
+- **Streaming tests:** event order and termination, large streams, client disconnect, upstream failure before and after the first byte.
+- **Policy parity:** the same invalid key, exhausted budget, rate limit and capability mismatch produce equivalent decisions on every protocol.
+- **Regression:** golden tests prove `/v1/chat/completions` behavior is unchanged.
+- **Security:** keys in the body rejected, both credential styles scoped correctly, no secrets in logs or spans.
+- **Client contract tests (opt-in marker):** run real client binaries against a stub upstream. Report results as tested or untested by client name and version.
+
+## Benchmarks (published with fixtures)
+
+Translation overhead p50 and p95 against the chat path; time to first token overhead for streaming; prompt-cache read ratio on a fixed synthetic workload using a real provider only under the owner's spend cap (D-06); compatibility matrix by client and version.
+
+## Failure modes and rollback
+
+If a route misbehaves, disable its flag. No schema changes mean rollback needs no migration. The chat path never depends on the new adapters.
+
+## Dependencies and sequencing
+
+Requires the Phase 01 path, Phase 09 keys, Phase 10 budgets and Phase 11 capability logic. First inspect LiteLLM 1.110.2 to see which protocol routes it already implements, and whether SabiRoute should wrap them behind its own pipeline instead of reimplementing translation. This feature belongs to the compatibility kit, before Slice B memory.
+
+## Open questions (owner, safe default)
+
+| ID | Question | Safe default |
+|---|---|---|
+| Q1 | Which clients to certify first | Claude Code, then Codex |
+| Q2 | Are tool calls included in the first Anthropic milestone | No: M1 text only, tools in M2 |
+| Q3 | Does the pinned Codex version require the Responses protocol for custom providers | Verify before M3; do not assume |
+| Q4 | Image or document blocks | Reject with a protocol-native 400 until capability evidence exists |
+
+## Approval
+
+Approved by: ______ Date: ______ Conditions: ______

@@ -1,0 +1,16 @@
+flowchart TD
+  P02[Phase 02: provider evidence] --> P11[Phase 11: verified capability matrix]
+  P05[Phase 05: fallback failure-injection evidence] --> P06[Phase 06: health and cooldown validation]
+  P11 --> P14[Phase 14: reproducible benchmark baseline]
+  P06 --> P14
+  P14 --> P17[Phase 17: security hardening; redaction and memory threat model]
+  P17 --> P18[Phase 18: regression tests for security and memory boundary]
+  P14 --> P15[Phase 15: dashboard over verified telemetry]
+  P19[Phase 19: CI/CD hardening; pin actions and verify hosted runs] --> P18
+  P13[Phase 13: repair data-integrity gates; no ML training until authorized] --> P20[Phase 20: production architecture and operational gates]
+  P16[Phase 16: private remote access] --> P20
+  P18 --> P20
+  P13 --> P20
+  P20 --> MEM[Proposed memory/context workstream only after owner scope approval]
+  classDef proposed fill:#fff7d6,stroke:#b58500,color:#222
+  class MEM proposed

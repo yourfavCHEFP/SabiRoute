@@ -11,6 +11,9 @@ import pytest
 
 from sabiroute.config.models import SabiRouteConfig
 from sabiroute.config.validation import validate_config
+from sabiroute.monitoring.usage_series import (
+    aggregate_daily_usage as aggregate_usage_buckets,
+)
 from sabiroute.providers.litellm_client import LiteLLMClientError
 from sabiroute.security.keys import (
     ApiKeyBudget,
@@ -302,6 +305,32 @@ class InMemoryApiKeyStore:
                 reverse=True,
             )
             return rows[offset : offset + limit], len(rows)
+
+    def aggregate_daily_usage(
+        self, *, start: datetime, end: datetime, timezone_name: str
+    ) -> list[dict[str, object]]:
+        with self._lock:
+            events = list(self.usage_events.values())
+        return [
+            bucket.as_dict()
+            for bucket in aggregate_usage_buckets(
+                events, start=start, end=end, timezone_name=timezone_name
+            )
+        ]
+
+    def first_usage_recorded_at(self) -> datetime | None:
+        with self._lock:
+            if not self.usage_events:
+                return None
+            return min(event.created_at for event in self.usage_events.values())
+
+    def list_recent_usage(self, *, limit: int) -> list[RequestUsageEvent]:
+        with self._lock:
+            return sorted(
+                self.usage_events.values(),
+                key=lambda event: (event.created_at, event.request_id),
+                reverse=True,
+            )[:limit]
 
 
 def enable_shared_inference(state: Any) -> Any:
