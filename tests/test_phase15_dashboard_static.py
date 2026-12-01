@@ -63,10 +63,46 @@ def test_dashboard_keeps_the_key_in_session_storage_only():
     assert "document.cookie" not in js
 
 
+def _strip_function(js: str, name: str) -> tuple[str, str]:
+    """Split ``function name(...) {...}`` into (everything else, the function).
+
+    Returns an empty body when the function is absent or its braces do not
+    balance, so the caller's assertion fails loudly instead of passing on a
+    tree it never actually inspected.
+    """
+    marker = "function " + name + "("
+    start = js.find(marker)
+    if start == -1:
+        return js, ""
+    brace = js.find("{", start)
+    if brace == -1:
+        return js, ""
+    depth = 0
+    for i in range(brace, len(js)):
+        if js[i] == "{":
+            depth += 1
+        elif js[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return js[:start] + js[i + 1:], js[start:i + 1]
+    return js, ""
+
+
 def test_dashboard_issues_no_mutating_requests():
+    """The console mutates nothing except the two gateway lifecycle calls.
+
+    RR-1: the subject of this assertion is narrowed, never weakened. The one
+    place a mutating verb may appear is ``postLifecycle``, and there it must be
+    a single POST to ``/admin/gateway/``. A mutating verb anywhere else still
+    fails the test, which is what the original assertion was protecting.
+    """
     js = read("dashboard.js")
-    assert MUTATING_VERBS.search(js) is None
-    # Every fetch is an explicit GET.
+    rest, lifecycle = _strip_function(js, "postLifecycle")
+    assert lifecycle, "postLifecycle is missing; the whitelist would prove nothing"
+    assert MUTATING_VERBS.search(rest) is None, "mutating request outside postLifecycle"
+    assert MUTATING_VERBS.findall(lifecycle) == ["POST"], "lifecycle may only POST"
+    assert lifecycle.count('"/admin/gateway/"') == 1, "one endpoint, not a general mutator"
+    # Every other fetch is an explicit GET.
     assert 'method: "GET"' in js
 
 

@@ -177,6 +177,12 @@ def build_gateway_state(
         config.routing_scoring.max_signal_age_seconds
     )
     health = HealthRegistry(backend=signals_backend)
+    # Pre-register every configured deployment so the console can render the
+    # full route set before any traffic exists. Without this the health
+    # snapshot is empty at cold start and the topology shows nothing, because
+    # registration otherwise only happens on the first success/failure mark.
+    for deployment in registry:
+        health.register(deployment.name)
     metrics = Metrics()
     latency = LatencyTracker(backend=signals_backend)
     errors = ErrorTracker()
