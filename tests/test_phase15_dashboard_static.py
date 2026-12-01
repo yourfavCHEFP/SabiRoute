@@ -111,6 +111,38 @@ def test_dashboard_never_renders_an_unknown_count_as_zero():
     assert "count === null ? DASH : String(count)" in js
 
 
+def test_freshness_is_declared_by_the_server_not_guessed_by_the_client():
+    """The client must not own the staleness threshold.
+
+    It reads ``X-Snapshot-Max-Age`` and measures elapsed time against it. If
+    this regresses to a hardcoded comparison, changing the poll interval would
+    silently redefine what "stale" means for every panel.
+    """
+    js = read("dashboard.js")
+    assert "X-Snapshot-Max-Age" in js
+    assert "X-Snapshot-At" in js
+    # The display instant is the server's own; age is measured from receipt.
+    assert "receivedAt" in js
+    assert "maxAgeMs" in js
+    # No single global stamp left behind from the pre-contract version.
+    assert "state.lastOkAt" not in js
+    assert "state.dailyAt" not in js
+
+
+def test_the_map_filter_reuses_the_state_vocabulary():
+    """Unknown is a state, not a failure.
+
+    The counts must come from ``stateOf()``, whose tones include ``unknown``.
+    Deriving them from ``healthy`` alone folded every never-measured route
+    into "needs attention" -- a verdict the gateway never issued.
+    """
+    js = read("dashboard.js")
+    assert "function toneOf(rec)" in js
+    assert 'toneOf(rec) === "up"' in js
+    assert "function unmeasured(rec)" in js
+    assert "never measured" in js
+
+
 def _strip_function(js: str, name: str) -> tuple[str, str]:
     """Split ``function name(...) {...}`` into (everything else, the function).
 

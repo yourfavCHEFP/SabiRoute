@@ -14,7 +14,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, ParamSpec, TypeVar, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..gateway import GatewayState
@@ -32,6 +32,12 @@ from ..security.keys import (
     issue_api_key,
     revoke_api_key,
     rotate_api_key,
+)
+from .freshness import (
+    HEALTH_MAX_AGE_SECONDS,
+    RECENT_MAX_AGE_SECONDS,
+    USAGE_MAX_AGE_SECONDS,
+    declare_freshness,
 )
 
 router = APIRouter(
@@ -152,7 +158,8 @@ def _issued_response(record: ApiKeyRecord, plaintext: str) -> dict[str, Any]:
 
 
 @router.get("/health")
-async def deployment_health(request: Request) -> dict[str, Any]:
+async def deployment_health(request: Request, response: Response) -> dict[str, Any]:
+    declare_freshness(response, HEALTH_MAX_AGE_SECONDS)
     return cast(dict[str, Any], _state(request).health.snapshot())
 
 
@@ -179,6 +186,7 @@ async def usage_snapshot(request: Request) -> dict[str, Any]:
 @router.get("/usage/daily")
 async def usage_daily(
     request: Request,
+    response: Response,
     from_date: Annotated[date, Query(alias="from")],
     to_date: Annotated[date, Query(alias="to")],
     timezone_name: Annotated[str, Query(alias="tz")] = "UTC",
@@ -231,6 +239,7 @@ async def usage_daily(
         timezone_name=timezone_name,
     )
     first_recorded_at = await state.store_executor.run(store.first_usage_recorded_at)
+    declare_freshness(response, USAGE_MAX_AGE_SECONDS)
     return {
         "window": {
             "from": from_date.isoformat(),
@@ -247,12 +256,14 @@ async def usage_daily(
 @router.get("/requests/recent")
 async def recent_requests(
     request: Request,
+    response: Response,
     limit: int = Query(default=20, ge=1, le=100),
 ) -> dict[str, Any]:
     """Newest-first cross-key ledger rows, six fields, no content (A13)."""
     store = _key_store(request)
     state = _state(request)
     events = await state.store_executor.run(store.list_recent_usage, limit=limit)
+    declare_freshness(response, RECENT_MAX_AGE_SECONDS)
     return {
         "limit": limit,
         "items": project_recent_requests(events, limit=limit),

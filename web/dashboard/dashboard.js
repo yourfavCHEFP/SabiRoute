@@ -21,7 +21,12 @@
 
   // STAGE-5 §6.2: stale at 2x the poll interval. The daily strip fetches a
   // longer window so its comparison has a real prior half to compare against.
+  // Fallback only. Each endpoint declares its own max age in a response
+  // header (api/freshness.py); this value applies only when a server sends no
+  // declaration, so the client never silently invents a threshold.
   var STALE_AFTER_MS = POLL_MS * 2;
+  var SNAPSHOT_AT_HEADER = "X-Snapshot-At";
+  var SNAPSHOT_MAX_AGE_HEADER = "X-Snapshot-Max-Age";
   var USAGE_WINDOW_DAYS = 14;
   var USAGE_FETCH_DAYS = USAGE_WINDOW_DAYS * 2;
 
@@ -102,6 +107,20 @@
     } catch (e) { /* storage blocked: value stays in memory for this load only */ }
   }
 
+  // Server-declared freshness. The displayed instant is the server's own; the
+  // age is measured locally from the moment of receipt. Comparing two clocks
+  // is what lets a skewed browser turn a fresh panel stale, so we never
+  // subtract one from the other.
+  function snapshotOf(res) {
+    var asOf = null, maxAgeMs = STALE_AFTER_MS;
+    try {
+      asOf = res.headers.get(SNAPSHOT_AT_HEADER);
+      var secs = parseInt(res.headers.get(SNAPSHOT_MAX_AGE_HEADER), 10);
+      if (isFinite(secs) && secs > 0) { maxAgeMs = secs * 1000; }
+    } catch (e) { /* no header access: fall back, never throw */ }
+    return { asOf: asOf || null, receivedAt: Date.now(), maxAgeMs: maxAgeMs };
+  }
+
   function getJSON(path) {
     var key = readKey();
     var headers = { Accept: "application/json" };
@@ -124,7 +143,9 @@
         e2.status = res.status;
         throw e2;
       }
-      return res.json();
+      return res.json().then(function (v) {
+        return { value: v, snap: snapshotOf(res) };
+      });
     });
   }
 
@@ -237,8 +258,12 @@
     mapFilter: "all",
     // Timestamps of the last successful poll, one per fetch group. Freshness
     // is measured, never assumed, and a panel with no success has no as-of.
-    lastOkAt: null,
-    dailyAt: null,
+    // Per endpoint, server-declared. Not one global stamp: each panel ages on
+    // its own endpoint's terms, which is why they can disagree honestly.
+    snap: { health: null, recent: null, daily: null },
+    // Per endpoint too. A failed metrics call must not mark the request list
+    // stale, because the request list did answer.
+    failed: { health: false, recent: false, daily: false },
     dailyError: null,
     // Topology selection is local and cheap. Only `filter` touches the table.
     sel: "",
@@ -802,20 +827,20 @@
      it never blanks a panel, because blanking destroys the information the
      operator came for. `unreachable` is a different state: nothing succeeded,
      so there is no last-known value to keep. */
-  function freshnessAt(ts, failed) {
-    if (!ts) { return "unreachable"; }
+  function freshnessAt(snap, failed) {
+    if (!snap) { return "unreachable"; }
     if (failed) { return "stale"; }
-    return (Date.now() - ts) > STALE_AFTER_MS ? "stale" : "fresh";
+    return (Date.now() - snap.receivedAt) > snap.maxAgeMs ? "stale" : "fresh";
   }
 
-  function headFreshness(ts, failed) {
+  function headFreshness(snap, failed) {
     var side = el("div", "panel-head-side");
     var asof = el("span", "as-of");
-    if (ts) {
+    if (snap && snap.asOf) {
       asof.appendChild(document.createTextNode("As of "));
       var t = el("time");
-      t.dateTime = new Date(ts).toISOString();
-      t.textContent = shortTime(new Date(ts).toISOString());
+      t.dateTime = snap.asOf;
+      t.textContent = shortTime(snap.asOf);
       asof.appendChild(t);
     } else {
       asof.appendChild(document.createTextNode("As of " + DASH));
@@ -824,7 +849,7 @@
 
     // C9: always visible text, never a hover reveal. A stale warning that
     // requires interaction to discover is not a warning.
-    var fresh = freshnessAt(ts, failed);
+    var fresh = freshnessAt(snap, failed);
     var badge = el("span", "stale-badge", "STALE");
     badge.hidden = fresh !== "stale";
     side.appendChild(badge);
@@ -844,31 +869,39 @@
     try { window.localStorage.setItem(FILTER_KEY, v); } catch (e) { /* blocked */ }
   }
 
-  function cooldownActive(rec) {
-    var until = pick(rec, ["cooldown_until", "hold_until"]);
-    if (!until) { return false; }
-    var ts = Date.parse(until);
-    return !isNaN(ts) && ts > Date.now();
+  // One vocabulary, not two. stateOf() already answers "what is this route's
+  // state" for the map, with `unknown` as a tone. The filter used to re-derive
+  // the answer from `healthy` alone, and `healthy === null` (never measured)
+  // is not false — so every cold route was counted as needing attention, which
+  // is a verdict the gateway never issued.
+  function toneOf(rec) { return stateOf(rec).tone; }
+
+  function servingNow(rec) { return toneOf(rec) === "up"; }
+
+  // `warn` is cooldown, `bad` is a measured failure. Both are things an
+  // operator can act on, which is what makes them "attention" rather than
+  // "unknown".
+  function needsAttention(rec) {
+    var t = toneOf(rec);
+    return t === "warn" || t === "bad";
   }
 
-  // `serving` is healthy === true, never `available`: available can stay true
-  // while a route is recovering from cooldown, which would overstate service.
-  function servingNow(rec) { return pick(rec, ["healthy", "is_healthy"]) === true; }
-
-  function needsAttention(rec) { return !servingNow(rec) || cooldownActive(rec); }
+  function unmeasured(rec) { return toneOf(rec) === "unknown"; }
 
   function mapCounts(routes) {
-    // With no health answer the counts are unknown (null), rendered as an em
-    // dash. A 0 here would be a verdict the gateway never issued.
+    // With no health answer no route has a state at all, so serving and
+    // attention are unknown (null, rendered as an em dash) while every route
+    // is counted as unmeasured. A 0 here would be a verdict, not a reading.
     if (!state.data || !state.data.health) {
-      return { all: routes.length, serving: null, attention: null };
+      return { all: routes.length, serving: null, attention: null, unknown: routes.length };
     }
-    var serving = 0, attention = 0;
+    var serving = 0, attention = 0, unknown = 0;
     for (var i = 0; i < routes.length; i++) {
       if (servingNow(routes[i])) { serving++; }
-      if (needsAttention(routes[i])) { attention++; }
+      else if (needsAttention(routes[i])) { attention++; }
+      else if (unmeasured(routes[i])) { unknown++; }
     }
-    return { all: routes.length, serving: serving, attention: attention };
+    return { all: routes.length, serving: serving, attention: attention, unknown: unknown };
   }
 
   function matchesMapFilter(rec, id) {
@@ -919,6 +952,15 @@
       fieldset.appendChild(el("p", "map-filter-warn",
         counts.attention + " route" + (counts.attention === 1 ? "" : "s") +
         " need attention and are hidden by this filter."));
+    }
+
+    // Unknown is not a failure and must not be folded into one. It must also
+    // not be invisible: a map of never-measured routes looks exactly like a
+    // map of working ones unless it says which it is.
+    if (counts.unknown > 0) {
+      fieldset.appendChild(el("p", "map-filter-note map-filter-unknown",
+        counts.unknown + " route" + (counts.unknown === 1 ? "" : "s") +
+        " never measured — shown as unknown, not counted as serving or failing."));
     }
     return fieldset;
   }
@@ -2325,7 +2367,7 @@
 
   function buildUsagePanel() {
     var panel = el("section", "panel");
-    panel.setAttribute("data-freshness", freshnessAt(state.dailyAt, state.dailyError));
+    panel.setAttribute("data-freshness", freshnessAt(state.snap.daily, state.dailyError));
 
     var head = el("div", "panel-head");
     var left = el("div");
@@ -2333,7 +2375,7 @@
     left.appendChild(el("div", "panel-sub",
       "From the durable ledger. Every admitted request, including denied and unfinished ones."));
     head.appendChild(left);
-    head.appendChild(headFreshness(state.dailyAt, state.dailyError));
+    head.appendChild(headFreshness(state.snap.daily, state.dailyError));
     panel.appendChild(head);
 
     var body = el("div", "panel-body");
@@ -2470,14 +2512,14 @@
 
   function buildRecentRequests() {
     var panel = el("section", "panel");
-    panel.setAttribute("data-freshness", freshnessAt(state.lastOkAt, state.error));
+    panel.setAttribute("data-freshness", freshnessAt(state.snap.recent, state.failed.recent));
     var head = el("div", "panel-head");
     var left = el("div");
     left.appendChild(el("h2", "panel-title", "Recent requests"));
     left.appendChild(el("div", "panel-sub",
       "Telemetry only. No prompt text, no response text, no client address."));
     head.appendChild(left);
-    head.appendChild(headFreshness(state.lastOkAt, state.error));
+    head.appendChild(headFreshness(state.snap.recent, state.failed.recent));
     panel.appendChild(head);
 
     var rows = recentRows();
@@ -2886,7 +2928,7 @@
     for (var i = 0; i < names.length; i++) {
       (function (name) {
         jobs.push(getJSON(ENDPOINTS[name]).then(
-          function (v) { return { name: name, ok: true, value: v }; },
+          function (v) { return { name: name, ok: true, value: v.value, snap: v.snap }; },
           function (e) { return { name: name, ok: false, error: e }; }
         ));
       })(names[i]);
@@ -2894,7 +2936,7 @@
     // The daily ledger window is its own fetch. A 422 on it is a client-side
     // window error, and must not flip the whole console to "poll failing".
     jobs.push(getJSON(usageWindow().path).then(
-      function (v) { return { name: "daily", ok: true, value: v }; },
+      function (v) { return { name: "daily", ok: true, value: v.value, snap: v.snap }; },
       function (e) { return { name: "daily", ok: false, error: e }; }
     ));
 
@@ -2903,20 +2945,27 @@
       for (var i = 0; i < res.length; i++) {
         var item = res[i];
         if (item.name === "daily") {
-          if (item.ok) { data.daily = item.value; }
+          if (item.ok) { data.daily = item.value; state.snap.daily = item.snap; }
           else { dailyErr = item.error; }
           continue;
         }
-        if (item.ok) { data[item.name] = item.value; coreOk = true; }
-        else if (!firstErr) { firstErr = item.error; }
+        if (item.ok) {
+          data[item.name] = item.value;
+          coreOk = true;
+          if (item.name === "health") { state.snap.health = item.snap; }
+          if (item.name === "recent") { state.snap.recent = item.snap; }
+        } else if (!firstErr) { firstErr = item.error; }
       }
       state.data = data;
       state.caps = data.caps || null;
       state.error = firstErr;
       state.dailyError = dailyErr;
-      // Freshness is measured: a panel with no successful poll has no as-of.
-      if (coreOk && !firstErr) { state.lastOkAt = Date.now(); }
-      if (data.daily) { state.dailyAt = Date.now(); }
+      // Freshness is per endpoint now: the snapshots were set above, from the
+      // headers each endpoint declared. A failed poll leaves the previous
+      // snapshot in place, which is what "stale" is for -- the last good
+      // reading, kept and labelled, rather than blanked.
+      state.failed.health = !data.health;
+      state.failed.recent = !data.recent;
       state.keyRejected = !!(firstErr && firstErr.code === "AUTH");
       state.updatedAt = stamp();
       updateOkDeltas();
