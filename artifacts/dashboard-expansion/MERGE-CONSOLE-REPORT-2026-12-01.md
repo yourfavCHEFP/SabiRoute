@@ -77,3 +77,22 @@ None.
    `key_store_unavailable` 503 envelope used elsewhere in `admin.py`.
 3. `uv.lock` and `.github/**` were changed by the merge itself (no conflict; main's versions).
    They were not hand-edited.
+
+## Auto-merge artefact (not a flagged conflict)
+
+`tests/conftest.py` merged cleanly, but both sides had added the same helper, so the result
+defined `enable_shared_inference` twice (`ruff` F811). The two definitions were byte-identical;
+the duplicate was removed. No behaviour change, and because the file was never a flagged
+conflict the tally above is unaffected.
+
+## Verification
+
+| Gate | Result |
+|---|---|
+| `ruff check src tests scripts config` | pass |
+| `mypy src` | pass, 65 source files |
+| `pytest tests -q` | 1566 passed, 15 skipped, 0 failed (63s) |
+
+The 15 skips are environment-gated (Redis/PostgreSQL URLs unset), plus
+`test_r6_registration_digest_conformance.py` "awaiting authorised ledger instantiation" —
+all pre-existing and unrelated to this merge. Merge commit `aaae9dd`.
