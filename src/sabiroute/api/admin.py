@@ -34,6 +34,9 @@ from ..security.keys import (
     rotate_api_key,
 )
 from .freshness import (
+    AGGREGATE_MAX_AGE_SECONDS,
+    CAPABILITIES_MAX_AGE_SECONDS,
+    COUNTER_MAX_AGE_SECONDS,
     HEALTH_MAX_AGE_SECONDS,
     RECENT_MAX_AGE_SECONDS,
     USAGE_MAX_AGE_SECONDS,
@@ -164,22 +167,26 @@ async def deployment_health(request: Request, response: Response) -> dict[str, A
 
 
 @router.get("/metrics")
-async def metrics_snapshot(request: Request) -> dict[str, Any]:
+async def metrics_snapshot(request: Request, response: Response) -> dict[str, Any]:
+    declare_freshness(response, COUNTER_MAX_AGE_SECONDS)
     return cast(dict[str, Any], _state(request).metrics.snapshot())
 
 
 @router.get("/latency")
-async def latency_snapshot(request: Request) -> dict[str, Any]:
+async def latency_snapshot(request: Request, response: Response) -> dict[str, Any]:
+    declare_freshness(response, AGGREGATE_MAX_AGE_SECONDS)
     return cast(dict[str, Any], _state(request).latency.snapshot())
 
 
 @router.get("/errors")
-async def error_snapshot(request: Request) -> dict[str, Any]:
+async def error_snapshot(request: Request, response: Response) -> dict[str, Any]:
+    declare_freshness(response, COUNTER_MAX_AGE_SECONDS)
     return cast(dict[str, Any], _state(request).errors.counts())
 
 
 @router.get("/usage")
-async def usage_snapshot(request: Request) -> dict[str, Any]:
+async def usage_snapshot(request: Request, response: Response) -> dict[str, Any]:
+    declare_freshness(response, AGGREGATE_MAX_AGE_SECONDS)
     return cast(dict[str, Any], _state(request).usage.totals())
 
 
@@ -405,7 +412,7 @@ async def shutdown_gateway(request: Request) -> dict[str, Any]:
 
 
 @router.get("/gateway/capabilities")
-async def gateway_capabilities(request: Request) -> dict[str, Any]:
+async def gateway_capabilities(request: Request, response: Response) -> dict[str, Any]:
     """Report whether lifecycle would be permitted. Evaluates gates 1-3 and
     performs nothing: no process is restarted, stopped or signalled.
 
@@ -415,6 +422,7 @@ async def gateway_capabilities(request: Request) -> dict[str, Any]:
     """
     reason = _refusal(request)
     allowed = reason is None
+    declare_freshness(response, CAPABILITIES_MAX_AGE_SECONDS)
     return {"restart": allowed, "shutdown": allowed, "reason": reason or ""}
 
 

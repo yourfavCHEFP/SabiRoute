@@ -18,6 +18,9 @@ from conftest import InMemoryApiKeyStore, StubLiteLLMClient, make_config
 from fastapi.testclient import TestClient
 
 from sabiroute.api.freshness import (
+    AGGREGATE_MAX_AGE_SECONDS,
+    CAPABILITIES_MAX_AGE_SECONDS,
+    COUNTER_MAX_AGE_SECONDS,
     HEALTH_MAX_AGE_SECONDS,
     RECENT_MAX_AGE_SECONDS,
     SNAPSHOT_AT_HEADER,
@@ -31,6 +34,20 @@ ADMIN_KEY = "test-admin-secret-for-freshness"
 
 TODAY = datetime.now(UTC).date()
 YESTERDAY = TODAY - timedelta(days=1)
+
+#: Every admin read the console fetches, and the max age it declares. The
+#: console's own map is `ENDPOINTS` in web/dashboard/dashboard.js; the daily
+#: ledger is fetched separately because its window is its own request.
+CONSOLE_SOURCES = {
+    "/admin/health": HEALTH_MAX_AGE_SECONDS,
+    "/admin/metrics": COUNTER_MAX_AGE_SECONDS,
+    "/admin/latency": AGGREGATE_MAX_AGE_SECONDS,
+    "/admin/errors": COUNTER_MAX_AGE_SECONDS,
+    "/admin/usage": AGGREGATE_MAX_AGE_SECONDS,
+    "/admin/usage/daily": USAGE_MAX_AGE_SECONDS,
+    "/admin/requests/recent": RECENT_MAX_AGE_SECONDS,
+    "/admin/gateway/capabilities": CAPABILITIES_MAX_AGE_SECONDS,
+}
 
 
 @pytest.fixture
@@ -101,3 +118,60 @@ def test_freshness_metadata_is_not_in_the_payload(client):
     assert isinstance(body, dict)
     assert SNAPSHOT_AT_HEADER not in body
     assert SNAPSHOT_MAX_AGE_HEADER not in body
+
+
+@pytest.mark.parametrize(("path", "expected_max_age"), sorted(CONSOLE_SOURCES.items()))
+def test_every_console_source_declares_freshness(client, path, expected_max_age):
+    """No console source may fall back to the client's own guess.
+
+    A source that omits these headers leaves the browser measuring freshness
+    against a hardcoded threshold, which is the coupling this contract exists
+    to remove. Each one is asserted separately so a regression names itself.
+    """
+    params = {}
+    if path == "/admin/usage/daily":
+        params = {"from": YESTERDAY.isoformat(), "to": TODAY.isoformat()}
+    response = client.get(path, params=params, headers=headers())
+    assert response.status_code == 200, response.text
+    assert_declares_freshness(response, expected_max_age)
+
+
+def test_the_console_source_list_is_complete():
+    """Keeps this file honest as the router grows.
+
+    Without this, a new admin read endpoint could ship with no freshness
+    declaration and nothing here would notice. Per-key credential routes are
+    excluded: the console never fetches them, so they make no freshness claim
+    to the operator.
+    """
+    from sabiroute.api.admin import router
+
+    gets = {
+        route.path
+        for route in router.routes
+        if "GET" in getattr(route, "methods", set())
+    }
+    per_key = {path for path in gets if "/api-keys/" in path}
+    missing = (gets - per_key) - set(CONSOLE_SOURCES)
+    assert not missing, (
+        f"{sorted(missing)} are console-fed reads with no freshness "
+        "declaration asserted here"
+    )
+
+
+def test_a_refused_window_claims_no_snapshot(client):
+    """A 422 is not a snapshot, so it must not be dated like one.
+
+    ``usage_daily`` declares freshness after its validation raises, on
+    purpose: there is no reading to date when the window itself is invalid.
+    If the headers leaked onto the error, the console would print an as-of
+    line for a snapshot it never received.
+    """
+    response = client.get(
+        "/admin/usage/daily",
+        params={"from": TODAY.isoformat(), "to": TODAY.isoformat()},
+        headers=headers(),
+    )
+    assert response.status_code == 422
+    assert SNAPSHOT_AT_HEADER not in response.headers
+    assert SNAPSHOT_MAX_AGE_HEADER not in response.headers

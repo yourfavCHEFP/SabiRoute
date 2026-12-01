@@ -21,7 +21,7 @@ audit, spot-checked · **[I]** inference · **[U]** unknown.
 | 3 | Home layout | **ABSENT** |
 | 4 | Count-bearing map filter | SATISFIED |
 | 5 | Daily column strip | PARTIAL |
-| 6 | Freshness / Stale | **PARTIAL — see §2** |
+| 6 | Freshness / Stale | **PARTIAL — dating and retention closed, Unreachable panel unbuilt (C11)** |
 | 7 | Detail strip / unreachable | PARTIAL |
 | 8 | Accessibility | PARTIAL |
 | 9 | API contract | SATISFIED |
@@ -78,18 +78,21 @@ mechanical and carries no layout risk.
 
 | Panel | Line | Primary source | Freshness today |
 |---|---|---|---|
-| Provider topology | 970 | `health` | none |
-| Routes (preview) | 1657 | `health` | none |
-| Deployments | 1787 | `health` | none |
-| Latency | 1806 | `latency` | none |
-| Errors | 1845 | `errors` | none |
-| Tokens by model | 1909 | `usage` | none |
+| Provider topology | 970 | `health` | present, retains its reading |
+| Routes (preview) | 1657 | `health` | present, retains its reading |
+| Deployments | 1787 | `health` | present, retains its reading |
+| Latency | 1806 | `latency` | present, retains its reading |
+| Errors | 1845 | `errors` | present, retains its reading |
+| Tokens by model | 1909 | `usage` | present, retains its reading |
 | Quick start | 2074 | *static copy* | correctly none |
-| Requests per day | 2369 | `daily` | present |
-| Recent requests | 2514 | `recent` | present |
+| Requests per day | 2369 | `daily` | present, **not** retained (window-bound) |
+| Recent requests | 2514 | `recent` | present, retains its reading |
 
 Quick start is static prose and must stay without a freshness head; a timestamp
 on content that was never fetched would itself be a false claim.
+
+The "line" column is the pre-batch reading and has since shifted; the panel
+names are the stable key.
 
 ---
 
@@ -120,3 +123,45 @@ on content that was never fetched would itself be a false claim.
 - Backend work (fallback engine, health checker, PostgreSQL CI, Phase 13.1 docs)
   is out of scope and unchanged.
 - The branch is DIVERGED. Nothing here proposes a merge or a rebase.
+
+---
+
+## 7. Status after the 2026-12-02 build batch
+
+Three gaps from §5's list are closed, each with a test that was mutation-checked
+(reintroducing the defect makes the test fail):
+
+| Gap | What it was | Now |
+|---|---|---|
+| §5.1 freshness wiring | 9 of 11 panels showed data with no as-of line | `freshHead()` called from every data panel; `buildQuickStart` excluded as static prose |
+| F2 stale-without-data | STALE sat over an em dash: `load()` rebuilt `state.data` so a failed source lost its payload | `state.lastGood` keeps the reading; display and verdict read through separate helpers |
+| F1 hung endpoint | one silent endpoint froze every panel, then `setInterval` stacked cycles | per-request `AbortController` bound to one poll period, plus a single-cycle guard |
+| F11 undeclared freshness | 5 console endpoints sent no `X-Snapshot-*` headers | all 8 console reads declare a max age; a 422 claims no snapshot |
+
+The F2 split is the part worth stating in the code's own terms: retention is a
+*display* concern. `readDisplay()` may fall back to a retained payload,
+`readLive()` may not, and `RETAINED` names exactly which sources may be
+carried. That is because payload presence is itself read as a verdict in two
+places — `keyStoreCheck` treats an answered `/admin/metrics` as proof the key
+store works, and `litellmCheck` reads health for reachability. Serving either
+one from a retained copy would report PASS from a reading hours old.
+
+`metrics` and `daily` are deliberately not retained. Metrics feeds the rail
+counts, the verdict line and the stat tiles, none of which carry an as-of mark,
+so a carried-over copy would read as current; a daily payload answers one
+specific request window, so carrying it into the next cycle would relabel
+yesterday's answer as today's question.
+
+**Still open, in the order §5 gives them:** C11 Unreachable panel (§7.3) and
+`aria-atomic`; C12 AlertBadge (§3); the §5 daily-strip footer; the §1 token
+pass; §3 layout; §8 contrast/target-size/live-region work.
+
+**Added since §1 was written:** a separate accessibility audit returned six
+findings. The two access-breaking ones are that `#stage` is a polite live
+region rebuilt every 15 s (so a screen-reader user has the whole page
+re-announced each poll) and that the same rebuild destroys keyboard focus. Both
+are unaddressed in this batch.
+
+**Evidence level unchanged:** still no authenticated render under live data
+[U]. Everything above is static reading plus headless `TestClient` assertions
+[V] for the server, not [V] for the page as an operator sees it.

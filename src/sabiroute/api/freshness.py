@@ -43,6 +43,21 @@ USAGE_MAX_AGE_SECONDS = 60
 #: out of date faster than the daily aggregate does.
 RECENT_MAX_AGE_SECONDS = 15
 
+#: Cumulative counters since process start. They move only when a request is
+#: served, so a couple of poll intervals still describes the present.
+COUNTER_MAX_AGE_SECONDS = 30
+
+#: Rolling aggregates (per-model latency, per-model usage totals). They are
+#: derived over a window rather than incremented, so they change more slowly
+#: than the counters the same traffic also produces.
+AGGREGATE_MAX_AGE_SECONDS = 60
+
+#: Lifecycle capability flags. They follow configuration, not traffic, so the
+#: only thing that makes them wrong is a config change -- but the console
+#: enables Restart and Shut down from them, so they are re-read every poll and
+#: must not be allowed to age indefinitely.
+CAPABILITIES_MAX_AGE_SECONDS = 60
+
 
 def declare_freshness(response: Response, max_age_seconds: int) -> None:
     """Stamp the response with when it was produced and how long it stays good."""
