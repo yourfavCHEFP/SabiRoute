@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import logging
 import os
+import shutil
 import signal
 import sys
 import threading
@@ -345,7 +346,23 @@ def _restart_process() -> None:  # pragma: no cover - replaces the process image
     sys.stdout.flush()
     sys.stderr.flush()
     argv = list(getattr(sys, "orig_argv", None) or [sys.executable, *sys.argv])
-    os.execv(argv[0], argv)
+    # os.execv does not search PATH. A bare program name (e.g. "uvicorn") would
+    # raise FileNotFoundError here, in a daemon thread, after the 202 has
+    # already left the socket - a silent failed restart. Resolve it first, and
+    # log rather than dying quietly.
+    if os.path.sep not in argv[0]:
+        resolved = shutil.which(argv[0])
+        if resolved is None:
+            logger.error(
+                "lifecycle restart: cannot resolve %r on PATH; not re-executing",
+                argv[0],
+            )
+            return
+        argv[0] = resolved
+    try:
+        os.execv(argv[0], argv)
+    except OSError:
+        logger.exception("lifecycle restart: exec failed")
 
 
 def _shutdown_process() -> None:  # pragma: no cover - signals the process

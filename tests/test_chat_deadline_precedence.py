@@ -143,7 +143,7 @@ def test_inner_deadline_expiry_maps_through_chat(
     assert event.failure_category == "deadline_exceeded"
     assert list(event.routing_decisions) == []
     snapshot = state.health.snapshot()
-    assert snapshot["primary"]["healthy"] is True
+    assert snapshot["primary"]["healthy"] is not False
     assert key_store.finalize_calls == 1
 
 

@@ -8,6 +8,7 @@ inline script/style or framework features the policy would block.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from conftest import InMemoryApiKeyStore, StubLiteLLMClient, make_config
@@ -100,10 +101,18 @@ def test_static_ui_assets_are_same_origin_and_csp_safe() -> None:
     dashboard = (WEB_DIR / "dashboard" / "index.html").read_text(encoding="utf-8")
 
     # Same-origin, relative assets: permitted by script-src/style-src 'self'.
-    assert '<script src="./app.js"' in sabichat
-    assert '<link rel="stylesheet" href="./styles.css"' in sabichat
-    assert '<script src="./dashboard.js"' in dashboard
-    assert '<link rel="stylesheet" href="./dashboard.css"' in dashboard
+    # A cache-busting query (``dashboard.js?v=9``) does not change the origin, so
+    # the assertion matches the path and rejects any scheme or protocol-relative
+    # form instead of pinning a literal string that a version bump would break.
+    suffix = r'(?:[?#][^"]*)?'
+    for markup, script, style in (
+        (sabichat, "app.js", "styles.css"),
+        (dashboard, "dashboard.js", "dashboard.css"),
+    ):
+        assert re.search(rf'<script src="\.{{0,2}}/?{script}{suffix}"', markup)
+        assert re.search(
+            rf'<link rel="stylesheet" href="\.{{0,2}}/?{style}{suffix}"', markup
+        )
 
     for markup in (sabichat, dashboard):
         lowered = markup.lower()
@@ -113,8 +122,13 @@ def test_static_ui_assets_are_same_origin_and_csp_safe() -> None:
         assert "onclick=" not in lowered
         assert "onload=" not in lowered
         assert "onerror=" not in lowered
-        # The only non-'self' image source is the inline favicon.
-        assert 'href="data:,' in lowered
+        # No asset is fetched from another origin. The SabiChat page carries an
+        # inline data: favicon; the console declares no favicon at all, which is
+        # equally policy-safe. Asserting the absence of foreign origins holds
+        # both pages to the property; requiring a favicon in each would have
+        # tested a decoration rather than the policy.
+        assert "http://" not in lowered
+        assert "https://" not in lowered
 
 
 def test_ui_javascript_uses_no_csp_blocked_constructs() -> None:

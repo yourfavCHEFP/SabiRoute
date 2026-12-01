@@ -89,6 +89,7 @@ def test_snapshot_exposes_the_documented_keys() -> None:
 
     assert set(health.snapshot()["m"]) == {
         "healthy",
+        "observed",
         "available",
         "consecutive_failures",
         "total_successes",

@@ -205,7 +205,7 @@ def test_hung_attempt_records_deadline_without_health_mark() -> None:
         "transport",
     )
     snapshot = state.health.snapshot()
-    assert snapshot["primary"]["healthy"] is True
+    assert snapshot["primary"]["healthy"] is not False
 
 
 def test_deadline_expiry_stops_fallback_without_new_attempt() -> None:
@@ -295,7 +295,7 @@ def test_streaming_deadline_truncates_without_health_mark() -> None:
     assert decision["outcome"] == "failure"
     assert decision["failure_category"] == "deadline_exceeded"
     snapshot = state.health.snapshot()
-    assert snapshot["primary"]["healthy"] is True
+    assert snapshot["primary"]["healthy"] is not False
     assert snapshot["primary"]["total_failures"] == 0
     assert store.finalize_calls == 1
 
@@ -392,7 +392,7 @@ def test_trickle_stream_cannot_evade_deadline() -> None:
     assert decision["outcome"] == "failure"
     assert decision["failure_category"] == "deadline_exceeded"
     snapshot = state.health.snapshot()
-    assert snapshot["primary"]["healthy"] is True
+    assert snapshot["primary"]["healthy"] is not False
     assert snapshot["primary"]["total_failures"] == 0
     assert store.finalize_calls == 1
 

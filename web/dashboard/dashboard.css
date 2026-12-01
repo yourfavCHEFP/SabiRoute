@@ -484,6 +484,15 @@ html.is-hidden *::after {
   color: var(--text);
 }
 .stat-value.is-unknown { color: var(--text-3); }
+/* RR-9 item 3: the >10% change tint. A child overlay whose OPACITY animates -
+   the card itself never transitions background-color, so the surface stays
+   inside the transform/opacity constraint while reading as a background
+   flash. */
+.stat-flash {
+  position: absolute; inset: 0;
+  background: var(--lime); opacity: 0;
+  pointer-events: none;
+}
 .stat-note { font-size: 10px; color: var(--text-3); margin-top: 6px; }
 .stat.is-lime .stat-ico { color: var(--lime); }
 .stat.is-bad .stat-ico { color: var(--bad); }
@@ -604,6 +613,42 @@ table.data tbody tr:nth-child(even) { background: var(--row-alt); }
 table.data tbody tr:hover { background: var(--panel-2); }
 table.data tbody tr:last-child td { border-bottom: 0; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.num { position: relative; }
+
+/* RR-9 item 5: latency bar inside the Avg cell, so the table keeps its eight
+   columns. The fill is full-width and scaled on X - an animated width would
+   break the transform-only constraint. */
+.lbar {
+  display: block; height: 3px; margin-top: 4px;
+  border-radius: 2px; background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+.lbar-fill {
+  display: block; height: 100%; width: 100%;
+  background: var(--cyan);
+  transform-origin: left center;
+}
+/* The p95 outline: an overlay whose opacity pulses once on crossing. */
+.p95-ring {
+  position: absolute; inset: 2px 0;
+  border: 1px solid var(--amber); border-radius: 5px;
+  opacity: 0; pointer-events: none;
+}
+
+/* RR-9 item 6: stacked prompt/completion bar under the token total. */
+.ubar {
+  position: relative; display: block; height: 3px; margin-top: 4px;
+  background: rgba(255, 255, 255, 0.05); border-radius: 2px;
+  overflow: hidden;
+  transform-origin: left center;
+}
+.ub-seg {
+  position: absolute; top: 0; bottom: 0; left: 0; width: 100%;
+  transform-origin: left center;
+}
+.ub-prompt { background: var(--cyan); }
+.ub-completion { background: var(--violet); }
+.ub-hi { position: absolute; top: 0; bottom: 0; background: var(--text); opacity: 0; pointer-events: none; }
 td.route { color: var(--text); }
 td.unknown { color: var(--text-3); }
 
@@ -625,6 +670,9 @@ td.unknown { color: var(--text-3); }
 .badge.warn { color: var(--amber); border-color: rgba(227,167,60,0.28); background: rgba(227,167,60,0.10); }
 .badge.bad { color: var(--bad); border-color: rgba(255,107,94,0.28); background: rgba(255,107,94,0.10); }
 .badge.unknown { color: var(--text-3); }
+/* RR-9 item 7: an error class uses the same badge vocabulary as a route
+   state rather than a second chip design. */
+.badge.err { color: var(--bad); border-color: rgba(255, 107, 94, 0.28); background: rgba(255, 107, 94, 0.10); }
 
 /* ---------- two-up ---------- */
 .split {
@@ -731,7 +779,23 @@ td.unknown { color: var(--text-3); }
 }
 .spoke.held { stroke: rgba(227, 167, 60, 0.62); stroke-dasharray: 3 3; }
 .spoke.down { stroke: rgba(255, 107, 94, 0.2); }
-.spoke.unknown { stroke: rgba(140, 140, 133, 0.2); }
+/* Cold-start atmosphere (declared, companion to RR-9 item 10). Before any
+   route has been measured there is no .up spoke to breathe and no delta to
+   travel, so the map sat completely still and read as "the animations were
+   removed" rather than "nothing is being measured yet". This drift is a
+   slower cadence and a lower amplitude than .spoke.up, runs on the dashes so
+   it reads as idle scanning rather than traffic, and stops the moment the
+   route gains a real state (unknown -> up/held/down replaces this class). */
+.spoke.unknown {
+  stroke: rgba(140, 140, 133, 0.2);
+  stroke-dasharray: 2 6;
+  animation: spoke-idle 7.5s linear infinite;
+}
+@keyframes spoke-idle {
+  0%   { stroke-dashoffset: 0;   stroke-opacity: 0.5; }
+  50%  { stroke-opacity: 1; }
+  100% { stroke-dashoffset: -16; stroke-opacity: 0.5; }
+}
 
 .node {
   cursor: pointer;
@@ -759,18 +823,67 @@ td.unknown { color: var(--text-3); }
 .node.held text { fill: var(--amber); }
 .node.down rect { fill: #0d0d0f; stroke: rgba(255, 107, 94, 0.3); stroke-dasharray: 2 2; }
 .node.down text { fill: var(--text-2); opacity: 0.45; }
-.node.unknown rect { stroke: var(--border-2); stroke-dasharray: 2 2; }
+/* An unmeasured node listens rather than sits dead. Painting stroke-opacity
+   on the rect (not the group) leaves the group's hover/focus transform
+   alone, so the cold-state pulse can never swallow the interaction scale. */
+.node.unknown rect {
+  stroke: var(--border-2);
+  stroke-dasharray: 2 2;
+  animation: node-idle 6s ease-in-out infinite;
+}
+@keyframes node-idle {
+  0%, 100% { stroke-opacity: 0.55; }
+  50%      { stroke-opacity: 1; }
+}
 .node.unknown text { fill: var(--text-3); }
 .node:hover, .node:focus-visible { transform: scale(calc(var(--ns, 1) * 1.06)); }
 .node:hover rect { stroke: rgba(200, 255, 122, 0.68); }
 .node.held:hover rect { stroke: rgba(227, 167, 60, 0.85); }
-.node.pinned rect { stroke: var(--lime); stroke-width: 1.6; }
 .node:focus { outline: none; }
 .node:focus-visible rect { stroke: var(--lime); stroke-width: 2; }
 
 .hub-ring { fill: none; stroke: var(--border-2); stroke-width: 1; }
 .hub-ring.o { stroke-dasharray: 2 5; stroke: rgba(200, 255, 122, 0.2); }
+/* Cold-state scan: while no route has been measured, the outer ring turns
+   slowly so the map reads as listening for telemetry rather than frozen.
+   It encodes nothing (it is not tied to a poll, a delta, or a state) and it
+   is the only rotation on the page. The moment one route reports, is-cold
+   comes off and the ring stops dead. */
+.topo-svg.is-cold .hub-ring.o {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: hub-scan 40s linear infinite;
+}
+@keyframes hub-scan {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
 .hub-core { fill: #0c0c0e; stroke: rgba(200, 255, 122, 0.28); }
+/* RR-9 declared atmosphere (item 10): a halo breathing on 8s at very low
+   opacity. It encodes nothing - not tied to a poll, a delta or a state - and
+   it is the only looping element inside the hub. Declared, so it is allowed
+   to loop where a causal animation is not. */
+.hub-halo {
+  fill: none; stroke: var(--lime); stroke-width: 1;
+  opacity: 0.06;
+  transform-box: fill-box; transform-origin: center;
+  animation: hubHalo 8s ease-in-out infinite;
+}
+@keyframes hubHalo {
+  0%, 100% { opacity: 0.04; transform: scale(1); }
+  50%      { opacity: 0.10; transform: scale(1.03); }
+}
+/* RR-9 item 1: the echo ring. Radius 6 -> 22 is expressed as a scale from
+   the 6px circle, because only transform and opacity may animate. */
+.hub-echo {
+  fill: none; stroke: var(--lime); stroke-width: 1.5;
+  transform-box: fill-box; transform-origin: center;
+  opacity: 0;
+}
+/* RR-9 item 9: the selection caret. Positioned in user space by the SVG
+   transform attribute; its slide is a Web Animations transform, never a
+   layout property. */
+.topo-caret { fill: var(--lime); }
 .hub-t {
   font: 9.5px/1 var(--mono);
   letter-spacing: 0.16em;
@@ -927,10 +1040,11 @@ td.unknown { color: var(--text-3); }
 }
 .req-table td.r { text-align: right; }
 .req-table td.t { color: var(--text-3); }
-.req-table tr.is-new td { animation: rowIn 0.42s var(--ease); }
+.req-table tr.is-new td { animation: rowIn 120ms var(--ease); }
 
+/* RR-9 item 4: a newly arrived row enters over 120ms from 6px below. */
 @keyframes rowIn {
-  from { opacity: 0; transform: translateY(-6px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
 }
 
@@ -939,6 +1053,7 @@ td.unknown { color: var(--text-3); }
   font-size: 11px;
   padding: 2px 6px;
   border-radius: 4px;
+  display: inline-block;  /* RR-9 item 4: a status pulse scales, so it must be a box */
 }
 .st-ok { color: var(--lime); background: rgba(200, 255, 122, 0.1); }
 .st-bad { color: var(--bad); background: rgba(255, 107, 94, 0.12); }
@@ -952,9 +1067,22 @@ td.unknown { color: var(--text-3); }
   /* The ambient breath is decoration, so it goes. The spoke keeps a static
      full-strength stroke instead, so health still reads without motion. */
   .spoke.up { animation: none; stroke-opacity: 1; }
+  /* Cold-start atmosphere collapses the same way: the dashes hold at full
+     strength and the unmeasured node outline stops pulsing. State still
+     reads from the dash pattern and the glyph, only the motion is gone. */
+  .spoke.unknown { animation: none; stroke-opacity: 1; stroke-dashoffset: 0; }
+  .node.unknown rect { animation: none; stroke-opacity: 1; }
+  .topo-svg.is-cold .hub-ring.o { animation: none; }
   /* Belt and braces: ambientPulse refuses to build these under reduced
      motion, since SMIL ignores CSS animation rules. */
   .travel-ambient { display: none; }
+  /* RR-9: every motion added by the resonance pass collapses here too. The
+     JS refuses to spawn any of it, so this is the CSS belt to that braces:
+     no travel, no echo, no ghost, no count-up, no drift, no halo. The static
+     rate tick and the four state shapes stay, and state still changes
+     instantly. */
+  .hub-halo, .hub-echo { animation: none; opacity: 0; }
+  .pulse-ghost, .stat-flash, .p95-ring, .ub-hi, .pl-dash { display: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .qs-snippet { background: var(--panel-2); }
@@ -977,6 +1105,10 @@ td.unknown { color: var(--text-3); }
    dimmer and slower than a traffic packet so the two never read as the same
    thing. Encodes route health; see ambientPulse in dashboard.js. */
 .pulse-ambient { stroke: rgba(200, 255, 122, 0.55); stroke-width: 1.7; stroke-linecap: round; }
+/* RR-9 item 2: the afterglow. Same geometry as the dash, 80ms behind, at 30%
+   opacity, so the motion carries a trail instead of reading as a discrete
+   object. It is a separate element so it has its own budget slot. */
+.pulse-ghost { stroke: var(--lime); stroke-width: 2; stroke-linecap: round; opacity: 0.3; }
 .spoke.spoke-glow { stroke-opacity: 0.5; }
 
 .rate { stroke-width: 2; stroke-linecap: round; }
@@ -1125,16 +1257,15 @@ td.unknown { color: var(--text-3); }
   flex: 1; min-width: 22px; height: 1px; margin: 0 10px; position: relative;
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.1), transparent);
 }
-/* The dot travels only while the gateway is actually serving. A static strip
-   means "nothing completed since the last poll". */
-@media (prefers-reduced-motion: no-preference) {
-  .pl-link.live::after {
-    content: "";
-    position: absolute; top: -1.5px; width: 4px; height: 4px; border-radius: 50%;
-    background: var(--lime);
-    animation: plTravel 4.6s linear infinite;
-  }
-  @keyframes plTravel { from { left: -2%; } to { left: 100%; } }
+/* RR-9 item 8: the pipeline dash is spawned once per poll while traffic is
+   live and travels on transform only. The previous rule animated `left` on an
+   infinite loop, which broke both the transform-only constraint and "nothing
+   loops unless it is declared atmosphere" - the strip is causal, so it must
+   not loop. */
+.pl-dash {
+  position: absolute; top: -1.5px; left: 0;
+  width: 4px; height: 4px; border-radius: 50%;
+  background: var(--lime); opacity: 0; pointer-events: none;
 }
 
 /* ---------- lifecycle controls (spec 5) ---------- */

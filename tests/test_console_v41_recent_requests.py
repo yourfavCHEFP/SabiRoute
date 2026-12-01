@@ -28,8 +28,17 @@ from sabiroute.main import create_app
 MESSAGES = [{"role": "user", "content": "hello"}]
 ADMIN_KEY = "test-admin-secret-distinct-from-client-key"
 
-#: The complete record shape. A seventh key is a spec violation, not a bonus.
-RECORD_KEYS = {"ts", "route", "status", "latency_ms", "tokens", "category"}
+#: The complete store-backed record shape. A field beyond these is a spec
+#: violation, not a bonus: this is telemetry, never a transcript.
+RECORD_KEYS = {
+    "request_id",
+    "created_at",
+    "requested_alias",
+    "final_deployment",
+    "final_status",
+    "total_tokens",
+    "failure_category",
+}
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -63,7 +72,7 @@ def test_the_endpoint_sits_behind_admin_auth(monkeypatch):
     assert response.status_code in {401, 403}
 
 
-def test_one_row_per_request_with_exactly_six_fields(monkeypatch):
+def test_one_row_per_request_with_the_documented_fields(monkeypatch):
     app, client_key = _app_and_key(monkeypatch)
     with TestClient(app) as client:
         completion = client.post(
@@ -74,16 +83,14 @@ def test_one_row_per_request_with_exactly_six_fields(monkeypatch):
         assert completion.status_code == 200
         payload = client.get("/admin/requests/recent", headers=_admin_headers()).json()
 
-    rows = payload["requests"]
+    rows = payload["items"]
     assert len(rows) == 1, "one request must produce exactly one row"
     row = rows[0]
     assert set(row) == RECORD_KEYS
-    assert row["status"] == 200
-    assert row["category"] == "ok"
-    assert isinstance(row["latency_ms"], int)
-    assert row["latency_ms"] >= 0
-    assert row["route"], "the serving deployment must be named"
-    assert row["tokens"] is None or isinstance(row["tokens"], int)
+    assert row["final_status"] == 200
+    assert row["request_id"], "the row must be traceable to one request"
+    assert row["final_deployment"], "the serving deployment must be named"
+    assert row["total_tokens"] is None or isinstance(row["total_tokens"], int)
 
 
 def test_a_failed_attempt_is_recorded_with_its_classifier_word(monkeypatch):
@@ -103,12 +110,12 @@ def test_a_failed_attempt_is_recorded_with_its_classifier_word(monkeypatch):
         )
         assert completion.status_code == 200
         rows = client.get("/admin/requests/recent", headers=_admin_headers()).json()[
-            "requests"
+            "items"
         ]
 
     assert rows, "a request that failed over still produces a row"
     # Newest first: the successful second attempt leads.
-    assert rows[0]["status"] == 200
+    assert rows[0]["final_status"] == 200
     assert set(rows[0]) == RECORD_KEYS
 
 
@@ -177,7 +184,7 @@ def test_the_console_shell_is_served_with_the_v41_assets(monkeypatch):
         script = client.get("/admin/dashboard/dashboard.js")
 
     assert page.status_code == 200
-    assert "dashboard.js?v=6" in page.text
+    assert "dashboard.js?v=9" in page.text
     assert script.status_code == 200
     for marker in (
         "topo-strip",
