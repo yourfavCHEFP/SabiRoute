@@ -190,6 +190,12 @@
       }
       var avail = pick(rec, ["available", "is_available"]);
       var healthy = pick(rec, ["healthy", "is_healthy"]);
+      var observed = pick(rec, ["observed"]);
+      // Unobserved (cold start) must read unknown, never "up": a healthy:null
+      // or observed:false entry has no measurement behind it, and `available`
+      // true alone must not promote it, or a fresh process shows every route
+      // green with zero evidence.
+      if (observed === false || healthy === null) { return { label: "unknown", tone: "unknown" }; }
       if (avail === false || healthy === false) { return { label: "down", tone: "bad" }; }
       if (avail === true || healthy === true) { return { label: "up", tone: "up" }; }
       return { label: "unknown", tone: "unknown" };
@@ -230,7 +236,22 @@
     reconnecting: false,
     reconnectFailed: false,
     reconnectBanner: "",
-    reconnectUntil: 0
+    reconnectUntil: 0,
+    // RR-9 resonance bookkeeping. Every surface compares against the number it
+    // rendered last poll, so "it moved" is a difference between two real
+    // measurements and never an invented animation.
+    kpiPrev: {},
+    reqStatusPrev: {},
+    latencyPrev: {},
+    p95Over: {},
+    latencyMax: null,
+    usagePrev: {},
+    errPrev: {},
+    errInitialised: false,
+    // Node positions for the current render, filled by buildTopoSvg. The
+    // detail caret needs them without reading layout.
+    topoPoints: {},
+    caretPrev: null
   };
 
   // Cumulative-success deltas, recomputed once per successful poll.
@@ -432,8 +453,24 @@
     return Math.round((sum / seen) * 10) / 10;
   }
 
+  // Identity of the route whose node currently holds focus, or null. Read
+  // before a rebuild destroys the node so focus can be restored afterwards.
+  function focusedTopoRoute() {
+    var a = document.activeElement;
+    if (!a || a.nodeType !== 1) { return null; }
+    if (a.getAttribute && a.getAttribute("data-route")) {
+      return a.getAttribute("data-route");
+    }
+    var g = a.closest ? a.closest("g.node") : null;
+    return g ? g.getAttribute("data-route") : null;
+  }
+
   function renderStage() {
+    // R2: the 15s poll (and any rebuild) destroys the focused <g>, dropping
+    // keyboard focus to <body>. Capture the route first, restore after.
+    var keepFocus = focusedTopoRoute();
     clear(stageEl);
+    motionReset();
     stageEl.appendChild(buildTopbar());
     var banner = buildReconnectBanner();
     if (banner) { stageEl.appendChild(banner); }
@@ -446,6 +483,7 @@
     else { renderTokens(); }
 
     stageEl.appendChild(buildFoot());
+    if (keepFocus) { refocusTopoNode(keepFocus); }
   }
 
   function buildTopbar() {
@@ -481,7 +519,18 @@
       tone = "warn";
       icoName = "alert";
     } else {
+      var unobserved = 0;
+      for (var ui = 0; ui < deps.length; ui++) {
+        if (stateOf(deps[ui]).tone === "unknown") { unobserved++; }
+      }
       parts.push(deps.length + " deployment" + (deps.length === 1 ? "" : "s") + " reporting");
+      if (unobserved === deps.length) {
+        // Cold start: entries exist but none has been measured. Never resolve
+        // the banner green on zero evidence.
+        parts.push("no route measured yet");
+        tone = "warn";
+        icoName = "alert";
+      }
     }
 
     var m = metricsOf();
@@ -525,7 +574,9 @@
     split.appendChild(buildErrorsPanel());
     split.appendChild(buildTokensPanel());
     stageEl.appendChild(split);
-    stageEl.appendChild(buildPipelineStrip());
+    var pipe = buildPipelineStrip();
+    stageEl.appendChild(pipe);
+    spawnPipelineDashes(pipe);
   }
 
   function buildStats() {
@@ -563,9 +614,37 @@
     head.appendChild(ic);
     head.appendChild(el("span", "stat-label", label));
     t.appendChild(head);
-    t.appendChild(el("div", "stat-value" + (value === DASH ? " is-unknown" : ""), value));
+    var vnode = el("div", "stat-value" + (value === DASH ? " is-unknown" : ""), value);
+    t.appendChild(vnode);
     t.appendChild(el("div", "stat-note", note));
+    kpiResonate(t, vnode, label, value);
     return t;
+  }
+
+  /* RR-9 item 3. A value that changes counts to its new number over 500ms; a
+     change greater than 10% also fires one background tint over 600ms. The
+     tint is a child overlay whose OPACITY animates, so the card still only
+     animates opacity - a transition on background-color would violate the
+     hard constraint even though it looks the same. Nothing fires on the first
+     render, because a first sighting is not a change. */
+  function kpiResonate(tile, vnode, label, value) {
+    var prev = state.kpiPrev[label];
+    state.kpiPrev[label] = value;
+    var cur = parseMetric(value), old = parseMetric(prev);
+    if (!cur || !old || cur.n === old.n) { return; }
+
+    if (old.n !== 0) {
+      var grew = Math.abs(cur.n - old.n) / Math.abs(old.n);
+      if (grew > 0.10) {
+        var flash = el("span", "stat-flash");
+        flash.setAttribute("aria-hidden", "true");
+        tile.appendChild(flash);
+        if (!motionOnce(flash, [{ opacity: 0 }, { opacity: 0.08 }, { opacity: 0 }], 600, "kpiFlash")) {
+          tile.removeChild(flash);
+        }
+      }
+    }
+    countUpTo(vnode, old.n, cur.n, cur.suffix, 500);
   }
 
   /* ---------- Obsidian provider topology ----------
@@ -730,10 +809,18 @@
   }
 
   function buildTopoSvg(routes) {
+    // Cold state = every route exists but none has been measured yet. It is an
+    // explicit class rather than a per-node guess so the declared atmosphere
+    // (the slow hub scan, the idle spoke drift) switches off the instant one
+    // real state arrives, without touching the causal layers.
+    var cold = routes.length > 0;
+    for (var ci = 0; ci < routes.length; ci++) {
+      if (stateOf(routes[ci]).tone !== "unknown") { cold = false; break; }
+    }
     var svg = svgEl("svg", {
       viewBox: "0 0 " + TOPO.w + " " + TOPO.h,
       preserveAspectRatio: "xMidYMid meet",
-      "class": "topo-svg",
+      "class": "topo-svg" + (cold ? " is-cold" : ""),
       role: "group",
       "aria-label": "Provider topology: " + routes.length +
         " routes around the SabiRoute hub. Press Tab to move between routes."
@@ -744,10 +831,12 @@
     var gAmbient = svgEl("g"), gPulse = svgEl("g"), gNodes = svgEl("g");
 
     travelUsed = 0;  // one render, one budget, so a burst cannot exceed the cap
+    state.topoPoints = {};
     for (var i = 0; i < count; i++) {
       var rec = routes[i], name = String(rec.route);
       var cls = toneClass(stateOf(rec).tone);
       var p = spokePoint(i, count);
+      state.topoPoints[name] = p;
       var d = "M" + TOPO.cx + " " + TOPO.cy + " L" + p.x.toFixed(1) + " " + p.y.toFixed(1);
 
       // Persistence: while the last poll saw a delta, the spoke keeps a faint
@@ -773,6 +862,10 @@
       "aria-label": "SabiRoute hub. Clear the selected route."
     });
     hub.appendChild(svgEl("circle", { "class": "hub-ring o", cx: TOPO.cx, cy: TOPO.cy, r: 74 }));
+    // Declared atmosphere (RR-9 item 10): a halo breathing on 8s at very low
+    // opacity. It encodes nothing, is not spawned per poll, and lives outside
+    // the motion budget because its count is fixed by design.
+    hub.appendChild(svgEl("circle", { "class": "hub-halo", cx: TOPO.cx, cy: TOPO.cy, r: 86 }));
     hub.appendChild(svgEl("circle", { "class": "hub-core", cx: TOPO.cx, cy: TOPO.cy, r: 54 }));
     var hubRing = svgEl("circle", { "class": "hub-ring", cx: TOPO.cx, cy: TOPO.cy, r: 54 });
     hub.appendChild(hubRing);
@@ -790,6 +883,28 @@
         fill: "freeze"
       }));
     }
+
+    // RR-9 item 1: one echo ring per causal pulse. Radius 6 -> 22 over 700ms
+    // with opacity to zero, capped at three concurrent. The ring is a 6px
+    // circle whose transform scales to 22/6, so only transform and opacity
+    // animate. The breath above decays; the echo is what makes the hub
+    // resonate rather than merely blink. Drawn ABOVE the hub core, because a
+    // 6-22px ring at the hub centre would otherwise be hidden inside the
+    // 54px core.
+    var gEcho = svgEl("g");
+    if (agg > 0 && !motionOff() && echoLive < 3 && motionTake("hubEcho")) {
+      echoLive += 1;
+      var echo = svgEl("circle", { "class": "hub-echo", cx: TOPO.cx, cy: TOPO.cy, r: 6 });
+      gEcho.appendChild(echo);
+      animateRaw(echo, [
+        { transform: "scale(1)", opacity: 0.55 },
+        { transform: "scale(" + (22 / 6).toFixed(3) + ")", opacity: 0 }
+      ], 700, function () {
+        echoLive = Math.max(0, echoLive - 1);
+        motionRelease();
+        if (echo.parentNode) { echo.parentNode.removeChild(echo); }
+      });
+    }
     var ht = svgEl("text", { "class": "hub-t", x: TOPO.cx, y: TOPO.cy - 3 });
     ht.textContent = "SABIROUTE";
     var hs = svgEl("text", { "class": "hub-s", x: TOPO.cx, y: TOPO.cy + 12 });
@@ -801,12 +916,38 @@
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectTopo(""); }
     });
 
+    // RR-9 item 9: the detail caret slides between focused nodes in 150ms
+    // rather than jumping. The stage is rebuilt on every selection, so the
+    // slide is played on the freshly created element from the previous
+    // position - a persistent node would need selection to skip renderStage,
+    // which is exactly the rebuild that A15's focus restore depends on.
+    var gCaret = svgEl("g", { "class": "topo-caret-g" });
+    gCaret.appendChild(svgEl("path", { "class": "topo-caret", d: "M-6 -4 L0 4 L6 -4" }));
+    var cp = state.sel && state.topoPoints[state.sel] ? state.topoPoints[state.sel] : null;
+    if (cp) {
+      var ctx = cp.x, cty = cp.y - 34;
+      gCaret.setAttribute("transform", "translate(" + ctx.toFixed(1) + " " + cty.toFixed(1) + ")");
+      var prevC = state.caretPrev;
+      state.caretPrev = { x: ctx, y: cty };
+      if (prevC && (prevC.x !== ctx || prevC.y !== cty) && !motionOff()) {
+        animateRaw(gCaret, [
+          { transform: "translate(" + prevC.x.toFixed(1) + "px," + prevC.y.toFixed(1) + "px)" },
+          { transform: "translate(" + ctx.toFixed(1) + "px," + cty.toFixed(1) + "px)" }
+        ], 150, null);
+      }
+    } else {
+      state.caretPrev = null;
+      gCaret.setAttribute("opacity", "0");
+    }
+
     svg.appendChild(gSpokes);
     svg.appendChild(gAmbient);
     svg.appendChild(gRate);
     svg.appendChild(gPulse);
     svg.appendChild(gNodes);
     svg.appendChild(hub);
+    svg.appendChild(gEcho);
+    svg.appendChild(gCaret);
     return svg;
   }
 
@@ -840,6 +981,10 @@
         "class": "spine-row node " + cls + (state.sel === name ? " sel" : ""),
         role: "button",
         tabindex: "0",
+        // Same identity contract as the radial node: refocusTopoNode and
+        // focusedTopoRoute resolve by data-route, so without it a rebuild on
+        // the narrow spine silently dropped focus to <body> (QA, dev-qa).
+        "data-route": name,
         "aria-label": topoAriaLabel(name, rec, cls)
       });
       g.appendChild(svgEl("rect", { x: 22, y: y - 17, width: 34, height: 34, rx: 9 }));
@@ -876,13 +1021,120 @@
     });
   }
 
-  var TRAVEL_PER_ROUTE = 3, TRAVEL_TOTAL = 12, travelUsed = 0;
+  var TRAVEL_PER_ROUTE = 3, TRAVEL_TOTAL = 12, travelUsed = 0, echoLive = 0;
+
+  /* ---------- RR-9 motion control ----------
+     Every causal (data-driven) animation goes through this block so three
+     invariants hold in one place rather than at ten call sites:
+
+       1. transform/opacity only - nothing here animates width, height, top or
+          left; bars and rings express themselves with scaleX/scale.
+       2. a hard concurrency budget. When it is hit the NEWEST spawn is dropped
+          rather than queued, and the drop is counted, so a burst degrades into
+          stillness instead of a stutter.
+       3. a hidden tab and reduced motion refuse the spawn outright. Refusing
+          is what makes both provable: nothing is created that would then need
+          pausing or hiding.
+
+     Declared atmosphere (the ambient dashes, the 8s hub halo, edge-drift) is
+     spawned outside the budget: its element count is fixed by design and it
+     encodes nothing, so it can never be driven into a burst.
+     The live counts are exposed on window.__sabirouteMotion so an acceptance
+     clip can read them back from the console alongside the picture. */
+  var MOTION = { budget: 40, live: 0, dropped: 0, counts: {} };
+  window.__sabirouteMotion = MOTION;
+
+  function motionReduced() {
+    return !!(window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+  function motionOff() { return document.hidden === true || motionReduced(); }
+
+  // A full re-render replaces the DOM, so "concurrent" starts again. Cumulative
+  // counts and drops are deliberately NOT reset: they are the evidence.
+  function motionReset() { MOTION.live = 0; }
+
+  function motionTake(key) {
+    if (MOTION.live >= MOTION.budget) {
+      MOTION.dropped += 1;
+      MOTION.counts.dropped = MOTION.dropped;
+      return false;
+    }
+    MOTION.live += 1;
+    MOTION.counts[key] = (MOTION.counts[key] || 0) + 1;
+    return true;
+  }
+  function motionRelease() { if (MOTION.live > 0) { MOTION.live -= 1; } }
+
+  // Raw one-shot animation with a completion hook, no budget accounting. Used
+  // by callers that need their own cap (the hub echo) or by motionOnce.
+  function animateRaw(node, frames, dur, ondone) {
+    var anim;
+    try {
+      anim = node.animate(frames, { duration: dur, easing: "ease-out", fill: "none" });
+    } catch (err) { if (ondone) { ondone(); } return null; }
+    anim.onfinish = ondone;
+    anim.oncancel = ondone;
+    return anim;
+  }
+
+  function motionOnce(node, frames, dur, key) {
+    if (!node || motionOff()) { return null; }
+    if (key && !motionTake(key)) { return null; }
+    var done = false;
+    function release() { if (!done) { done = true; if (key) { motionRelease(); } } }
+    return animateRaw(node, frames, dur, release);
+  }
+
+  // The leading integer of a rendered metric, so "482 ms" and "14/16" count
+  // their number and keep their suffix. Anything else (an em dash, a word) has
+  // no number to count and is left exactly as rendered.
+  function parseMetric(v) {
+    var m = /^(\d+)(.*)$/.exec(String(v));
+    return m ? { n: Number(m[1]), suffix: m[2] } : null;
+  }
+
+  // Count a stat to its new value. Schedules NO frame at all when motion is
+  // off, so the reduced-motion "no rAF loop" guarantee holds by construction
+  // rather than by cancelling a loop that already started.
+  function countUpTo(node, from, to, suffix, dur) {
+    if (!node) { return; }
+    if (motionOff() || typeof from !== "number" || from === to) {
+      node.textContent = to + (suffix || "");
+      return;
+    }
+    var t0 = null;
+    function step(ts) {
+      if (!node.isConnected) { return; }
+      if (t0 === null) { t0 = ts; }
+      var t = Math.min(1, (ts - t0) / dur);
+      var e = 1 - Math.pow(1 - t, 3);
+      node.textContent = Math.round(from + (to - from) * e) + (suffix || "");
+      if (t < 1) { window.requestAnimationFrame(step); }
+    }
+    window.requestAnimationFrame(step);
+  }
+
 
   // RR-8/RR-9: a background tab must do no work. CSS animation is paused via
   // the is-hidden class on <html>; spawns are refused outright below, so no
-  // element is created that would then need pausing.
+  // element is created that would then need pausing. Two families the class
+  // cannot reach are handled explicitly: Web Animations (the RR-9 one-shots)
+  // and SMIL (the RR-8 dashes), each paused on hide and resumed on return.
   document.addEventListener("visibilitychange", function () {
-    document.documentElement.classList.toggle("is-hidden", document.hidden === true);
+    var hidden = document.hidden === true;
+    document.documentElement.classList.toggle("is-hidden", hidden);
+    var anims = document.getAnimations ? document.getAnimations() : [];
+    for (var i = 0; i < anims.length; i++) {
+      try { if (hidden) { anims[i].pause(); } else { anims[i].play(); } } catch (e) { /* detached */ }
+    }
+    var svgs = document.querySelectorAll("svg");
+    for (var s = 0; s < svgs.length; s++) {
+      if (!svgs[s].pauseAnimations) { continue; }
+      try {
+        if (hidden) { svgs[s].pauseAnimations(); } else { svgs[s].unpauseAnimations(); }
+      } catch (e) { /* not an SVG document */ }
+    }
   });
 
   function pollPulse(p, d, name, cls) {
@@ -905,6 +1157,7 @@
     var inward = "M" + p.x.toFixed(1) + " " + p.y.toFixed(1) + " L" + TOPO.cx + " " + TOPO.cy;
     var want = Math.min(delta, TRAVEL_PER_ROUTE);
     for (var i = 0; i < want && travelUsed < TRAVEL_TOTAL; i++) {
+      if (!motionTake("travel")) { break; }
       travelUsed += 1;
       var seg = svgEl("path", {
         "class": "pulse pulse-travel",
@@ -918,6 +1171,24 @@
         dur: "0.5s", begin: (i * 0.08).toFixed(2) + "s", fill: "freeze"
       }));
       g.appendChild(seg);
+      // RR-9 item 2: a ghost dash 80ms behind at 30% opacity, so the motion
+      // carries a trail instead of reading as a discrete object. It has its
+      // own budget slot, so when the budget is full the trail drops before
+      // the dash does and the newest spawn is what is refused.
+      if (motionTake("ghost")) {
+        var ghost = svgEl("path", {
+          "class": "pulse pulse-ghost",
+          d: inward,
+          pathLength: "100",
+          "stroke-dasharray": "10 90",
+          "stroke-dashoffset": "100"
+        });
+        ghost.appendChild(svgEl("animate", {
+          attributeName: "stroke-dashoffset", from: "100", to: "0",
+          dur: "0.5s", begin: (i * 0.08 + 0.08).toFixed(2) + "s", fill: "freeze"
+        }));
+        g.appendChild(ghost);
+      }
     }
     return g;
   }
@@ -979,6 +1250,7 @@
       "class": "node " + cls + (selected ? " sel" : ""),
       tabindex: "0",
       role: "button",
+      "data-route": name,
       "aria-label": topoAriaLabel(name, rec, cls)
     });
     // Perspective cue: the lower half reads nearer. The node is never
@@ -1165,11 +1437,12 @@
   function refocusTopoNode(name) {
     var svg = document.querySelector(".topo-svg");
     if (!svg) { return; }
-    var want = routeLabel(name);
+    // R4: match the full route identity, not the display label. routeLabel()
+    // strips "sabiroute-", so two deployments differing only by that prefix
+    // render the same label and focus could land on the wrong one.
     var nodes = svg.querySelectorAll("g.node");
     for (var i = 0; i < nodes.length; i++) {
-      var lbl = nodes[i].querySelector(".node-label");
-      if (lbl && lbl.textContent === want) { nodes[i].focus(); return; }
+      if (nodes[i].getAttribute("data-route") === name) { nodes[i].focus(); return; }
     }
   }
   function applyFilter(name) {
@@ -1203,7 +1476,7 @@
     return Math.round((ts - Date.now()) / 1000);
   }
 
-  function routeTable(rows) {
+  function routeTable(rows, opts) {
     var wrap = el("div", "table-wrap");
     if (!rows.length) {
       var e = el("div", "empty");
@@ -1243,7 +1516,9 @@
       tr.appendChild(numCell(pick(r, ["ok", "successes", "success", "requests_successful", "total_successes"])));
       tr.appendChild(numCell(pick(r, ["fail", "failures", "failed", "requests_failed", "total_failures"])));
       tr.appendChild(numCell(pick(r, ["rel", "rate_limited", "requests_rate_limited"])));
-      tr.appendChild(numCell(pick(r, ["average_ms", "avg_ms", "mean_ms"])));
+      var avgCell = numCell(pick(r, ["average_ms", "avg_ms", "mean_ms"]));
+      if (opts && opts.bars) { latencyBar(avgCell, r, opts.p95); }
+      tr.appendChild(avgCell);
       tr.appendChild(numCell(pick(r, ["last_ms", "last_latency_ms", "latest_ms"])));
       tr.appendChild(numCell(holdSeconds(r)));
 
@@ -1259,6 +1534,50 @@
     var td = el("td", "num" + (n === null ? " unknown" : null));
     td.textContent = n === null ? DASH : (Math.round(n * 10) / 10).toString();
     return td;
+  }
+
+  /* RR-9 item 5. The bar lives inside the Avg cell, so the table keeps the
+     eight columns the Phase 15 tests pin. Its fill is a full-width element
+     scaled on X, never an animated width. The stage is rebuilt every poll, so
+     a CSS transition would have nothing to transition FROM; the growth is
+     played explicitly from the previous fraction instead. */
+  function latencyBar(cell, rec, p95) {
+    var v = num(pick(rec, ["average_ms", "avg_ms", "mean_ms"]));
+    if (v === null) { return; }
+    var max = state.latencyMax;
+    var frac = max && max > 0 ? Math.min(1, v / max) : 0;
+    var key = String(rec.route);
+    var prev = state.latencyPrev[key];
+    state.latencyPrev[key] = frac;
+
+    var bar = el("span", "lbar");
+    bar.setAttribute("aria-hidden", "true");
+    var fill = el("i", "lbar-fill");
+    fill.style.transform = "scaleX(" + frac.toFixed(3) + ")";
+    bar.appendChild(fill);
+    cell.appendChild(bar);
+
+    if (typeof prev === "number" && prev !== frac) {
+      motionOnce(fill, [
+        { transform: "scaleX(" + prev.toFixed(3) + ")" },
+        { transform: "scaleX(" + frac.toFixed(3) + ")" }
+      ], 400, "latBar");
+    }
+
+    // A row crossing into the slow tail pulses once with a 600ms outline. The
+    // outline is an overlay whose opacity animates; border-color would not be
+    // a transform and is not used.
+    var over = p95 !== null && v >= p95;
+    var was = state.p95Over[key] === true;
+    state.p95Over[key] = over;
+    if (over && !was) {
+      var ring = el("span", "p95-ring");
+      ring.setAttribute("aria-hidden", "true");
+      cell.appendChild(ring);
+      if (!motionOnce(ring, [{ opacity: 0 }, { opacity: 0.9 }, { opacity: 0 }], 600, "p95")) {
+        cell.removeChild(ring);
+      }
+    }
   }
 
   function renderRoutes() {
@@ -1298,7 +1617,21 @@
       if (bv === null) { return -1; }
       return bv - av;
     });
-    panel.appendChild(routeTable(rows));
+    // RR-9 item 5: the bar scale is the slowest row this poll, and the p95 is
+    // computed from the real samples rather than assumed, so both are
+    // statement about the data on screen. Geometry is computed once here, not
+    // read back inside a frame loop.
+    var vals = [];
+    for (var vi = 0; vi < rows.length; vi++) {
+      var av2 = num(pick(rows[vi], ["average_ms", "avg_ms", "mean_ms"]));
+      if (av2 !== null) { vals.push(av2); }
+    }
+    vals.sort(function (a, b) { return a - b; });
+    state.latencyMax = vals.length ? vals[vals.length - 1] : null;
+    var p95 = vals.length
+      ? vals[Math.min(vals.length - 1, Math.floor((vals.length - 1) * 0.95))]
+      : null;
+    panel.appendChild(routeTable(rows, { bars: true, p95: p95 }));
     stageEl.appendChild(panel);
   }
 
@@ -1331,12 +1664,37 @@
     t.appendChild(thead);
 
     var tbody = el("tbody");
+    var seenErr = {};
     for (var i = 0; i < rows.length; i++) {
       var tr = el("tr");
-      tr.appendChild(el("td", "route", String(pick(rows[i], ["category", "class", "type", "route", "key"]) || DASH)));
-      tr.appendChild(numCell(pick(rows[i], ["count", "total", "value"])));
+      var cat = String(pick(rows[i], ["category", "class", "type", "route", "key"]) || DASH);
+      var nameCell = el("td", "route");
+      var badge = el("span", "badge err");
+      badge.appendChild(el("span", "bd"));
+      badge.appendChild(el("span", null, cat));
+      nameCell.appendChild(badge);
+      tr.appendChild(nameCell);
+
+      // RR-9 item 7: a class that was not on screen last poll is new - its
+      // badge pulses once and its count runs up over 400ms. A class that was
+      // already there is unchanged data and stays still.
+      var countVal = pick(rows[i], ["count", "total", "value"]);
+      var countCell = numCell(countVal);
+      var curN = num(countVal);
+      seenErr[cat] = curN;
+      if (curN !== null && state.errInitialised && state.errPrev[cat] === undefined) {
+        motionOnce(badge, [
+          { opacity: 1 },
+          { opacity: 0.35 },
+          { opacity: 1 }
+        ], 400, "errNew");
+        countUpTo(countCell, 0, curN, "", 400);
+      }
+      tr.appendChild(countCell);
       tbody.appendChild(tr);
     }
+    state.errPrev = seenErr;
+    state.errInitialised = true;
     t.appendChild(tbody);
     var wrap = el("div", "table-wrap");
     wrap.appendChild(t);
@@ -1371,12 +1729,26 @@
     t.appendChild(thead);
 
     var tbody = el("tbody");
+    var maxTotal = 0;
+    for (var mi = 0; mi < rows.length; mi++) {
+      // total_tokens when the gateway reports it, otherwise the two halves the
+      // row already shows. Reading only total_tokens left maxTotal at 0 on a
+      // payload without it, and every bar silently refused to render.
+      var mt = num(pick(rows[mi], ["total_tokens", "total", "tokens"]));
+      if (mt === null) {
+        mt = (num(pick(rows[mi], ["prompt_tokens", "prompt", "input_tokens"])) || 0) +
+             (num(pick(rows[mi], ["completion_tokens", "completion", "output_tokens"])) || 0);
+      }
+      if (mt > maxTotal) { maxTotal = mt; }
+    }
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i], tr = el("tr");
       tr.appendChild(el("td", "route", String(pick(r, ["model", "route", "model_name", "name", "key"]) || DASH)));
       tr.appendChild(numCell(pick(r, ["prompt_tokens", "prompt", "input_tokens"])));
       tr.appendChild(numCell(pick(r, ["completion_tokens", "completion", "output_tokens"])));
-      tr.appendChild(numCell(pick(r, ["total_tokens", "total", "tokens"])));
+      var totalCell = numCell(pick(r, ["total_tokens", "total", "tokens"]));
+      usageBar(totalCell, r, maxTotal);
+      tr.appendChild(totalCell);
       tbody.appendChild(tr);
     }
     t.appendChild(tbody);
@@ -1386,6 +1758,54 @@
     return panel;
   }
 
+  /* RR-9 item 6. A stacked prompt/completion bar under the total. The outer
+     element scales to the row's share of the largest total; each segment
+     scales to its share of the row. Both animate on X only - an animated
+     width would violate the hard constraint. The highlight that marks the
+     segment that grew is positioned statically and fades on opacity. */
+  function usageBar(cell, rec, maxTotal) {
+    var prompt = num(pick(rec, ["prompt_tokens", "prompt", "input_tokens"])) || 0;
+    var completion = num(pick(rec, ["completion_tokens", "completion", "output_tokens"])) || 0;
+    var total = prompt + completion;
+    if (total <= 0 || !maxTotal) { return; }
+    var key = String(pick(rec, ["model", "route", "model_name", "name", "key"]) || "");
+    var share = Math.min(1, total / maxTotal);
+    var pp = prompt / total;
+    var prev = state.usagePrev[key];
+    state.usagePrev[key] = { p: pp, total: total };
+
+    var bar = el("span", "ubar");
+    bar.setAttribute("aria-hidden", "true");
+    bar.style.transform = "scaleX(" + share.toFixed(3) + ")";
+    var segP = el("i", "ub-seg ub-prompt");
+    var segC = el("i", "ub-seg ub-completion");
+    segP.style.transform = "scaleX(" + pp.toFixed(3) + ")";
+    segC.style.transform = "translateX(" + (pp * 100).toFixed(1) + "%) scaleX(" + (1 - pp).toFixed(3) + ")";
+    bar.appendChild(segP);
+    bar.appendChild(segC);
+    cell.appendChild(bar);
+
+    if (prev && prev.total !== total) {
+      var grewP = prev.p < pp;
+      var fromP = prev.p, fromC = 1 - prev.p;
+      motionOnce(segP, [
+        { transform: "scaleX(" + fromP.toFixed(3) + ")" },
+        { transform: "scaleX(" + pp.toFixed(3) + ")" }
+      ], 400, "usageBar");
+      motionOnce(segC, [
+        { transform: "translateX(" + (fromP * 100).toFixed(1) + "%) scaleX(" + fromC.toFixed(3) + ")" },
+        { transform: "translateX(" + (pp * 100).toFixed(1) + "%) scaleX(" + (1 - pp).toFixed(3) + ")" }
+      ], 400, "usageBar");
+      var hi = el("i", "ub-hi");
+      hi.setAttribute("aria-hidden", "true");
+      hi.style.left = (grewP ? 0 : pp * 100).toFixed(1) + "%";
+      hi.style.width = ((grewP ? pp : 1 - pp) * 100).toFixed(1) + "%";
+      bar.appendChild(hi);
+      if (!motionOnce(hi, [{ opacity: 0 }, { opacity: 0.5 }, { opacity: 0 }], 500, "usageHi")) {
+        bar.removeChild(hi);
+      }
+    }
+  }
   /* ---------- quick start (spec 3) ---------- */
   function copyText(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1649,23 +2069,39 @@
 
     var tbody = el("tbody");
     var limit = rows.length < 6 ? rows.length : 6;
+    var seenStatus = {};
     for (var i = 0; i < limit; i++) {
       var r = rows[i], tr = el("tr");
       if (i === 0 && state.reqFresh) { tr.className = "is-new"; }
       var ts = String(pick(r, ["ts"]) || "");
       tr.appendChild(el("td", "t", shortTime(ts)));
-      tr.appendChild(el("td", null, String(pick(r, ["route"]) || DASH)));
+      var rname = String(pick(r, ["route"]) || DASH);
+      tr.appendChild(el("td", null, rname));
       var status = num(pick(r, ["status"]));
       var cat = String(pick(r, ["category"]) || "");
       var cell = el("td");
-      cell.appendChild(el("span", "status " + statusClass(status),
-        status === null ? DASH : String(status)));
+      var badgeEl = el("span", "status " + statusClass(status),
+        status === null ? DASH : String(status));
+      // RR-9 item 4: a row whose status changes pulses its badge once. Keyed by
+      // timestamp+route, so the same row re-polled is the same row, and a new
+      // request is not mistaken for a status change.
+      var skey = ts + "|" + rname;
+      seenStatus[skey] = status;
+      if (state.reqStatusPrev[skey] !== undefined && state.reqStatusPrev[skey] !== status) {
+        motionOnce(badgeEl, [
+          { transform: "scale(1)", opacity: 1 },
+          { transform: "scale(1.12)", opacity: 0.65 },
+          { transform: "scale(1)", opacity: 1 }
+        ], 400, "reqStatus");
+      }
+      cell.appendChild(badgeEl);
       if (cat && cat !== "ok") { cell.appendChild(el("span", "cat", " " + cat)); }
       tr.appendChild(cell);
       tr.appendChild(el("td", "r", fmt(pick(r, ["latency_ms"]))));
       tr.appendChild(el("td", "r", fmt(pick(r, ["tokens"]))));
       tbody.appendChild(tr);
     }
+    state.reqStatusPrev = seenStatus;  // prune: only rows still on screen
     t.appendChild(tbody);
     panel.appendChild(t);
     return panel;
@@ -1767,12 +2203,42 @@
     return strip;
   }
 
+  /* RR-9 item 8. When traffic is flowing, one dash travels each connector to
+     the next stage. It reuses the dash vocabulary of the map (a short bright
+     segment on a faint track) instead of inventing a second motion language,
+     and it is one shot per poll rather than an infinite loop: the old
+     pl-link::after rule looped forever whenever `live`, which both broke
+     "nothing loops unless declared atmosphere" and animated `left`, which the
+     hard constraints forbid. Connector width is measured once here, at spawn,
+     never inside a frame loop. */
+  function spawnPipelineDashes(strip) {
+    if (!strip || motionOff()) { return; }
+    var links = strip.querySelectorAll(".pl-link.live");
+    for (var i = 0; i < links.length; i++) {
+      var link = links[i];
+      var w = link.getBoundingClientRect().width;
+      if (!w) { continue; }
+      var dash = el("span", "pl-dash");
+      dash.setAttribute("aria-hidden", "true");
+      link.appendChild(dash);
+      var anim = motionOnce(dash, [
+        { transform: "translateX(0px)", opacity: 0 },
+        { transform: "translateX(0px)", opacity: 1, offset: 0.12 },
+        { transform: "translateX(" + (w - 4).toFixed(1) + "px)", opacity: 0 }
+      ], 500 + i * 40, "plDash");
+      if (!anim) { link.removeChild(dash); }
+    }
+  }
+
   /* ---------- lifecycle (spec 5) ----------
      Three server-side gates decide whether this works: admin auth, loopback
-     only, and SABIROUTE_ALLOW_LIFECYCLE=1. The console cannot see the env gate
-     from here - the spec defines no discovery surface - so the buttons are
-     always offered and the gate's own 403 is shown verbatim on attempt. That
-     is why the footer states the condition rather than hiding the controls. */
+     only, and SABIROUTE_ALLOW_LIFECYCLE=1. The console reads
+     /admin/gateway/capabilities, which evaluates all three server-side, and
+     pre-disables each button the server reports as refused, rendering the
+     server's own reason as visible text (a disabled button takes no pointer
+     events, so a tooltip on it would be unreachable). If capabilities could
+     not be fetched the buttons stay enabled and the gate's 403 is shown
+     verbatim on attempt: the server is always the authority. */
   var LIFECYCLE_COPY = {
     restart: {
       title: "Restart the gateway?",

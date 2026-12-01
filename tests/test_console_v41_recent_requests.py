@@ -177,7 +177,7 @@ def test_the_console_shell_is_served_with_the_v41_assets(monkeypatch):
         script = client.get("/admin/dashboard/dashboard.js")
 
     assert page.status_code == 200
-    assert "dashboard.js?v=6" in page.text
+    assert "dashboard.js?v=9" in page.text
     assert script.status_code == 200
     for marker in (
         "topo-strip",

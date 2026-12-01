@@ -60,36 +60,54 @@ def test_gate_one_admin_auth_is_required(monkeypatch, action):
 
 
 @pytest.mark.parametrize("action", ["restart", "shutdown"])
-def test_gate_two_matrix(monkeypatch, action):
-    """RR-2, owner ruling 2026-11-29: unset means LOOPBACK ONLY, fail closed.
+def test_gate_two_matrix(monkeypatch, lifecycle, action):
+    """RR-2/RR-3, lead ruling 2026-11-29 (qitem-20261129134304-35d2bf608d081213).
 
-    Read-only assertions via /gateway/capabilities so the matrix can be
-    exercised in all four cases without restarting or stopping the process
-    under test. The POST below proves the gate itself still blocks.
+    (1) The three-gate design stands, amended so LAN reach is an explicit
+    opt-in. (2) Unset OR empty SABIROUTE_LIFECYCLE_ALLOW_CIDRS means LOOPBACK
+    ONLY, fail closed. (3) The matrix is asserted at the response level -
+    refused cells 403, permitted cells 202 - because a discovery endpoint
+    agreeing with the gate is not the same as the gate holding. Permitted
+    cells use the captured-action fixture, so no process is restarted or
+    signalled.
     """
     app = _app(monkeypatch)
     monkeypatch.setenv("SABIROUTE_ALLOW_LIFECYCLE", "1")
     monkeypatch.delenv("SABIROUTE_LIFECYCLE_ALLOW_CIDRS", raising=False)
 
-    # Case 1: unset + remote -> refused, and the reason names the variable.
+    # Case 1: unset + non-loopback -> refused, and the reason names the
+    # variable and the observed source so a locked-out operator can act.
     with TestClient(app, client=REMOTE) as client:
         caps = client.get("/admin/gateway/capabilities", headers=_headers()).json()
+        blocked = client.post(f"/admin/gateway/{action}", headers=_headers())
     assert caps["restart"] is False and caps["shutdown"] is False
     assert "SABIROUTE_LIFECYCLE_ALLOW_CIDRS" in caps["reason"]
     assert REMOTE[0] in caps["reason"]
+    assert blocked.status_code == 403
 
-    # Case 2: unset + loopback, both families -> permitted.
+    # Case 1b: empty is the same thing as unset, and fails closed the same way.
+    monkeypatch.setenv("SABIROUTE_LIFECYCLE_ALLOW_CIDRS", "")
+    with TestClient(app, client=REMOTE) as client:
+        empty_blocked = client.post(f"/admin/gateway/{action}", headers=_headers())
+    assert empty_blocked.status_code == 403
+
+    # Case 2: unset + loopback, both address families -> permitted.
+    monkeypatch.delenv("SABIROUTE_LIFECYCLE_ALLOW_CIDRS", raising=False)
     for peer in (LOOPBACK, ("::1", 5000)):
         with TestClient(app, client=peer) as client:
             caps = client.get("/admin/gateway/capabilities", headers=_headers()).json()
+            allowed = client.post(f"/admin/gateway/{action}", headers=_headers())
         assert caps["restart"] is True and caps["shutdown"] is True, peer
         assert caps["reason"] == ""
+        assert allowed.status_code == 202, peer
 
     # Case 3: set + CIDR includes the source -> permitted.
     monkeypatch.setenv("SABIROUTE_LIFECYCLE_ALLOW_CIDRS", "10.0.0.0/8")
     with TestClient(app, client=REMOTE) as client:
         caps = client.get("/admin/gateway/capabilities", headers=_headers()).json()
+        allowed = client.post(f"/admin/gateway/{action}", headers=_headers())
     assert caps["restart"] is True
+    assert allowed.status_code == 202
 
     # Case 4: set + CIDR excludes the source -> refused.
     monkeypatch.setenv("SABIROUTE_LIFECYCLE_ALLOW_CIDRS", "192.168.0.0/16")
@@ -98,6 +116,18 @@ def test_gate_two_matrix(monkeypatch, action):
         blocked = client.post(f"/admin/gateway/{action}", headers=_headers())
     assert caps["restart"] is False
     assert blocked.status_code == 403
+
+    # Case 5: loopback expressed explicitly, exactly as the ruling documents
+    # it - 127.0.0.1/32,::1/128 - reaches both families.
+    monkeypatch.setenv("SABIROUTE_LIFECYCLE_ALLOW_CIDRS", "127.0.0.1/32,::1/128")
+    for peer in (LOOPBACK, ("::1", 5000)):
+        with TestClient(app, client=peer) as client:
+            allowed = client.post(f"/admin/gateway/{action}", headers=_headers())
+        assert allowed.status_code == 202, peer
+
+    # Only the permitted cells may ever reach the process action: case 2 runs
+    # twice (both families), case 3 once, case 5 twice - five in all.
+    assert lifecycle == [action] * 5, lifecycle
 
 
 def test_ipv6_loopback_is_permitted_when_the_variable_is_unset(monkeypatch):
