@@ -28,6 +28,9 @@ ADMIN_ENDPOINTS = (
 
 MUTATING_VERBS = re.compile(r"\b(POST|PUT|PATCH|DELETE)\b")
 
+#: The one localStorage key the console may write: the D-07 map filter.
+FILTER_KEY = "sabiroute.mapFilter"
+
 
 def read(name: str) -> str:
     return (DASHBOARD_DIR / name).read_text(encoding="utf-8")
@@ -56,11 +59,56 @@ def test_dashboard_files_embed_no_secret():
         assert marker not in bundle, marker
 
 
-def test_dashboard_keeps_the_key_in_session_storage_only():
+def test_dashboard_keeps_the_credential_in_session_storage_only():
+    """The admin key stays in session storage. The one localStorage entry is
+    the D-07 map filter, and it carries no secret.
+
+    Narrowed, not weakened. The original asserted the *string* ``localStorage``
+    was absent, which forbade a persisted radio preference while proving
+    nothing about where the credential lives. The property under test is where
+    the key is stored, so it is now asserted by name.
+    """
     js = read("dashboard.js")
     assert "sessionStorage" in js
-    assert "localStorage" not in js
     assert "document.cookie" not in js
+    assert "sessionStorage.setItem(STORE_KEY" in js
+    assert "sessionStorage.getItem(STORE_KEY" in js
+    # localStorage is permitted only for the filter key. The lines name the
+    # identifier; the constant's value is asserted separately.
+    assert '"sabiroute.mapFilter"' in js
+    assert "localStorage" in js
+    for line in js.splitlines():
+        if "localStorage" in line:
+            assert "FILTER_KEY" in line, line
+
+
+def test_dashboard_ships_the_d07_filter_and_the_daily_strip():
+    """The three blocks the STAGE-5 spec specifies and the v4.1 shell lacked.
+
+    D-07 replaced a four-mode topology selector with a count-bearing filter.
+    The filter must exist, its caption must be verbatim, and the banned
+    selector must not return in a shorter form.
+    """
+    js = read("dashboard.js")
+    css = read("dashboard.css")
+
+    for marker in ("All routes", "Serving now", "Needs attention", FILTER_KEY):
+        assert marker in js, marker
+    assert "It does not start, stop, or reroute traffic." in js
+    assert "need attention and are hidden by this filter." in js
+    for banned in ('value="Models"', 'value="Auto"', 'value="Off"'):
+        assert banned not in js, banned
+
+    assert "/admin/usage/daily" in js
+    assert "ledger first recorded" in js
+    assert "usage-hatch" in js
+    assert ".usage-chart" in css
+
+
+def test_dashboard_never_renders_an_unknown_count_as_zero():
+    """D-08: an unmeasured count is an em dash, never a fabricated 0."""
+    js = read("dashboard.js")
+    assert "count === null ? DASH : String(count)" in js
 
 
 def _strip_function(js: str, name: str) -> tuple[str, str]:

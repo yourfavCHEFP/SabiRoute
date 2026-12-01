@@ -10,6 +10,7 @@ The ring is process-wide by design, so every test starts and ends empty.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -184,7 +185,9 @@ def test_the_console_shell_is_served_with_the_v41_assets(monkeypatch):
         script = client.get("/admin/dashboard/dashboard.js")
 
     assert page.status_code == 200
-    assert "dashboard.js?v=9" in page.text
+    # A cache-busting query does not change the origin. Match the path rather
+    # than pinning a version, which a cache bump would otherwise break.
+    assert re.search(r'src="dashboard\.js\?v=\d+"', page.text)
     assert script.status_code == 200
     for marker in (
         "topo-strip",

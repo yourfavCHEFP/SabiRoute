@@ -11,6 +11,20 @@
   var POLL_MS = 15000;
   var DASH = "—";
 
+  // D-07: a three-state draw-time filter, never a topology-mode selector.
+  var FILTER_KEY = "sabiroute.mapFilter";
+  var MAP_FILTERS = [
+    { id: "all", label: "All routes" },
+    { id: "serving", label: "Serving now" },
+    { id: "attention", label: "Needs attention" }
+  ];
+
+  // STAGE-5 §6.2: stale at 2x the poll interval. The daily strip fetches a
+  // longer window so its comparison has a real prior half to compare against.
+  var STALE_AFTER_MS = POLL_MS * 2;
+  var USAGE_WINDOW_DAYS = 14;
+  var USAGE_FETCH_DAYS = USAGE_WINDOW_DAYS * 2;
+
   var ENDPOINTS = {
     health: "/admin/health",
     metrics: "/admin/metrics",
@@ -218,6 +232,14 @@
     caps: null,
     updatedAt: null,
     filter: "",
+    // D-07 draw-time filter. Persisted per operator, and never allowed to gate
+    // polling: a hidden route that fails must still move the counts.
+    mapFilter: "all",
+    // Timestamps of the last successful poll, one per fetch group. Freshness
+    // is measured, never assumed, and a panel with no success has no as-of.
+    lastOkAt: null,
+    dailyAt: null,
+    dailyError: null,
     // Topology selection is local and cheap. Only `filter` touches the table.
     sel: "",
     hover: "",
@@ -567,6 +589,7 @@
     two.appendChild(buildQuickStart());
     two.appendChild(buildRecentRequests());
     stageEl.appendChild(two);
+    stageEl.appendChild(buildUsagePanel());
     stageEl.appendChild(buildTopologyPanel());
     stageEl.appendChild(buildDeployCards());
     stageEl.appendChild(buildTopRoutesPanel());
@@ -774,6 +797,132 @@
     return out;
   }
 
+  /* ---------- freshness / Stale contract (STAGE-5 §6) ----------
+     Applied to every panel as a rule. `stale` preserves the last good reading;
+     it never blanks a panel, because blanking destroys the information the
+     operator came for. `unreachable` is a different state: nothing succeeded,
+     so there is no last-known value to keep. */
+  function freshnessAt(ts, failed) {
+    if (!ts) { return "unreachable"; }
+    if (failed) { return "stale"; }
+    return (Date.now() - ts) > STALE_AFTER_MS ? "stale" : "fresh";
+  }
+
+  function headFreshness(ts, failed) {
+    var side = el("div", "panel-head-side");
+    var asof = el("span", "as-of");
+    if (ts) {
+      asof.appendChild(document.createTextNode("As of "));
+      var t = el("time");
+      t.dateTime = new Date(ts).toISOString();
+      t.textContent = shortTime(new Date(ts).toISOString());
+      asof.appendChild(t);
+    } else {
+      asof.appendChild(document.createTextNode("As of " + DASH));
+    }
+    side.appendChild(asof);
+
+    // C9: always visible text, never a hover reveal. A stale warning that
+    // requires interaction to discover is not a warning.
+    var fresh = freshnessAt(ts, failed);
+    var badge = el("span", "stale-badge", "STALE");
+    badge.hidden = fresh !== "stale";
+    side.appendChild(badge);
+    return side;
+  }
+
+  /* ---------- D-07 map filter (STAGE-5 §4) ---------- */
+  function readMapFilter() {
+    try {
+      var v = window.localStorage.getItem(FILTER_KEY);
+      if (v === "serving" || v === "attention") { return v; }
+    } catch (e) { /* storage blocked: fall back, never throw */ }
+    return "all";
+  }
+
+  function writeMapFilter(v) {
+    try { window.localStorage.setItem(FILTER_KEY, v); } catch (e) { /* blocked */ }
+  }
+
+  function cooldownActive(rec) {
+    var until = pick(rec, ["cooldown_until", "hold_until"]);
+    if (!until) { return false; }
+    var ts = Date.parse(until);
+    return !isNaN(ts) && ts > Date.now();
+  }
+
+  // `serving` is healthy === true, never `available`: available can stay true
+  // while a route is recovering from cooldown, which would overstate service.
+  function servingNow(rec) { return pick(rec, ["healthy", "is_healthy"]) === true; }
+
+  function needsAttention(rec) { return !servingNow(rec) || cooldownActive(rec); }
+
+  function mapCounts(routes) {
+    // With no health answer the counts are unknown (null), rendered as an em
+    // dash. A 0 here would be a verdict the gateway never issued.
+    if (!state.data || !state.data.health) {
+      return { all: routes.length, serving: null, attention: null };
+    }
+    var serving = 0, attention = 0;
+    for (var i = 0; i < routes.length; i++) {
+      if (servingNow(routes[i])) { serving++; }
+      if (needsAttention(routes[i])) { attention++; }
+    }
+    return { all: routes.length, serving: serving, attention: attention };
+  }
+
+  function matchesMapFilter(rec, id) {
+    if (id === "serving") { return servingNow(rec); }
+    if (id === "attention") { return needsAttention(rec); }
+    return true;
+  }
+
+  function buildMapFilter(routes) {
+    var counts = mapCounts(routes);
+    var fieldset = el("fieldset", "map-filter");
+    fieldset.setAttribute("aria-describedby", "map-filter-note");
+    fieldset.appendChild(el("legend", null, "Map filter"));
+
+    for (var i = 0; i < MAP_FILTERS.length; i++) {
+      (function (opt) {
+        var label = el("label");
+        var input = el("input");
+        input.type = "radio";
+        input.name = "map-filter";
+        input.value = opt.id;
+        input.checked = state.mapFilter === opt.id;
+        input.addEventListener("change", function () {
+          if (!input.checked) { return; }
+          state.mapFilter = opt.id;
+          writeMapFilter(opt.id);
+          renderStage();
+        });
+        label.appendChild(input);
+        label.appendChild(document.createTextNode(" " + opt.label + " ("));
+        var count = counts[opt.id];
+        var span = el("span", null, count === null ? DASH : String(count));
+        span.setAttribute("data-count", opt.id);
+        label.appendChild(span);
+        label.appendChild(document.createTextNode(")"));
+        fieldset.appendChild(label);
+      })(MAP_FILTERS[i]);
+    }
+
+    var note = el("p", "map-filter-note",
+      "This filters what the map draws. It does not start, stop, or reroute traffic.");
+    note.id = "map-filter-note";
+    fieldset.appendChild(note);
+
+    // Rule 3: a filter may never hide a failure silently. That silence is the
+    // failure mode of every dashboard filter.
+    if (state.mapFilter === "serving" && counts.attention !== null && counts.attention > 0) {
+      fieldset.appendChild(el("p", "map-filter-warn",
+        counts.attention + " route" + (counts.attention === 1 ? "" : "s") +
+        " need attention and are hidden by this filter."));
+    }
+    return fieldset;
+  }
+
   /* ---------- topology panel ---------- */
   function buildTopologyPanel() {
     var panel = el("section", "panel");
@@ -799,11 +948,23 @@
     panel.appendChild(head);
 
     var body = el("div", "panel-body flush");
+    body.appendChild(buildMapFilter(routes));
+
+    // The filter is a draw-time decision only. Every route stays in the poll,
+    // so a hidden route that fails still moves the counts and the alert badge.
+    var drawn = [];
+    for (var f = 0; f < routes.length; f++) {
+      if (matchesMapFilter(routes[f], state.mapFilter)) { drawn.push(routes[f]); }
+    }
+    if (routes.length && !drawn.length) {
+      body.appendChild(el("p", "map-filter-empty",
+        "No route matches this filter. Every route is still being polled."));
+    }
     var wrap = el("div", "topo-wrap");
     var narrow = window.matchMedia(TOPO_NARROW).matches;
-    wrap.appendChild(narrow ? buildTopoSpine(routes) : buildTopoSvg(routes));
+    wrap.appendChild(narrow ? buildTopoSpine(drawn) : buildTopoSvg(drawn));
     body.appendChild(wrap);
-    body.appendChild(buildTopoStrip(routes));
+    body.appendChild(buildTopoStrip(drawn));
     panel.appendChild(body);
     return panel;
   }
@@ -2009,6 +2170,275 @@
       why: "Every admin endpoint accepted this credential." };
   }
 
+  /* ---------- daily usage strip (STAGE-5 §5) ---------- */
+  function twoDigit(n) { return n < 10 ? "0" + n : String(n); }
+
+  function localDayString(d) {
+    return d.getFullYear() + "-" + twoDigit(d.getMonth() + 1) + "-" + twoDigit(d.getDate());
+  }
+
+  function parseDay(s) {
+    var p = String(s).split("-");
+    return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+  }
+
+  function usageWindow() {
+    // Days are bucketed in viewer-local time, so the caption says "Last 14
+    // days" and never "(UTC)". The endpoint's `to` is exclusive.
+    var tomorrow = new Date();
+    tomorrow.setHours(0, 0, 0, 0);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    var fetchFrom = new Date(tomorrow);
+    fetchFrom.setDate(fetchFrom.getDate() - USAGE_FETCH_DAYS);
+    var drawFrom = new Date(tomorrow);
+    drawFrom.setDate(drawFrom.getDate() - USAGE_WINDOW_DAYS);
+    var zone = "UTC";
+    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (e) { /* older engine */ }
+    return {
+      path: "/admin/usage/daily?from=" + localDayString(fetchFrom) +
+            "&to=" + localDayString(tomorrow) +
+            "&tz=" + encodeURIComponent(zone),
+      drawFrom: localDayString(drawFrom),
+      to: localDayString(tomorrow),
+      tz: zone
+    };
+  }
+
+  function usageBuckets(payload) {
+    var byDay = {}, rows = (payload && Array.isArray(payload.days)) ? payload.days : [];
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i] && rows[i].day) { byDay[String(rows[i].day)] = rows[i]; }
+    }
+    return byDay;
+  }
+
+  function firstLedgerDay(payload) {
+    if (!payload || !payload.first_recorded_at) { return null; }
+    var d = new Date(payload.first_recorded_at);
+    return isNaN(d.getTime()) ? null : localDayString(d);
+  }
+
+  function usageTotals(byDay, fromDay, toDay) {
+    var t = { requests: 0, succeeded: 0, failed: 0, unfinished: 0,
+              total_tokens: 0, requests_with_token_usage: 0, measured: false };
+    var cursor = parseDay(fromDay), end = parseDay(toDay);
+    while (cursor < end) {
+      var b = byDay[localDayString(cursor)];
+      if (b) {
+        t.measured = true;
+        t.requests += num(b.requests) || 0;
+        t.succeeded += num(b.succeeded) || 0;
+        t.failed += num(b.failed) || 0;
+        t.unfinished += num(b.unfinished) || 0;
+        t.requests_with_token_usage += num(b.requests_with_token_usage) || 0;
+        var tok = num(b.total_tokens);
+        if (tok !== null) { t.total_tokens += tok; }
+      }
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    return t;
+  }
+
+  function historyDaysBetween(firstDay, todayDay) {
+    if (!firstDay) { return 0; }
+    var first = parseDay(firstDay), now = parseDay(todayDay);
+    if (first > now) { return 0; }
+    return Math.round((now - first) / 86400000);
+  }
+
+  function buildUsageChart(byDay, win, firstDay) {
+    var W = 720, H = 150, pad = 6;
+    var svg = svgEl("svg", {
+      viewBox: "0 0 " + W + " " + H,
+      role: "group",
+      "aria-label": "Requests per day, " + USAGE_WINDOW_DAYS +
+        " days, starting " + win.drawFrom
+    });
+    svg.setAttribute("class", "usage-chart");
+
+    // `unfinished` is not colour-only: the 45-degree hatch carries it too, so
+    // the column survives greyscale and colour-vision deficiency.
+    var defs = svgEl("defs", {});
+    var pat = svgEl("pattern", { id: "usage-hatch", width: "6", height: "6",
+      patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
+    pat.appendChild(svgEl("rect", { width: "6", height: "6", fill: "var(--chart-track)" }));
+    pat.appendChild(svgEl("line", { x1: "0", y1: "0", x2: "0", y2: "6",
+      stroke: "var(--chart-unfinished)", "stroke-width": "3" }));
+    defs.appendChild(pat);
+    svg.appendChild(defs);
+
+    var cols = [], cursor = parseDay(win.drawFrom), end = parseDay(win.to), max = 0;
+    while (cursor < end) {
+      var key = localDayString(cursor);
+      var b = byDay[key] || null;
+      var total = b ? (num(b.requests) || 0) : 0;
+      if (total > max) { max = total; }
+      cols.push({ day: key, inLedger: !firstDay || key >= firstDay, b: b });
+      cursor.setDate(cursor.getDate() + 1);
+    }
+
+    var slot = (W - pad * 2) / Math.max(cols.length, 1);
+    var bw = Math.max(3, Math.min(26, slot - 3));
+    for (var i = 0; i < cols.length; i++) {
+      var c = cols[i], x = pad + i * slot + (slot - bw) / 2;
+      var g = svgEl("g", {});
+      var title = svgEl("title", {});
+      if (!c.inLedger) {
+        // Before the ledger existed: a visible gap, never a zero-length
+        // column. A zero would claim the gateway was measuring then.
+        g.appendChild(svgEl("rect", { x: x, y: pad, width: bw, height: H - pad * 2,
+          fill: "none", stroke: "var(--border-soft)", "stroke-dasharray": "2 4" }));
+        title.textContent = c.day + ": not yet recording";
+      } else {
+        var s = c.b ? (num(c.b.succeeded) || 0) : 0;
+        var f = c.b ? (num(c.b.failed) || 0) : 0;
+        var u = c.b ? (num(c.b.unfinished) || 0) : 0;
+        var scale = max > 0 ? (H - pad * 2) / max : 0;
+        var yS = H - pad - s * scale;
+        var yF = yS - f * scale;
+        var yU = yF - u * scale;
+        if (u > 0) {
+          g.appendChild(svgEl("rect", { x: x, y: yU, width: bw, height: yF - yU,
+            fill: "url(#usage-hatch)" }));
+        }
+        if (f > 0) {
+          g.appendChild(svgEl("rect", { x: x, y: yF, width: bw, height: yS - yF,
+            fill: "var(--chart-failed)" }));
+        }
+        if (s > 0) {
+          g.appendChild(svgEl("rect", { x: x, y: yS, width: bw, height: H - pad - yS,
+            fill: "var(--chart-succeeded)" }));
+        }
+        if (!s && !f && !u) {
+          // A measured zero draws the track alone; that is still a measurement.
+          g.appendChild(svgEl("rect", { x: x, y: H - pad - 1, width: bw, height: 1,
+            fill: "var(--chart-track)" }));
+        }
+        title.textContent = c.day + ": " + total + " requests, " + s +
+          " succeeded, " + f + " failed, " + u + " unfinished";
+      }
+      g.appendChild(title);
+      svg.appendChild(g);
+    }
+    return svg;
+  }
+
+  function buildUsagePanel() {
+    var panel = el("section", "panel");
+    panel.setAttribute("data-freshness", freshnessAt(state.dailyAt, state.dailyError));
+
+    var head = el("div", "panel-head");
+    var left = el("div");
+    left.appendChild(el("h2", "panel-title", "Requests per day"));
+    left.appendChild(el("div", "panel-sub",
+      "From the durable ledger. Every admitted request, including denied and unfinished ones."));
+    head.appendChild(left);
+    head.appendChild(headFreshness(state.dailyAt, state.dailyError));
+    panel.appendChild(head);
+
+    var body = el("div", "panel-body");
+    panel.appendChild(body);
+
+    var payload = state.data ? state.data.daily : null;
+    var win = usageWindow();
+
+    if (!payload) {
+      // Unreachable is a distinct state from Stale: nothing succeeded, so
+      // there is no last-known value to preserve. A rejected window (422) is a
+      // client error, not emptiness, and never reads as "no requests recorded".
+      var why = "Usage is unavailable.";
+      if (state.dailyError && state.dailyError.status === 422) {
+        why = "The usage window this page requested is not valid.";
+      }
+      body.appendChild(el("p", "usage-unavailable", why));
+      body.appendChild(el("p", "usage-window",
+        "Last " + USAGE_WINDOW_DAYS + " days · left edge unknown"));
+      return panel;
+    }
+
+    var byDay = usageBuckets(payload);
+    var firstDay = firstLedgerDay(payload);
+    var totals = usageTotals(byDay, win.drawFrom, win.to);
+
+    if (!Object.keys(byDay).length) {
+      body.appendChild(el("p", "usage-unavailable", payload.empty
+        ? "No requests recorded yet. The ledger begins with the first request."
+        : "No requests recorded in this window."));
+      body.appendChild(el("p", "usage-window", firstDay
+        ? "Last " + USAGE_WINDOW_DAYS + " days · ledger first recorded " + firstDay
+        : "Last " + USAGE_WINDOW_DAYS + " days · ledger not yet started"));
+      return panel;
+    }
+
+    // 1. NUMBER — the honest denominator, never the success count.
+    var numberBox = el("div", "usage-number");
+    var primary = el("p", "usage-primary");
+    primary.appendChild(el("strong", null, String(totals.requests)));
+    primary.appendChild(el("span", null, (payload.definitions && payload.definitions.requests)
+      ? " requests"
+      : " requests (definition unavailable)"));
+    numberBox.appendChild(primary);
+
+    if (totals.requests === totals.succeeded + totals.failed + totals.unfinished) {
+      var breakdown = el("p", "usage-breakdown");
+      breakdown.appendChild(el("span", null, totals.succeeded + " succeeded"));
+      breakdown.appendChild(document.createTextNode(" · "));
+      breakdown.appendChild(el("span", null, totals.failed + " failed"));
+      breakdown.appendChild(document.createTextNode(" · "));
+      breakdown.appendChild(el("span", null, totals.unfinished + " unfinished"));
+      numberBox.appendChild(breakdown);
+    } else {
+      numberBox.appendChild(el("p", "usage-breakdown",
+        "Breakdown unknown: the day rows do not sum to the total."));
+    }
+
+    if (totals.requests_with_token_usage === 0) {
+      numberBox.appendChild(el("p", "usage-tokens", "tokens unknown"));
+    } else {
+      var missing = totals.requests - totals.requests_with_token_usage;
+      var tokenLine = totals.total_tokens + " tokens on " +
+        totals.requests_with_token_usage + " of " + totals.requests + " requests";
+      if (missing > 0) { tokenLine += " (" + missing + " reported no usage)"; }
+      numberBox.appendChild(el("p", "usage-tokens", tokenLine));
+    }
+    body.appendChild(numberBox);
+
+    // 2. COMPARISON — the claim is gated at 7 days, the render is not.
+    var history = historyDaysBetween(firstDay, win.to);
+    var comparison = el("p", "usage-comparison");
+    if (!firstDay) {
+      comparison.textContent = "Comparison unavailable.";
+    } else if (history < 1) {
+      comparison.textContent = "Comparison needs 7 days of history — less than one so far.";
+    } else if (history < 7) {
+      comparison.textContent = "Comparison needs 7 days of history — " + history + " so far.";
+    } else {
+      var prevFrom = parseDay(win.drawFrom);
+      prevFrom.setDate(prevFrom.getDate() - USAGE_WINDOW_DAYS);
+      var prev = usageTotals(byDay, localDayString(prevFrom), win.drawFrom);
+      if (!prev.measured) {
+        comparison.textContent = "Comparison unavailable.";
+      } else if (prev.requests === 0) {
+        comparison.textContent = "No requests in the previous " + USAGE_WINDOW_DAYS + " days.";
+      } else {
+        var pct = Math.round(((totals.requests - prev.requests) / prev.requests) * 100);
+        comparison.textContent = (pct >= 0 ? "+" : "") + pct + "% vs the previous " +
+          USAGE_WINDOW_DAYS + " days";
+      }
+    }
+    body.appendChild(comparison);
+
+    // 3. COLUMNS
+    body.appendChild(buildUsageChart(byDay, win, firstDay));
+
+    // 4. LEFT EDGE — mandatory in every state that draws a column.
+    body.appendChild(el("p", "usage-window", firstDay
+      ? "Last " + USAGE_WINDOW_DAYS + " days · ledger first recorded " + firstDay
+      : "Last " + USAGE_WINDOW_DAYS + " days · first recorded day unavailable"));
+
+    return panel;
+  }
+
   /* ---------- recent requests (spec 4) ---------- */
   function recentRows() {
     if (!state.data || !state.data.recent) { return []; }
@@ -2019,7 +2449,7 @@
 
   function updateRecentFreshness() {
     var rows = recentRows();
-    var newest = rows.length ? String(pick(rows[0], ["ts"]) || "") : "";
+    var newest = rows.length ? String(pick(rows[0], ["request_id", "created_at"]) || "") : "";
     state.reqFresh = !!(newest && state.lastReqTs && newest !== state.lastReqTs);
     state.lastReqTs = newest;
   }
@@ -2040,27 +2470,38 @@
 
   function buildRecentRequests() {
     var panel = el("section", "panel");
+    panel.setAttribute("data-freshness", freshnessAt(state.lastOkAt, state.error));
     var head = el("div", "panel-head");
     var left = el("div");
     left.appendChild(el("h2", "panel-title", "Recent requests"));
     left.appendChild(el("div", "panel-sub",
-      "Six fields. No prompt text, no response text, no client address."));
+      "Telemetry only. No prompt text, no response text, no client address."));
     head.appendChild(left);
+    head.appendChild(headFreshness(state.lastOkAt, state.error));
     panel.appendChild(head);
 
     var rows = recentRows();
     if (!rows.length) {
       var e = el("div", "empty");
-      e.appendChild(el("b", null, "No requests since start"));
-      e.appendChild(el("div", "empty-sub",
-        "Send one with the curl block and it appears here."));
+      if (state.error) {
+        // We do not know there were none; we know we could not ask. Saying
+        // "no requests" here would turn a failed poll into a measurement.
+        e.appendChild(el("b", null, "Requests are unavailable"));
+        e.appendChild(el("div", "empty-sub",
+          "The admin endpoints did not answer, so this is not a zero."));
+      } else {
+        e.appendChild(el("b", null, "No requests since start"));
+        e.appendChild(el("div", "empty-sub",
+          "Send one with the curl block and it appears here."));
+      }
       panel.appendChild(e);
       return panel;
     }
 
     var t = el("table", "req-table");
     var thead = el("thead"), htr = el("tr");
-    var heads = [["Time", ""], ["Route", ""], ["Status", ""], ["ms", "r"], ["Tokens", "r"]];
+    var heads = [["Time", ""], ["Requested", ""], ["Served by", ""], ["Status", ""],
+                 ["Tokens", "r"], ["Failure", ""]];
     for (var h = 0; h < heads.length; h++) {
       htr.appendChild(el("th", heads[h][1], heads[h][0]));
     }
@@ -2073,19 +2514,37 @@
     for (var i = 0; i < limit; i++) {
       var r = rows[i], tr = el("tr");
       if (i === 0 && state.reqFresh) { tr.className = "is-new"; }
-      var ts = String(pick(r, ["ts"]) || "");
-      tr.appendChild(el("td", "t", shortTime(ts)));
-      var rname = String(pick(r, ["route"]) || DASH);
-      tr.appendChild(el("td", null, rname));
-      var status = num(pick(r, ["status"]));
-      var cat = String(pick(r, ["category"]) || "");
+      var rid = pick(r, ["request_id"]);
+      if (rid) { tr.setAttribute("data-request-id", String(rid)); }
+
+      var ts = String(pick(r, ["created_at", "ts"]) || "");
+      tr.appendChild(el("td", "t", ts ? shortTime(ts) : DASH));
+
+      var requested = pick(r, ["requested_alias", "route"]);
+      tr.appendChild(el("td", null, requested ? String(requested) : DASH));
+
+      // Both names are shown when they differ: that difference is the only
+      // honest answer to "did routing change what served this".
+      var served = pick(r, ["final_deployment"]);
+      var servedCell = el("td");
+      if (served && String(served) !== String(requested)) {
+        servedCell.appendChild(el("span", "route-changed", String(served)));
+      } else {
+        servedCell.appendChild(document.createTextNode(served ? String(served) : DASH));
+      }
+      tr.appendChild(servedCell);
+
+      // NULL final_status is the word "unfinished": a blank cell reads as
+      // still-loading, and a dash reads as unknown. It is neither.
+      var status = num(pick(r, ["final_status", "status"]));
       var cell = el("td");
-      var badgeEl = el("span", "status " + statusClass(status),
-        status === null ? DASH : String(status));
+      var badgeEl = el("span",
+        "status " + (status === null ? "st-unfinished" : statusClass(status)),
+        status === null ? "unfinished" : String(status));
       // RR-9 item 4: a row whose status changes pulses its badge once. Keyed by
-      // timestamp+route, so the same row re-polled is the same row, and a new
-      // request is not mistaken for a status change.
-      var skey = ts + "|" + rname;
+      // request identity where the server provides it, so the same row re-polled
+      // is the same row and a new request is not mistaken for a status change.
+      var skey = rid ? String(rid) : ts + "|" + String(requested);
       seenStatus[skey] = status;
       if (state.reqStatusPrev[skey] !== undefined && state.reqStatusPrev[skey] !== status) {
         motionOnce(badgeEl, [
@@ -2095,15 +2554,34 @@
         ], 400, "reqStatus");
       }
       cell.appendChild(badgeEl);
-      if (cat && cat !== "ok") { cell.appendChild(el("span", "cat", " " + cat)); }
       tr.appendChild(cell);
-      tr.appendChild(el("td", "r", fmt(pick(r, ["latency_ms"]))));
-      tr.appendChild(el("td", "r", fmt(pick(r, ["tokens"]))));
+
+      var tokens = num(pick(r, ["total_tokens", "tokens"]));
+      tr.appendChild(el("td", "r", tokens === null ? DASH : fmt(tokens)));
+
+      // A failure category belongs only to a finalized non-2xx row. A 2xx row
+      // with a leftover category would read as a failure that did not happen,
+      // and an unfinished request has not failed.
+      var failureCell = el("td");
+      if (status !== null && status >= 400) {
+        var cat = pick(r, ["failure_category", "category"]);
+        failureCell.textContent = cat ? String(cat) : "unclassified";
+      }
+      tr.appendChild(failureCell);
       tbody.appendChild(tr);
     }
     state.reqStatusPrev = seenStatus;  // prune: only rows still on screen
     t.appendChild(tbody);
     panel.appendChild(t);
+
+    // A bounded table without a footer silently implies that only this many
+    // requests happened. The bound follows the parameter the page requested.
+    var shown = state.data && state.data.recent ? num(state.data.recent.limit) : null;
+    if (shown !== null && rows.length >= shown) {
+      panel.appendChild(el("p", "req-foot",
+        "Showing the most recent " + shown +
+        " requests. Older requests are not retained in memory."));
+    }
     return panel;
   }
 
@@ -2413,16 +2891,32 @@
         ));
       })(names[i]);
     }
+    // The daily ledger window is its own fetch. A 422 on it is a client-side
+    // window error, and must not flip the whole console to "poll failing".
+    jobs.push(getJSON(usageWindow().path).then(
+      function (v) { return { name: "daily", ok: true, value: v }; },
+      function (e) { return { name: "daily", ok: false, error: e }; }
+    ));
 
     return Promise.all(jobs).then(function (res) {
-      var data = {}, firstErr = null;
+      var data = {}, firstErr = null, dailyErr = null, coreOk = false;
       for (var i = 0; i < res.length; i++) {
-        if (res[i].ok) { data[res[i].name] = res[i].value; }
-        else if (!firstErr) { firstErr = res[i].error; }
+        var item = res[i];
+        if (item.name === "daily") {
+          if (item.ok) { data.daily = item.value; }
+          else { dailyErr = item.error; }
+          continue;
+        }
+        if (item.ok) { data[item.name] = item.value; coreOk = true; }
+        else if (!firstErr) { firstErr = item.error; }
       }
       state.data = data;
       state.caps = data.caps || null;
       state.error = firstErr;
+      state.dailyError = dailyErr;
+      // Freshness is measured: a panel with no successful poll has no as-of.
+      if (coreOk && !firstErr) { state.lastOkAt = Date.now(); }
+      if (data.daily) { state.dailyAt = Date.now(); }
       state.keyRejected = !!(firstErr && firstErr.code === "AUTH");
       state.updatedAt = stamp();
       updateOkDeltas();
@@ -2442,6 +2936,7 @@
   }
 
   function boot() {
+    state.mapFilter = readMapFilter();
     routeFromHash();
     window.addEventListener("hashchange", function () {
       routeFromHash();
