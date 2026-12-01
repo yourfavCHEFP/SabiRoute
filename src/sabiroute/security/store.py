@@ -86,6 +86,22 @@ _REQUEST_USAGE = Table(
     Column("usage_source", String(16), nullable=True),
 )
 Index("ix_sabiroute_request_usage_key_time", _REQUEST_USAGE.c.key_id, _REQUEST_USAGE.c.created_at)
+#: Date-leading index. Serves two different query shapes for opposite reasons:
+#: ``list_recent_usage`` (``ORDER BY created_at DESC LIMIT n``, no key filter)
+#: becomes a short backward index scan instead of a full scan plus top-N sort;
+#: and ``aggregate_daily_usage`` can start at the window's lower bound instead
+#: of reading rows that predate it. The second benefit only materialises once
+#: the ledger retains history older than the queried window.
+#:
+#: OPERATIONAL WARNING: on an existing deployment this index must be created
+#: with ``CREATE INDEX CONCURRENTLY`` *outside* any transaction, because the
+#: schema-apply path runs ``create_all`` inside ``engine.begin()`` and a plain
+#: ``CREATE INDEX`` there takes a write lock on the ledger that records billing
+#: and quota settlement. Create it concurrently BEFORE deploying this change so
+#: ``create_all`` finds it present and emits nothing. ``check_schema`` validates
+#: tables and columns, not indexes, so a deployment that skips this step still
+#: starts — it simply runs the slow plan until the index is built.
+Index("ix_sabiroute_request_usage_time", _REQUEST_USAGE.c.created_at)
 _SCHEMA_VERSIONS = Table(
     "sabiroute_schema_versions",
     _METADATA,
@@ -1546,6 +1562,88 @@ class PostgresApiKeyStore:
                 .all()
             )
         return [_usage_from_row(row) for row in rows], int(total)
+
+    def aggregate_daily_usage(
+        self, *, start: datetime, end: datetime, timezone_name: str
+    ) -> list[dict[str, Any]]:
+        """Per-day ledger aggregates over the half-open UTC window.
+
+        The definitions this query encodes are authoritative in
+        ``sabiroute.monitoring.usage_series``: ``requests`` counts every
+        admitted row, ``failed`` is a finalized non-2xx status, ``unfinished``
+        is a NULL status, and token sums are SKIP-NULL so a day with no
+        recorded usage reports ``None`` rather than ``0``.
+
+        Days with no ledger rows are absent from the result, never zero-filled.
+        """
+        day = func.date(func.timezone(timezone_name, _REQUEST_USAGE.c.created_at))
+        status = _REQUEST_USAGE.c.final_status
+        statement = (
+            select(
+                day.label("day"),
+                func.count().label("requests"),
+                func.count().filter(status.between(200, 299)).label("succeeded"),
+                func.count().filter(~status.between(200, 299)).label("failed"),
+                func.count().filter(status.is_(None)).label("unfinished"),
+                func.sum(_REQUEST_USAGE.c.prompt_tokens).label("prompt_tokens"),
+                func.sum(_REQUEST_USAGE.c.completion_tokens).label(
+                    "completion_tokens"
+                ),
+                func.sum(_REQUEST_USAGE.c.total_tokens).label("total_tokens"),
+                func.count()
+                .filter(_REQUEST_USAGE.c.total_tokens.isnot(None))
+                .label("requests_with_token_usage"),
+            )
+            .where(_REQUEST_USAGE.c.created_at >= start)
+            .where(_REQUEST_USAGE.c.created_at < end)
+            .group_by(day)
+            .order_by(day)
+        )
+        with self._engine.connect() as connection:
+            rows = connection.execute(statement).mappings().all()
+        return [
+            {
+                "day": row["day"].isoformat(),
+                "requests": int(row["requests"]),
+                "succeeded": int(row["succeeded"]),
+                "failed": int(row["failed"]),
+                "unfinished": int(row["unfinished"]),
+                "prompt_tokens": row["prompt_tokens"],
+                "completion_tokens": row["completion_tokens"],
+                "total_tokens": row["total_tokens"],
+                "requests_with_token_usage": int(row["requests_with_token_usage"]),
+            }
+            for row in rows
+        ]
+
+    def first_usage_recorded_at(self) -> datetime | None:
+        """Timestamp of the oldest ledger row, or ``None`` on an empty ledger.
+
+        This is the left edge every time series must state: the first day the
+        ledger actually recorded, which is a fact about the deployment and not
+        about the shape of the data.
+        """
+        with self._engine.connect() as connection:
+            return connection.execute(
+                select(func.min(_REQUEST_USAGE.c.created_at))
+            ).scalar()
+
+    def list_recent_usage(self, *, limit: int) -> list[RequestUsageEvent]:
+        """Newest-first cross-key ledger rows, bounded to ``limit``."""
+        with self._engine.connect() as connection:
+            rows = (
+                connection.execute(
+                    select(_REQUEST_USAGE)
+                    .order_by(
+                        _REQUEST_USAGE.c.created_at.desc(),
+                        _REQUEST_USAGE.c.request_id.desc(),
+                    )
+                    .limit(limit)
+                )
+                .mappings()
+                .all()
+            )
+        return [_usage_from_row(row) for row in rows]
 
     def close(self) -> None:
         self._engine.dispose()

@@ -1,0 +1,77 @@
+# SabiRoute phase map: Phases 21 to 48 (Proposed)
+
+Prepared 30 November 2026. Existing phases **00 to 20 are unchanged**. This file assigns new phase numbers to everything in the planning pack (`SCOPE_v1.md`) and the SabiCrew pack (`harness-plane/`). Numbers are **provisional until the owner signs below**. Effort figures are builder estimates in ideal days, not measurements; "n/e" means not estimated.
+
+## Counts
+- **28 new phases (21 to 48)** = 3 non-feature phases (hardening and two read-only discoveries) + **25 feature phases** that hold **27 features**.
+- 27 features = **16 core** + **11 SabiCrew**.
+- The 30 queue items (S0, D1, A-1..A-3, K-1..K-5, B-1..B-3, L-1..L-5, R-0..R-6, R-2b, L-6..L-9) map onto these phases. The 8 parked candidates are **not** numbered (see the parking lot).
+
+## Phase table (order assumes decision D-07 is accepted: SabiCrew Harness Connect before memory)
+| Phase | Name | Type | Queue ID | Feature(s) | Existing phases touched | Depends on | Spec | Est. days |
+|---|---|---|---|---|---|---|---|---|
+| 21 | Supply-chain and CI hygiene | Hardening | S0 (A4) | none | 17, 19 | none | `prompts/00_slice0_hygiene.md` | 1-2 |
+| 22 | Protocol discovery | Spike (read-only) | D1 | none | 01 | none | `prompts/01_fs001_discovery.md` | n/e |
+| 23 | Capability evidence + explainable route-decision record | Feature x2 | A-1 | #1, #4 | 02, 07, 11, 12, 14, 15 | 21 | FS-002 (to write) | 8 |
+| 24 | Cost provenance and budget reconciliation | Feature | A-2 | #3 | 07, 10, 14, 18 | 23 | FS-003 (to write) | 5 |
+| 25 | Failure drills and circuit-breaker state | Feature | A-3 | #2 | 05-07, 14, 18 | 23 | FS-004 (to write) | 6 |
+| 26 | Agent-protocol compatibility (`/v1/models`, Anthropic Messages, OpenAI Responses, streaming tool calls) | Feature | K-1 to K-3 | A1 | 01, 09, 10, 11, 14, 18 | 21, 22 | FS-001 (M0 to M3) | 9-13 |
+| 27 | Config-as-code policies and setup CLI | Feature | K-4 | #9 | 03-04, 15, 18-19 | 26 (K-1) | FS-005 (to write) | 8 |
+| 28 | Prompt-cache passthrough + OpenTelemetry export | Feature x2 | K-5 | A2, A3 | 01, 07, 15 | 26 | FS-001 (M5) | 2-4 |
+| 29 | Harness discovery | Spike (read-only) | R-0 | none | 01, 09, 10, 11, 15 | 21, 22 | `harness-plane/prompts/21_...` | 2-3 |
+| 30 | SabiCrew: harness manifest v1 | Feature | R-1 | SabiCrew manifest | 01, 17, 18 | 26 (K-1), 29 | FS-007 (H0, H1, H4) | 8-12 |
+| 31 | SabiCrew: seats (keys, budgets, capability gate, wire telemetry, per-seat ledger) | Feature | R-2 | SabiCrew seats | 09, 10, 11, 14, 15, 17 | 30, 23, 24 | FS-007 (H2, H3, H5) | 10-15 |
+| 32 | SabiCrew: Claude Code and Codex manifests | Feature | R-2b | SabiCrew reference harnesses | 01, 18 | 31, 26 | FS-007 (H6) | 3-5 |
+| 33 | Memory trust boundary and poisoning defense | Feature | B-1 | #5 | 17, 08, 09, 14 | 26, 23 | ADR-001 + FS-006 | 10 |
+| 34 | Memory lifecycle controls | Feature | B-2 | #8 | 08, 17, 18, 20 | 33 | FS-006 (to write) | 8 |
+| 35 | Opt-in cross-client memory MVP | Feature | B-3 | #6 | 08, 17, 20 | 34 | FS-006 | 15 |
+| 36 | SabiCrew: seat supervisor, isolated homes, journal and undo | Feature | R-3 | SabiCrew supervisor | 17, 18, 19, 20 | 32 | FS-008 (outline) | 12-18 |
+| 37 | SabiCrew: team spec, role guidance, shared memory | Feature | R-4 | SabiCrew team spec | 08, 17, 20 | 36, 33 | FS-008 (outline) | 6-10 |
+| 38 | SabiCrew: OpenRig interop | Feature | R-5 | SabiCrew interop | 18, 20 | 36 | FS-008 (outline) | 4-6 |
+| 39 | SabiCrew: community registry and conformance badges | Feature | R-6 | SabiCrew registry | 17, 19 | 30 | later FS | 4-6 |
+| 40 | Tool-call firewall (controlled MCP proxy) | Feature | L-1 | #10 | 17, 18, 20 | 35 | later ADR | 15 |
+| 41 | Local-model fallback | Feature | L-2 | #12 (part a) | 05-06, 17, 18 | 25 | later FS | n/e |
+| 42 | Outcome capture API | Feature | L-3 | #7 | 07, 13, 14, 18 | 35 | later FS | 7 |
+| 43 | Shadow evaluation (synthetic harness only) | Feature | L-4 | #11 | 14, 17 | 23 | later FS | 10 |
+| 44 | Durable offline queue | Feature | L-5 | #12 (part b) | 17, 18, 20 | 41 | later FS | 12 |
+| 45 | SabiCrew: seat messaging and queues (or integrate OpenRig) | Feature | L-6 | SabiCrew messaging | 17, 20 | 37 | later ADR | n/e |
+| 46 | SabiCrew: seat TUI or dashboard | Feature | L-7 | SabiCrew dashboard | 15 | 36 | later | n/e |
+| 47 | SabiCrew: sandboxed execution platforms | Feature | L-8 | SabiCrew sandboxes | 17, 20 | 36 | later ADR | n/e |
+| 48 | SabiCrew: remote hosts for seats | Feature | L-9 | SabiCrew remote | 17, 20 | 36 | later ADR | n/e |
+
+Feature IDs: `#1` to `#12` are from `SCOPE_v1.md`; `A1` to `A3` are additions there; "SabiCrew" features are the R and L-6 to L-9 items in `harness-plane/HARNESS_PLANE_SCOPE.md`. Feature #12 (offline mode) was split into local-model fallback (41) and durable queue (44).
+
+## If decision D-07 is rejected (memory before SabiCrew)
+Phases 29 to 35 are reassigned; all others keep their numbers.
+| Phase | Becomes |
+|---|---|
+| 29, 30, 31 | Memory B-1, B-2, B-3 (old 33, 34, 35) |
+| 32 | Harness discovery R-0 (old 29) |
+| 33 | Harness manifest v1 R-1 (old 30) |
+| 34 | Seats R-2 (old 31) |
+| 35 | Claude Code and Codex manifests R-2b (old 32) |
+
+## Parking lot (not numbered, not specified, not built)
+Deferred by agreement; not core to the approved plan. A parked item gets a phase number (49 or higher) only after an owner decision, a written spec and a threat review.
+| ID | Candidate | Catalog score | Why parked |
+|---|---|---|---|
+| P-1 | Automatic model onboarding / capability metadata | 55 | Needs verified probes; the capability registry (phase 23) comes first |
+| P-2 | Semantic caching for agent traffic | 50 | False-hit and isolation risk |
+| P-3 | MCP / skills registry | 49 | No bounded workflow yet |
+| P-4 | Traffic distillation | 49 | Compute, data governance and evaluation constraints |
+| P-5 | Hedged / speculative requests | 48 | Cost and side-effect risk |
+| P-6 | Tenant RBAC, SSO, compliance pack | 44 | Not needed for D-01 |
+| P-7 | Unified batch scheduler | 42 | No async workload |
+| P-8 | Credits, reseller margins, A2A payments | 28 | Contracts, tax and fraud review |
+
+## Integration into the main architecture (additive only)
+Before any build step, add phases 21 to 48 to the project's roadmap documents. Only append; never edit or renumber phases 00 to 20 or change any existing status.
+1. **Root `README.md` phase table:** append rows 21 to 48 with status `Planned (proposed)`.
+2. **`docs/architecture-decision-record.md`:** append an addendum "Phases 21 to 48 (Proposed)" that points to this file and to ADR-001 and ADR-002.
+3. **`docs/planning/BUILD_MAP.md`:** append a section "Phases 21 to 48" with this table and the dependency order.
+4. **`docs/planning/README.md`:** add this file to the index and add a Phase column or note to the status board (rows come from `merge_board.py`, run by the lead).
+5. Add a one-line status to each new phase: spec status (Not written / Proposed / Accepted) copied from the approvals files, never invented.
+If any target is protected by `CLAUDE.md`, produce a unified diff instead and stop for the owner.
+
+## Approval
+Phase numbering accepted by: ______ Date: ______ D-07 accepted (yes / no): ______

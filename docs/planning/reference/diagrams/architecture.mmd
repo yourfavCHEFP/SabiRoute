@@ -1,0 +1,19 @@
+flowchart TD
+  C[Clients: chat apps, IDEs, CLI agents] -->|OpenAI-compatible request| G[SabiRoute API]
+  G --> A[Authentication and input policy]
+  A --> R[Rate and budget admission]
+  R --> CL[Explicit request classification]
+  CL --> CAP[Capability eligibility]
+  CAP --> H[Passive health and cooldown filter]
+  H --> SEL[Deterministic priority or measured scoring]
+  SEL --> L[LiteLLM execution client]
+  L --> P1[Provider A]
+  L --> P2[Provider B]
+  L --> P3[Provider gateway]
+  P1 --> OUT[Response normalization and settlement]
+  P2 --> OUT
+  P3 --> OUT
+  OUT --> TEL[(PostgreSQL usage and routing telemetry)]
+  REDIS[(Redis rate buckets)] -.-> R
+  SEL -. future opt-in memory retrieval .-> MEM[(Proposed SabiRoute-scoped memory store)]
+  MEM -.-> NOTE[Proposal only; not implemented]
