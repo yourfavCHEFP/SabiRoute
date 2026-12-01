@@ -254,3 +254,76 @@ def test_dashboard_respects_stated_preferences_and_tab_visibility():
     assert "@media (prefers-color-scheme:" in css
     assert "@media (prefers-reduced-motion: reduce)" in css
     assert "visibilityState" in script
+
+
+def test_every_data_panel_reports_its_own_freshness():
+    """STAGE-5 §6: a panel that reports data must say how old that data is.
+
+    A freshness badge that only some panels carry is worse than none: the
+    operator reads the console's silence on the other panels as "current".
+    Each of these functions renders a different endpoint's reading, so each
+    must call ``freshHead`` with the source name the loader actually records.
+    ``buildQuickStart`` is excluded on purpose — it renders fixed prose, so it
+    has no reading to date.
+
+    The second half is what stops this from being a tautology: a name the
+    loader never records can never flag STALE or UNREACHABLE, so the badge
+    would render "current" forever. Requiring ``state.snap.<name>`` and
+    ``state.failed.<name>`` to exist proves the wiring is connected at both
+    ends rather than merely present.
+    """
+    script = read("dashboard.js")
+
+    # (function, the source name its badge must be keyed on)
+    wired = {
+        "buildTopologyPanel": "health",
+        "buildTopRoutesPanel": "health",
+        "renderRoutes": "health",
+        "renderLatency": "latency",
+        "buildErrorsPanel": "errors",
+        "buildTokensPanel": "usage",
+        "buildUsagePanel": "daily",
+        "buildRecentRequests": "recent",
+    }
+
+    for fn, source in wired.items():
+        rest, body = _strip_function(script, fn)
+        assert body, f"{fn} is missing; the freshness assertion would prove nothing"
+        names = re.findall(r"freshHead\([^,]+,[^,]+,\s*\"([a-z]+)\"", body)
+        assert names, f"{fn} renders a reading but declares no freshness"
+        assert source in names, (
+            f"{fn} should date its reading against {source!r}, found {names!r}"
+        )
+
+    # The loader must actually track every name a panel asks about. A name it
+    # never records can never flag STALE or UNREACHABLE, so the badge would
+    # render "current" forever. Endpoints are tracked generically (the loader
+    # loops over ENDPOINTS keys), so a name is connected either by being one of
+    # those keys or by an explicit literal assignment; the two generic writes
+    # are asserted so the inference is grounded in the code, not the comment.
+    endpoints = re.findall(
+        r'^\s{4}([a-z]+):\s*"/admin/', script, re.MULTILINE
+    )
+    assert len(endpoints) >= 7, f"could not parse the ENDPOINTS map: {endpoints!r}"
+    assert "state.snap[item.name]" in script, (
+        "the loader no longer records a snapshot per endpoint, so the generic "
+        "endpoint freshness below would not hold"
+    )
+    assert "state.failed[item.name]" in script, (
+        "the loader no longer records a failure flag per endpoint"
+    )
+    for source in sorted(set(wired.values())):
+        if source in endpoints:
+            continue
+        for kind in ("snap", "failed"):
+            assert f"state.{kind}.{source}" in script, (
+                f"freshHead({source!r}) is not an ENDPOINTS key and the loader "
+                f"never writes state.{kind}.{source}, so its badge could never "
+                "change state"
+            )
+
+    _, quick = _strip_function(script, "buildQuickStart")
+    assert quick, "buildQuickStart is missing; the exclusion would prove nothing"
+    assert "freshHead(" not in quick, (
+        "the quick-start prose is static; it has no reading to date"
+    )

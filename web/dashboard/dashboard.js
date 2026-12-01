@@ -260,10 +260,12 @@
     // is measured, never assumed, and a panel with no success has no as-of.
     // Per endpoint, server-declared. Not one global stamp: each panel ages on
     // its own endpoint's terms, which is why they can disagree honestly.
-    snap: { health: null, recent: null, daily: null },
+    // Keyed by the same names ENDPOINTS uses, so every fetched source is
+    // tracked rather than only the three that happened to be wired first.
+    snap: {},
     // Per endpoint too. A failed metrics call must not mark the request list
     // stale, because the request list did answer.
-    failed: { health: false, recent: false, daily: false },
+    failed: {},
     dailyError: null,
     // Topology selection is local and cheap. Only `filter` touches the table.
     sel: "",
@@ -826,7 +828,8 @@
      Applied to every panel as a rule. `stale` preserves the last good reading;
      it never blanks a panel, because blanking destroys the information the
      operator came for. `unreachable` is a different state: nothing succeeded,
-     so there is no last-known value to keep. */
+     so there is no last-known value to keep. A panel that was never fetched
+     reads `unknown`, which is a state in its own right, not a failure. */
   function freshnessAt(snap, failed) {
     if (!snap) { return "unreachable"; }
     if (failed) { return "stale"; }
@@ -854,6 +857,18 @@
     badge.hidden = fresh !== "stale";
     side.appendChild(badge);
     return side;
+  }
+
+  // STAGE-5 §6 binds every panel that shows a reading. One call per panel, so
+  // the rule cannot drift panel by panel: the panel's own freshness attribute
+  // and its visible "as of" head are always derived from the same snapshot.
+  // Panels that show static copy take no freshness head at all -- a timestamp
+  // on content that was never fetched would be its own false claim.
+  function freshHead(panel, head, name, into) {
+    var snap = state.snap[name] || null;
+    var failed = !!state.failed[name];
+    panel.setAttribute("data-freshness", freshnessAt(snap, failed));
+    (into || head).appendChild(headFreshness(snap, failed));
   }
 
   /* ---------- D-07 map filter (STAGE-5 §4) ---------- */
@@ -986,6 +1001,7 @@
     lg.appendChild(swatch("down", "down"));
     lg.appendChild(swatch("unknown", "unknown"));
     side.appendChild(lg);
+    freshHead(panel, head, "health", side);
     head.appendChild(side);
     panel.appendChild(head);
 
@@ -1664,6 +1680,7 @@
     var a = el("a", "btn", "Open table");
     a.href = "#routing";
     head.appendChild(a);
+    freshHead(panel, head, "health");
     panel.appendChild(head);
     panel.appendChild(routeTable(routeRecords().slice(0, 8)));
     return panel;
@@ -1790,6 +1807,7 @@
     left.appendChild(el("h2", "panel-title", "Deployments"));
     left.appendChild(el("div", "panel-sub", "Sorted by severity: down, held, unknown, up."));
     head.appendChild(left);
+    freshHead(panel, head, "health");
     panel.appendChild(head);
 
     var rows = routeRecords(), order = { bad: 0, warn: 1, unknown: 2, up: 3 };
@@ -1809,6 +1827,7 @@
     left.appendChild(el("h2", "panel-title", "Latency"));
     left.appendChild(el("div", "panel-sub", "Per-model averages, slowest first."));
     head.appendChild(left);
+    freshHead(panel, head, "latency");
     panel.appendChild(head);
 
     var rows = routeRecords();
@@ -1848,6 +1867,7 @@
     left.appendChild(el("h2", "panel-title", "Errors"));
     left.appendChild(el("div", "panel-sub", "Every failure is classified. No unlabelled errors."));
     head.appendChild(left);
+    freshHead(panel, head, "errors");
     panel.appendChild(head);
 
     var rows = errorRows();
@@ -1912,6 +1932,7 @@
     left.appendChild(el("h2", "panel-title", "Tokens by model"));
     left.appendChild(el("div", "panel-sub", "Prompt plus completion, cumulative since process start."));
     head.appendChild(left);
+    freshHead(panel, head, "usage");
     panel.appendChild(head);
 
     var rows = usageRows();
@@ -2367,7 +2388,6 @@
 
   function buildUsagePanel() {
     var panel = el("section", "panel");
-    panel.setAttribute("data-freshness", freshnessAt(state.snap.daily, state.dailyError));
 
     var head = el("div", "panel-head");
     var left = el("div");
@@ -2375,7 +2395,7 @@
     left.appendChild(el("div", "panel-sub",
       "From the durable ledger. Every admitted request, including denied and unfinished ones."));
     head.appendChild(left);
-    head.appendChild(headFreshness(state.snap.daily, state.dailyError));
+    freshHead(panel, head, "daily");
     panel.appendChild(head);
 
     var body = el("div", "panel-body");
@@ -2512,14 +2532,13 @@
 
   function buildRecentRequests() {
     var panel = el("section", "panel");
-    panel.setAttribute("data-freshness", freshnessAt(state.snap.recent, state.failed.recent));
     var head = el("div", "panel-head");
     var left = el("div");
     left.appendChild(el("h2", "panel-title", "Recent requests"));
     left.appendChild(el("div", "panel-sub",
       "Telemetry only. No prompt text, no response text, no client address."));
     head.appendChild(left);
-    head.appendChild(headFreshness(state.snap.recent, state.failed.recent));
+    freshHead(panel, head, "recent");
     panel.appendChild(head);
 
     var rows = recentRows();
@@ -2947,25 +2966,29 @@
         if (item.name === "daily") {
           if (item.ok) { data.daily = item.value; state.snap.daily = item.snap; }
           else { dailyErr = item.error; }
+          state.failed.daily = !item.ok;
           continue;
         }
+        // Every endpoint keeps its own snapshot and its own failure flag. A
+        // failed poll keeps the previous snapshot: that is what "stale" is
+        // for -- the last good reading, labelled, not blanked. Only `health`,
+        // `recent` and `daily` used to be tracked, so four polled endpoints
+        // had their freshness thrown away.
+        state.failed[item.name] = !item.ok;
         if (item.ok) {
           data[item.name] = item.value;
+          state.snap[item.name] = item.snap;
           coreOk = true;
-          if (item.name === "health") { state.snap.health = item.snap; }
-          if (item.name === "recent") { state.snap.recent = item.snap; }
         } else if (!firstErr) { firstErr = item.error; }
       }
       state.data = data;
       state.caps = data.caps || null;
       state.error = firstErr;
       state.dailyError = dailyErr;
-      // Freshness is per endpoint now: the snapshots were set above, from the
-      // headers each endpoint declared. A failed poll leaves the previous
-      // snapshot in place, which is what "stale" is for -- the last good
-      // reading, kept and labelled, rather than blanked.
-      state.failed.health = !data.health;
-      state.failed.recent = !data.recent;
+      // Freshness is per endpoint: the snapshots and failure flags were set
+      // above, from the headers each endpoint declared. A failed poll leaves
+      // the previous snapshot in place, which is what "stale" is for -- the
+      // last good reading, kept and labelled, rather than blanked.
       state.keyRejected = !!(firstErr && firstErr.code === "AUTH");
       state.updatedAt = stamp();
       updateOkDeltas();
