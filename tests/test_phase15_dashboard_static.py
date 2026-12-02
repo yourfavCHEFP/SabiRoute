@@ -752,3 +752,48 @@ def test_region_four_stacks_below_1024_in_source_order():
     # And the stack must be inside a 1024px media block, not global.
     head = css.rfind("@media (max-width: 1024px)", 0, stack)
     assert head != -1 and css.find("}", stack) != -1, "the stack is not in a media block"
+
+
+def test_the_poll_interval_and_stale_threshold_are_stated():
+    """STAGE-5 section 10, item 1.
+
+    The Stale threshold is 2x the poll interval, and the interval is what
+    decides how often Stale appears. The spec asks for it to be stated at
+    review rather than discovered in use, so the pair is pinned here.
+    """
+    js = read("dashboard.js")
+    assert "var POLL_MS = 15000;" in js, "the poll interval is no longer 15000ms"
+    assert "var STALE_AFTER_MS = POLL_MS * 2;" in js, (
+        "Stale must be derived from the interval, never set independently"
+    )
+
+
+def test_an_empty_ledger_reads_as_empty_not_as_a_failure():
+    """STAGE-5 section 10, item 3.
+
+    Under D-08 the ledger ships empty, so the empty state is the only state
+    anyone reviews. It must say the ledger has not started, never imply a
+    reading of zero, and never be confused with the unavailable or 422 states.
+    """
+    js = read("dashboard.js")
+    _, panel = _strip_function(js, "buildUsagePanel")
+    assert panel, "buildUsagePanel is missing"
+
+    assert "The ledger begins with the first request." in panel, (
+        "the empty ledger does not explain itself"
+    )
+    assert "No requests recorded in this window." in panel, (
+        "an empty window inside a started ledger reads the same as an empty ledger"
+    )
+    assert "ledger not yet started" in panel, (
+        "the left edge does not say the ledger has no first day"
+    )
+    assert "ledger first recorded " in panel, (
+        "the left edge does not report the first recorded day once it exists"
+    )
+
+    # Three distinct states, three distinct messages: unavailable, rejected
+    # window, empty. Collapsing any two would make emptiness look like a fault.
+    assert '"Usage is unavailable."' in panel, "the unavailable state lost its copy"
+    assert "not valid." in panel, "a 422 window is no longer distinguished"
+    assert "payload.empty" in panel, "emptiness is inferred from absence of days"

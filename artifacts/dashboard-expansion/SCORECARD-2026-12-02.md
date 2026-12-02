@@ -101,7 +101,7 @@ Source: `STAGE-5-CONFORMANCE-AUDIT-2026-12-01.md` plus the 2026-12-02 batch.
 | 7 | Detail strip / unreachable | DONE (static) | `aria-atomic`, PINNED caption (`98cf064`); C11 panel (commit `feat(console): render unreachable panels as unknown, not zero`) |
 | 8 | Accessibility | PARTIAL | six findings dispatched |
 | 9 | API contract | DONE | — |
-| 10 | Open items | IN PROGRESS | truncation contract; `serving=healthy` vs available; ledger empty state |
+| 10 | Open items | PARTIAL | **item 1 stated:** `POLL_MS = 15000`, `STALE_AFTER_MS = POLL_MS * 2` (30 s) — pinned by contract. **item 3 verified:** the empty ledger says "The ledger begins with the first request.", distinguishes an empty *window* from an empty *ledger*, states whether the left edge has started, and keeps unavailable / 422 / empty as three separate messages — pinned by contract. **Still open:** the truncation contract (needs a decision), and `serving=healthy` vs `available` (**owner's call**, §10 item 2: one predicate, two labels, may never disagree) |
 
 ---
 
