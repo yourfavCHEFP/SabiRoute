@@ -66,6 +66,7 @@ SabiRoute is in active alpha development (package version `0.1.0`). The determin
   - [🧠 Routing intelligence](#-routing-intelligence)
   - [🌐 Provider strategy](#-provider-strategy)
   - [🛣️ Engineering roadmap](#️-engineering-roadmap)
+    - [Phases 21–48 (proposed, not approved)](#phases-2148-proposed-not-approved)
   - [📊 ML readiness status (Phase 13)](#-ml-readiness-status-phase-13)
   - [🚀 Getting started](#-getting-started)
     - [API usage](#api-usage)
@@ -121,7 +122,7 @@ Classes come from explicit request metadata (`sabi_route_request_type`) and rout
 
 ### 🛡️ Health-aware fallback
 
-A provider failure becomes a controlled routing event, not an application outage. Unhealthy deployments are excluded from the eligible pool, deterministic fallback tries the next eligible candidate, and cooldown lets failed deployments recover. Retryable failures (eligible 429/5xx responses, timeouts, connection failures) are distinguished from errors that must not be blindly retried. Fallback and cooldown recovery are implemented and unit-tested (Phases 05–06); the failure paths have not been exercised against live providers, and the former active `ProviderHealthChecker` was removed after verification that nothing referenced it — it was never wired into the request path. Per-deployment `num_retries: 1` in `config/config.yaml` is a LiteLLM proxy-level knob; SabiRoute's own bounded fallback loop lives in `src/sabiroute/api/completions.py` and routes every attempt through `Router.choose_deployment` (see `docs/proxy-retry-visibility.md`).
+A provider failure becomes a controlled routing event, not an application outage. Unhealthy deployments are excluded from the eligible pool, deterministic fallback tries the next eligible candidate, and cooldown lets failed deployments recover. Retryable failures (eligible 429/5xx responses, timeouts, connection failures) are distinguished from errors that must not be blindly retried. Fallback and cooldown are implemented and unit-tested (Phases 05–06). Both were live-verified against real providers on 2026-11-23: a real OpenAI 429 drove a deterministic fallback, and cooldown recovery was exercised across five real requests (see the Phase 05 and 06 rows below). Budget exhaustion and rate-limit rejection have not been exercised on the live path. The former active `ProviderHealthChecker` was removed after verification that nothing referenced it — it was never wired into the request path. Per-deployment `num_retries: 1` in `config/config.yaml` is a LiteLLM proxy-level knob; SabiRoute's own bounded fallback loop lives in `src/sabiroute/api/completions.py` and routes every attempt through `Router.choose_deployment` (see `docs/proxy-retry-visibility.md`).
 
 ![Fallback flow (reference illustration): validate the request, attempt an eligible target, and only step to the next eligible target when the failure is recoverable and policy permits.](media-library/sabiroute-media-library-v2.4-readme-supplement-20261019-091911/03-diagrams/fallback-flow-reference.svg)
 
@@ -254,7 +255,7 @@ The request path implemented today:
 
 Free Chat requests (the SabiChat mode) pass an additional explicit-allowlist gate between steps 6 and 7: only mapped deployments stay eligible, fallback cannot leave the allowlist, and denials happen before execution with stable reasons. The SabiChat backend traverses this same numbered path in process — it is a client of the gateway, not a parallel router.
 
-The stages above are represented in code and automated tests. The documented live-path evidence covers successful requests; provider failure, fallback, budget exhaustion, and rate-limit rejection have not been live-verified against real services. See the [roadmap](#️-engineering-roadmap) and [known limitations](#️-known-limitations). ML scoring is deliberately absent from this flow — it is a future, gated addition. The authoritative architecture record, roadmap milestones, and production gates live in [docs/architecture-decision-record.md](docs/architecture-decision-record.md).
+The stages above are represented in code and automated tests. The documented live-path evidence covers successful requests plus the 2026-11-23 provider-failure, cooldown and live-telemetry verifications; budget exhaustion and rate-limit rejection have not been live-verified against real services. See the [roadmap](#️-engineering-roadmap) and [known limitations](#️-known-limitations). ML scoring is deliberately absent from this flow — it is a future, gated addition. The authoritative architecture record, roadmap milestones, and production gates live in [docs/architecture-decision-record.md](docs/architecture-decision-record.md).
 
 ---
 
@@ -317,7 +318,7 @@ Planned expansion may include DeepSeek, Mistral, xAI, and Ollama. Note that the 
 
 **Legend:** **Complete** — implemented, tested, and exercised on a documented live path · **Implemented** — code and tests exist, required verification incomplete · **In progress** — active work, scope remains · **Blocked** — waiting on a data, evaluation, or dependency gate · **Planned** — not started
 
-These labels are not interchangeable. *Implemented* is not *Complete*, and a green unit-test suite is not integration evidence. Status evidence comes from the linked phase records and capability matrix. The documented live-path evidence is **success-only** and was not re-run while updating this README; automated tests do not establish live provider behavior.
+These labels are not interchangeable. *Implemented* is not *Complete*, and a green unit-test suite is not integration evidence. Status evidence comes from the linked phase records and capability matrix. The documented live-path evidence is **no longer success-only**: provider failure, deterministic fallback, cooldown recovery and live telemetry were verified on 2026-11-23, while budget and rate-limit rejection were not; none of it was re-run while updating this README, and automated tests do not establish live provider behavior.
 
 | Phase | Focus | Status | Evidence / notes |
 |---:|---|---|---|
@@ -346,6 +347,47 @@ These labels are not interchangeable. *Implemented* is not *Complete*, and a gre
 Phase 11 note: unknown capabilities are never treated as verified support; only the deployment-specific evidence in [docs/capabilities.md](docs/capabilities.md) is enabled. Phase 12 note: `scripts/benchmark.py` is now the benchmarking entry point and supersedes `scripts/benchmark_routing.py`; its default output is SYNTHETIC and is a methodology check, **not** proof of warm live-routing performance against real providers.
 
 Cross-cutting workstreams (not phases — numbers, names, and gates above are unchanged): Free Pool runtime enforcement and usage attribution are implemented and API-tested (stub execution, file-backed database); the SabiChat backend (auth, sessions, conversations, gateway chat) is implemented and API-tested the same way; the SabiChat zero-build frontend (`web/`, served at `/app/`) is implemented with serving/contract tests and an optional Playwright smoke procedure; catalogue mapping, quotas, and shared inference remain gated behind Phase 20. None of this alters the Phase 13 training gates.
+
+### Phases 21–48 (proposed, not approved)
+
+[`docs/planning/PHASE_MAP.md`](docs/planning/PHASE_MAP.md) (prepared 2026-11-30) proposes 28 further phases: supply-chain hardening, two read-only discovery spikes, and 25 feature phases holding 27 features (16 core, 11 SabiCrew). **Phases 00–20 above keep their numbers, names, and gates unchanged.**
+
+This is a proposal, not a plan of record. Its approval block is unsigned, every specification it depends on is still `Proposed` in [`docs/planning/APPROVALS.md`](docs/planning/APPROVALS.md), and the `(proposed)` suffix on each row means exactly that: numbered for discussion, not authorised work. Nothing below may be described as planned, scheduled, or committed.
+
+| Phase | Focus | Status | Notes |
+|---:|---|---|---|
+| 21 | Supply-chain and CI hygiene | Planned (proposed) | Hardening; no new feature; touches 17 and 19 |
+| 22 | Protocol discovery | Planned (proposed) | Read-only spike; touches 01 |
+| 23 | Capability evidence and an explainable route-decision record | Planned (proposed) | Spans 02, 07, 11, 12, 14, 15 |
+| 24 | Cost provenance and budget reconciliation | Planned (proposed) | Spans 07, 10, 14, 18 |
+| 25 | Failure drills and circuit-breaker state | Planned (proposed) | Spans 05–07, 14, 18 |
+| 26 | Agent-protocol compatibility (`/v1/models`, Anthropic Messages, OpenAI Responses, streaming tool calls) | Planned (proposed) | Spans 01, 09–11, 14, 18 |
+| 27 | Config-as-code policies and a setup CLI | Planned (proposed) | Spans 03–04, 15, 18–19 |
+| 28 | Prompt-cache passthrough and OpenTelemetry export | Planned (proposed) | Spans 01, 07, 15 |
+| 29 | Harness discovery | Planned (proposed) | Read-only spike |
+| 30 | SabiCrew: harness manifest v1 | Planned (proposed) | SabiCrew |
+| 31 | SabiCrew: seats (keys, budgets, capability gate, telemetry, per-seat ledger) | Planned (proposed) | SabiCrew; spans 09–11, 14, 15, 17 |
+| 32 | SabiCrew: Claude Code and Codex manifests | Planned (proposed) | SabiCrew; spans 01, 18 |
+| 33 | Memory trust boundary and poisoning defence | Planned (proposed) | Has a proposed ADR; spans 08–09, 14, 17 |
+| 34 | Memory lifecycle controls | Planned (proposed) | Spans 08, 17, 18, 20 |
+| 35 | Opt-in cross-client memory MVP | Planned (proposed) | Spans 08, 17, 20 |
+| 36 | SabiCrew: seat supervisor, isolated homes, journal and undo | Planned (proposed) | Spans 17–20 |
+| 37 | SabiCrew: team spec, role guidance, shared memory | Planned (proposed) | Spans 08, 17, 20 |
+| 38 | SabiCrew: OpenRig interoperability | Planned (proposed) | Spans 18, 20 |
+| 39 | SabiCrew: community registry and conformance badges | Planned (proposed) | Spans 17, 19 |
+| 40 | Tool-call firewall (controlled MCP proxy) | Planned (proposed) | Spans 17, 18, 20 |
+| 41 | Local-model fallback | Planned (proposed) | Spans 05–06, 17, 18 |
+| 42 | Outcome capture API | Planned (proposed) | Spans 07, 13, 14, 18 |
+| 43 | Shadow evaluation, synthetic harness only | Planned (proposed) | Spans 14, 17 |
+| 44 | Durable offline queue | Planned (proposed) | Spans 17, 18, 20 |
+| 45 | SabiCrew: seat messaging and queues, or integrate OpenRig | Planned (proposed) | SabiCrew; spans 17, 20 |
+| 46 | SabiCrew: seat TUI or dashboard | Planned (proposed) | SabiCrew; spans 15 |
+| 47 | SabiCrew: sandboxed execution platforms | Planned (proposed) | SabiCrew; spans 17, 20 |
+| 48 | SabiCrew: remote hosts for seats | Planned (proposed) | SabiCrew; spans 17, 20 |
+
+The ordering above assumes proposed decision **D-07** (SabiCrew Harness Connect before memory). If D-07 is rejected, phases 29–35 are reassigned and all other numbers hold. Eight further candidates are parked without a number at all (automatic model onboarding, semantic caching for agent traffic, an MCP/skills registry, traffic distillation, hedged requests, tenant RBAC/SSO, a unified batch scheduler, and credits or payment rails); a parked item gets a number only after an owner decision, a written spec, and a threat review.
+
+Phase 13's gates are unaffected by any of this: no proposed phase authorises training.
 
 ---
 
@@ -418,6 +460,8 @@ Two supported topologies: **host-run SabiRoute** beside the Compose stack, or th
 | `PUT/GET/DELETE /admin/api-keys/{id}/budget` | admin key | Daily/monthly token and cost budgets |
 | `GET /admin/api-keys/{id}/usage` | admin key | Per-key usage |
 | `GET /admin/metrics`, `/admin/latency`, `/admin/errors`, `/admin/usage` | admin key | Telemetry |
+| `GET /admin/usage/daily?from=&to=&tz=` | admin key | Cross-key, date-ranged ledger aggregate, one bucket per calendar day (read-only) |
+| `GET /admin/requests/recent?limit=` | admin key | Newest-first cross-key ledger rows, six fields, no request content (read-only) |
 
 ```bash
 # Create a client key (admin key required; the plaintext key is returned once)
@@ -518,7 +562,7 @@ That progression — and the honesty about selection bias, missing outcomes, and
 - **Deployment foundation, not production:** the container, CI, and Compose service exist and are smoke-tested without providers; local disposable-PostgreSQL migration and backup/restore are verified, but there has been no managed-database test and no staging deployment — Phase 20 review still gates any public exposure.
 - **No separate fallback engine exists:** there is no `FallbackEngine` or `routing/fallback.py` in the tree (verified by search) — the retry/fallback loop lives in `src/sabiroute/api/completions.py` and routes every attempt through `Router.choose_deployment`.
 - **Active health checking was removed:** `providers/healthcheck.py` (`ProviderHealthChecker`) was deleted after verification that nothing referenced it (see `docs/routing.md`). Runtime health is the passive success/failure and cooldown registry in `routing/health.py`.
-- **Live evidence is documentary and success-only:** the isolated run in [docs/phase13-data-foundation.md](docs/phase13-data-foundation.md) is the stored live-path evidence; it did not exercise provider failure, fallback, budget exhaustion, or rate-limit rejection against real services.
+- **Phase 13 live evidence is documentary and success-only:** the isolated run in [docs/phase13-data-foundation.md](docs/phase13-data-foundation.md) is the stored dataset evidence; it did not exercise provider failure, fallback, budget exhaustion, or rate-limit rejection against real services. The gateway does now have live failure evidence from 2026-11-23 (Phase 05 fallback, Phase 06 cooldown), but those runs are not Phase 13 dataset evidence.
 - Some root files (`Makefile`, `CHANGELOG.md`) are placeholders awaiting their phases; `Dockerfile` is implemented (Sprint 5).
 
 ---
