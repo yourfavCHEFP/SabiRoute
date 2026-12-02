@@ -26,7 +26,7 @@ dispatched. Nothing is merged. `main` is untouched.
 |---|---|---|---|---|
 | Dashboard expansion (register 1) | Stages 1–4 | Stage 5 Build | — | — |
 | Planning slices (register 2) | — | — | S0, D1, A, Kit, B | Later (deferred) |
-| Stage-5 UI conformance | §4, §9 | §1, §2, §5, §6, §7, §8, §10 | §3 | — |
+| Stage-5 UI conformance | §4, §5, §6, §7, §9 | §1, §2, §8, §10 | §3 | — |
 | Accessibility (six findings) | — | build in progress | QA | — |
 
 ---
@@ -47,7 +47,7 @@ Stage 5 splits into:
 |---|---|
 | Slice A backend (read-only usage analytics) | DONE — `fd78413`, endpoint tests |
 | Slice B UI, D-07 map filter (§4) | DONE |
-| Slice B UI, daily column strip (§5) | DONE — footer still open |
+| Slice B UI, daily column strip (§5) | DONE (static) — keyboard nav and echo landed `5150cfe`; truncation footer still open (§10) |
 | Slice B UI, freshness/Stale (§6) | DONE — every data panel dated since `fe1..38dd272`; Unreachable panel open |
 | Slice B UI, detail strip / unreachable (§7) | PARTIAL |
 | Slice B UI, accessibility (§8) | IN PROGRESS — dispatched 2026-12-02 |
@@ -96,9 +96,9 @@ Source: `STAGE-5-CONFORMANCE-AUDIT-2026-12-01.md` plus the 2026-12-02 batch.
 | 2 | Component inventory | PARTIAL | incomplete inventory |
 | 3 | Home layout | PARTIAL | C12 AlertBadge landed and the topbar copy is read-only; 1180/236/60-40 layout and 900/1024/640 breaks remain |
 | 4 | Count-bearing map filter | DONE | — |
-| 5 | Daily column strip | PARTIAL | truncation footer needs a contract decision |
-| 6 | Freshness / Stale | PARTIAL | dating + retention DONE; C11 Unreachable panel not built |
-| 7 | Detail strip / unreachable | PARTIAL | `aria-atomic` and the PINNED caption landed (`98cf064`); C11 Unreachable panel remains |
+| 5 | Daily column strip | DONE (static) | densification and the left edge match §5.3; per-column accessible names and arrow-key navigation landed in `5150cfe` (one tab stop, Left/Right/Home/End, focused day echoed in a fixed `aria-live` line). Fixes a latent defect: the old column title read a hoisted `total`, so every column announced the last day's count. Four mutation-checked contracts. Still open and tracked in §10: the left-edge truncation contract |
+| 6 | Freshness / Stale | DONE (static) | all panels dated, retention split, C11 built (commit `feat(console): render unreachable panels as unknown, not zero`); no live render |
+| 7 | Detail strip / unreachable | DONE (static) | `aria-atomic`, PINNED caption (`98cf064`); C11 panel (commit `feat(console): render unreachable panels as unknown, not zero`) |
 | 8 | Accessibility | PARTIAL | six findings dispatched |
 | 9 | API contract | DONE | — |
 | 10 | Open items | IN PROGRESS | truncation contract; `serving=healthy` vs available; ledger empty state |
