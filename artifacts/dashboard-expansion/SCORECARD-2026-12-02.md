@@ -236,6 +236,11 @@ evidence is not NVDA or VoiceOver, and nothing here substitutes for it.
 - **D-08 lifecycle ruling** — ruled and executed; the controls are removed
   (`b3cd116`), so P2-4 is unreachable rather than merely out of scope.
 - **P1-2 focus destroyed on every poll** — live-verified as fixed.
+- **A-A12 / A-T1 colour literals** — the formal sweep is done: 0 literals
+  outside the three token scopes across `dashboard.css`, `dashboard.js` and
+  `index.html`; all 97 declared literals sit inside `:root`. Now enforced by
+  `test_a_a12_a_t1_no_colour_literals_outside_the_token_scopes`, which was
+  checked against a deliberately strayed literal to prove it fails.
 
 ### Still open
 
@@ -257,21 +262,19 @@ live-verified):**
    test cannot prove an inventory.
 4. **A-A1, A-A2, A-A3, A-A4, A-A6, A-A8, A-A13** [U]. Not attempted. (A-A5 is
    closed above.)
-5. **A-A12 / A-T1** [V]. Run the A-T1 grep: no `rgba(` or hex outside the three
-   token scopes. §1's sweep covered colour literals, not a formal A-T1 pass.
-6. **§2 component conformance** [V]. The inventory exists. C1 and C8 are now
+5. **§2 component conformance** [V]. The inventory exists. C1 and C8 are now
    built. C13 `ThemeToggle` is still unbuilt and still undecided — §3's diagram
    gives it no place, and A-A5 would have to be verified in both themes it
    introduces.
-7. **§10 truncation contract** [V]. The left-edge contract is stated; the
+6. **§10 truncation contract** [V]. The left-edge contract is stated; the
    "response says truncated" footer is not decided.
-8. **§10 `serving=healthy` vs `available`** [V]. Owner's call. One predicate
+7. **§10 `serving=healthy` vs `available`** [V]. Owner's call. One predicate
    with two labels must never disagree. Recommended: `healthy`, because
    `available` can be true while a deployment is recovering from cooldown.
 
 **Housekeeping:**
 
-9. `docs/planning/APPROVALS.md` status lines still read `Proposed` and the
+8. `docs/planning/APPROVALS.md` status lines still read `Proposed` and the
    checkboxes are unchecked. Agents may not edit either.
-10. `console-merge-20261201` is **14 commits ahead of `38dd272`** [V]; nothing
+9. `console-merge-20261201` is **14 commits ahead of `38dd272`** [V]; nothing
     is pushed. A push needs fresh owner authorization.

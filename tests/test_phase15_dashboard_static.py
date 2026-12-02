@@ -419,6 +419,56 @@ def test_the_active_nav_row_keeps_its_sub_label_readable():
     )
 
 
+def _strip_root_scopes(css: str) -> str:
+    """Remove every ``:root { ... }`` block, i.e. the token scopes.
+
+    Brace-counted rather than matched line by line: the light-scheme override is
+    a ``:root`` nested inside an ``@media``, and a naive regex stops at the first
+    ``}`` it meets.
+    """
+    out: list[str] = []
+    i = 0
+    while True:
+        m = re.search(r"(?m)^\s*:root\s*\{", css[i:])
+        if not m:
+            out.append(css[i:])
+            return "".join(out)
+        start = i + m.start()
+        out.append(css[i:start])
+        j = i + m.end()
+        depth = 1
+        while j < len(css) and depth:
+            if css[j] == "{":
+                depth += 1
+            elif css[j] == "}":
+                depth -= 1
+            j += 1
+        i = j
+
+
+def test_a_a12_a_t1_no_colour_literals_outside_the_token_scopes():
+    """STAGE-5 §8 A-A12 / A-T1: colour is declared once, in the token layer.
+
+    A literal anywhere else is a value the light-scheme override cannot reach,
+    which is how P2-3 shipped. This is the formal A-T1 pass the scorecard had
+    only ever noted as owed: measured 0 outside the scopes, 97 inside them.
+    """
+    css = read("dashboard.css")
+    outside = _strip_root_scopes(css)
+    stray = re.findall(r"#[0-9A-Fa-f]{3,8}\b|rgba?\([^)]*\)", outside)
+    assert not stray, f"colour literals outside the token scopes: {stray[:8]}"
+
+    literals = re.findall(r"#[0-9A-Fa-f]{3,8}\b|rgba?\([^)]*\)", css)
+    assert len(literals) > 40, (
+        "the token layer looks empty; the sweep is probably parsing the wrong file"
+    )
+
+    for name in ("dashboard.js", "index.html"):
+        body = read(name)
+        hits = re.findall(r"#[0-9A-Fa-f]{6}\b|#[0-9A-Fa-f]{3}\b|rgba?\(\d", body)
+        assert not hits, f"{name} carries raw colour literals: {hits[:8]}"
+
+
 def test_p2_6_hover_does_not_restart_strip_animation():
     """P2-6: hovering only rebuilds the strip when the route actually changes,
     and the hover handler never starts motion (that is poll-driven)."""
