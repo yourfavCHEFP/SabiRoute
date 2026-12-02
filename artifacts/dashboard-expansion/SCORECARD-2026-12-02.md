@@ -241,6 +241,13 @@ evidence is not NVDA or VoiceOver, and nothing here substitutes for it.
   `index.html`; all 97 declared literals sit inside `:root`. Now enforced by
   `test_a_a12_a_t1_no_colour_literals_outside_the_token_scopes`, which was
   checked against a deliberately strayed literal to prove it fails.
+- **A-A11 target size** — completed and measured. Every interactive target is
+  now ≥44x44 CSS px at 1440, 1200, 1024, 901, 900 and 420px: rail search and the
+  map-filter rows take a real `min-height`, the dense `.copy`/`.alias` chips keep
+  their drawn size and gain a centred 44px pseudo-element hit area, and the map's
+  nodes — whose 44-*unit* rect was rendering as 22.7 CSS px at 901px because the
+  viewBox scales to fit — now size their hit rect from the live `getScreenCTM`
+  scale, re-derived on resize.
 
 ### Still open
 
@@ -257,24 +264,21 @@ live-verified):**
 2. **Stat-triad removal** [V — owner's call]. §3 argues for the sentence
    instead of a triad, and the triad now sits below Region 4 rather than in the
    reading path. Nothing is deleted; the call is whether it should go.
-3. **A-A11 completion** [V]. 44px covers `.nav-item` and `.btn` only. Map-filter
-   radios, usage-window controls and row actions are uncovered, and a static
-   test cannot prove an inventory.
-4. **A-A1, A-A2, A-A3, A-A4, A-A6, A-A8, A-A13** [U]. Not attempted. (A-A5 is
+3. **A-A1, A-A2, A-A3, A-A4, A-A6, A-A8, A-A13** [U]. Not attempted. (A-A5 is
    closed above.)
-5. **§2 component conformance** [V]. The inventory exists. C1 and C8 are now
+4. **§2 component conformance** [V]. The inventory exists. C1 and C8 are now
    built. C13 `ThemeToggle` is still unbuilt and still undecided — §3's diagram
    gives it no place, and A-A5 would have to be verified in both themes it
    introduces.
-6. **§10 truncation contract** [V]. The left-edge contract is stated; the
+5. **§10 truncation contract** [V]. The left-edge contract is stated; the
    "response says truncated" footer is not decided.
-7. **§10 `serving=healthy` vs `available`** [V]. Owner's call. One predicate
+6. **§10 `serving=healthy` vs `available`** [V]. Owner's call. One predicate
    with two labels must never disagree. Recommended: `healthy`, because
    `available` can be true while a deployment is recovering from cooldown.
 
 **Housekeeping:**
 
-8. `docs/planning/APPROVALS.md` status lines still read `Proposed` and the
+7. `docs/planning/APPROVALS.md` status lines still read `Proposed` and the
    checkboxes are unchecked. Agents may not edit either.
-9. `console-merge-20261201` is **14 commits ahead of `38dd272`** [V]; nothing
+8. `console-merge-20261201` is **14 commits ahead of `38dd272`** [V]; nothing
     is pushed. A push needs fresh owner authorization.

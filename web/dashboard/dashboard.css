@@ -298,6 +298,7 @@ html.is-hidden *::after {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 44px; /* A-A11 */
   padding: 7px 10px;
   border-radius: var(--r-sm);
   background: var(--panel);
@@ -1135,6 +1136,28 @@ td.unknown { color: var(--text-3); }
   cursor: pointer;
 }
 .alias:hover { border-color: var(--lime); color: var(--text); }
+
+/* STAGE-5 §8 A-A11: interactive targets ≥44px, and the spec lets the drawn
+   control stay small provided it has a padded hit area. Measured live, `.copy`
+   drew 23px tall and `.alias` 26px — inflating them would cost the density the
+   whole surface is built on, so the hit area is expanded instead: a centred
+   pseudo-element with the control's own box and a 44px floor. The visual does
+   not move; only the target grows. Overlap between neighbouring chips is
+   possible and is the accepted cost, since a 26px target is the worse failure. */
+.copy,
+.alias { position: relative; }
+.copy::after,
+.alias::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 100%;
+  height: 100%;
+  min-width: 44px;
+  min-height: 44px;
+}
 .alias[aria-pressed="true"] { border-color: var(--lime); color: var(--text); }
 
 .qs-checks { margin-top: 16px; display: grid; gap: 8px; }
@@ -1595,6 +1618,7 @@ body.is-reconnecting .live .dot { background: var(--text-3); box-shadow: none; }
 .map-filter label {
   display: inline-flex;
   align-items: center;
+  min-height: 44px; /* A-A11 */
   gap: 5px;
   font-family: var(--font-data);
   font-size: 11.5px;

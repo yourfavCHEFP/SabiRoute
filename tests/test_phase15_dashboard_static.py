@@ -315,6 +315,27 @@ def test_a_a11_interactive_targets_meet_forty_four_px():
     assert 'width: 44, height: 44, rx: 12, fill: "transparent"' in script, (
         "the 34px spine node has no padded 44px hit area"
     )
+    # Completed at the a11y tail: these were the uncovered selectors.
+    assert re.search(r"\.rail-search\s*\{[^}]*min-height:\s*44px", css), (
+        "the rail search row has no 44px floor"
+    )
+    assert re.search(r"\.map-filter label\s*\{[^}]*min-height:\s*44px", css), (
+        "the map-filter radios have no 44px row"
+    )
+    assert re.search(r"\.copy::after,\s*\n\.alias::after\s*\{[^}]*min-height:\s*44px", css), (
+        "the dense chips have no expanded 44px hit area"
+    )
+    # The map scales its 1200-unit viewBox to fit, so a 44-unit node is 22.7
+    # CSS px at 901px. The target must be sized from the live scale, not from a
+    # constant, or the floor holds only at one viewport width.
+    assert "function sizeTopoHits(" in script, "the map hit areas are never sized"
+    assert '"class": "node-hit"' in script, "topology nodes carry no sized hit rect"
+    assert 'svg.getScreenCTM ? svg.getScreenCTM()' in script, (
+        "the hit area is not derived from the live screen scale"
+    )
+    assert 'sizeTopoHits(document.querySelector(".topo-svg"))' in script, (
+        "a resize leaves the hit areas at the old scale"
+    )
 
 
 def test_a_a7_the_map_has_one_live_region_the_detail_strip():

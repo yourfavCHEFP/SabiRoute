@@ -1445,6 +1445,10 @@
     svg.appendChild(hub);
     svg.appendChild(gEcho);
     svg.appendChild(gCaret);
+    // Deferred to the next frame: getScreenCTM is null until the map is attached.
+    if (window.requestAnimationFrame) {
+      window.requestAnimationFrame(function () { sizeTopoHits(svg); });
+    }
     return svg;
   }
 
@@ -1744,6 +1748,27 @@
     return g;
   }
 
+  // A-A11: interactive targets are measured in CSS pixels, but SVG geometry is
+  // in user units and this map scales its viewBox to fit. A fixed 44 units is
+  // therefore 22.7 CSS px at 901px and 41.5 at 1440. Convert the other way:
+  // divide 44 by the live screen scale so the target is 44 px at any width.
+  function sizeTopoHits(svg) {
+    if (!svg || !svg.querySelectorAll) { return; }
+    var m = svg.getScreenCTM ? svg.getScreenCTM() : null;
+    var s = m && isFinite(m.a) && m.a > 0 ? m.a : 1;
+    var u = 44 / s;
+    var hits = svg.querySelectorAll(".node-hit");
+    for (var i = 0; i < hits.length; i++) {
+      var cx = parseFloat(hits[i].getAttribute("data-cx"));
+      var cy = parseFloat(hits[i].getAttribute("data-cy"));
+      if (!isFinite(cx) || !isFinite(cy)) { continue; }
+      hits[i].setAttribute("x", (cx - u / 2).toFixed(1));
+      hits[i].setAttribute("y", (cy - u / 2).toFixed(1));
+      hits[i].setAttribute("width", u.toFixed(1));
+      hits[i].setAttribute("height", u.toFixed(1));
+    }
+  }
+
   function buildTopoNode(rec, name, cls, p, line) {
     var selected = state.sel === name;
     var g = svgEl("g", {
@@ -1757,6 +1782,18 @@
     // larger than the hub.
     g.style.setProperty("--ns", p.y < TOPO.cy ? "0.94" : "1");
 
+    // A-A11: the drawn node is 44 USER units, and the map scales its viewBox to
+    // fit, so at 901px (scale 0.516) that rect rendered as 22.7 CSS px — half
+    // the target floor, on a node whose click listener is attached to this
+    // group. The hit rect below is re-sized in user units to land on 44 CSS px
+    // whatever the scale; sizeTopoHits() does that once the map is in the
+    // document and again on every resize.
+    g.appendChild(svgEl("rect", {
+      "class": "node-hit",
+      "data-cx": p.x.toFixed(1), "data-cy": p.y.toFixed(1),
+      x: (p.x - 22).toFixed(1), y: (p.y - 22).toFixed(1),
+      width: 44, height: 44, rx: 12, fill: "transparent"
+    }));
     g.appendChild(svgEl("rect", {
       x: (p.x - 22).toFixed(1), y: (p.y - 22).toFixed(1),
       width: 44, height: 44, rx: 12
@@ -3309,6 +3346,9 @@
     var narrowNow = window.matchMedia(TOPO_NARROW).matches;
     window.addEventListener("resize", function () {
       var narrow = window.matchMedia(TOPO_NARROW).matches;
+      // The ellipse scales with the viewport, so the hit areas must be
+      // re-derived on every resize, not only when the map swaps form.
+      sizeTopoHits(document.querySelector(".topo-svg"));
       if (narrow === narrowNow) { return; }
       narrowNow = narrow;
       renderStage();
