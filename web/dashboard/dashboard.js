@@ -343,7 +343,9 @@
     // Node positions for the current render, filled by buildTopoSvg. The
     // detail caret needs them without reading layout.
     topoPoints: {},
-    caretPrev: null
+    caretPrev: null,
+    // P1-1: the last page summary announced, so an unchanged poll stays silent.
+    announced: ""
   };
 
   // Cumulative-success deltas, recomputed once per successful poll.
@@ -366,10 +368,10 @@
   var stageEl = document.getElementById("stage");
   var toastEl = document.getElementById("toast");
   // STAGE-5 §8 A-A7: the map's one live region is the fixed detail strip
-  // (#topo-strip). A live #stage re-reads every panel on every poll, so the
-  // whole stage must not announce; only the strip speaks. index.html is out of
-  // this row's edit scope, so neutralise the stage attribute here.
-  if (stageEl) { stageEl.removeAttribute("aria-live"); }
+  // (#topo-strip), so a poll does not re-read every panel. #stage is not a
+  // live region in index.html and must never become one; the page-level
+  // announcer (#announcer, P1-1) is the other polite region. No runtime
+  // neutralisation is needed, and none is used: the markup carries the fact.
   var toastTimer = null;
 
   function toast(msg) {
@@ -381,6 +383,7 @@
   }
 
   function renderRail() {
+    var railFocus = captureFocus();
     clear(railEl);
 
     var brand = el("div", "brand");
@@ -397,6 +400,7 @@
     search.appendChild(icon("search", 14));
     var input = document.createElement("input");
     input.type = "search";
+    input.id = "rail-search";
     input.placeholder = "Search routes";
     input.setAttribute("aria-label", "Search routes");
     input.value = state.filter;
@@ -416,6 +420,7 @@
         var v = VIEWS[i];
         if (v.group !== gname) { continue; }
         var a = el("a", "nav-item" + (state.view === v.id ? " is-active" : ""));
+        a.setAttribute("data-a11y-key", "nav:" + v.id);
         a.href = "#" + v.id;
         a.setAttribute("aria-current", state.view === v.id ? "page" : "false");
         var ic = el("span", "ico");
@@ -472,6 +477,7 @@
 
     foot.appendChild(actions);
     railEl.appendChild(foot);
+    restoreFocus(railFocus);
   }
 
   function railStat(label, value) {
@@ -547,6 +553,52 @@
 
   // Identity of the route whose node currently holds focus, or null. Read
   // before a rebuild destroys the node so focus can be restored afterwards.
+  // P1-2: capture the focused control (by id, data-a11y-key or data-route) and
+  // its text selection before a full rebuild, then restore it after, so a poll
+  // or re-render does not drop a keyboard user's focus or caret mid-word. One
+  // path for every control, unified with the topology restore.
+  function focusIdentity(el) {
+    if (!el || el.nodeType !== 1) { return null; }
+    if (el.id) { return { kind: "id", key: el.id }; }
+    if (el.getAttribute && el.getAttribute("data-a11y-key")) {
+      return { kind: "key", key: el.getAttribute("data-a11y-key") };
+    }
+    if (el.getAttribute && el.getAttribute("data-route")) {
+      return { kind: "route", key: el.getAttribute("data-route") };
+    }
+    var g = el.closest ? el.closest("g.node") : null;
+    if (g && g.getAttribute("data-route")) { return { kind: "route", key: g.getAttribute("data-route") }; }
+    return null;
+  }
+  function captureFocus() {
+    var a = document.activeElement;
+    var fk = focusIdentity(a);
+    if (!fk) { return null; }
+    var sel = null;
+    try { if (a.selectionStart != null) { sel = { s: a.selectionStart, e: a.selectionEnd }; } } catch (e) { sel = null; }
+    return { fk: fk, sel: sel };
+  }
+  function restoreFocus(snap) {
+    if (!snap || !snap.fk) { return; }
+    var target = null;
+    if (snap.fk.kind === "id") {
+      target = document.getElementById(snap.fk.key);
+    } else if (snap.fk.kind === "key") {
+      target = document.querySelector('[data-a11y-key="' + snap.fk.key + '"]');
+    } else if (snap.fk.kind === "route") {
+      var svg = document.querySelector(".topo-svg");
+      var nodes = svg ? svg.querySelectorAll("g.node") : [];
+      for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i].getAttribute("data-route") === snap.fk.key) { target = nodes[i]; break; }
+      }
+    }
+    if (!target || !target.focus) { return; }
+    try { target.focus(); } catch (e) { return; }
+    if (snap.sel && target.setSelectionRange) {
+      try { target.setSelectionRange(snap.sel.s, snap.sel.e); } catch (e) { /* not a text field */ }
+    }
+  }
+
   function focusedTopoRoute() {
     var a = document.activeElement;
     if (!a || a.nodeType !== 1) { return null; }
@@ -560,7 +612,7 @@
   function renderStage() {
     // R2: the 15s poll (and any rebuild) destroys the focused <g>, dropping
     // keyboard focus to <body>. Capture the route first, restore after.
-    var keepFocus = focusedTopoRoute();
+    var keepFocus = captureFocus();
     clear(stageEl);
     motionReset();
     stageEl.appendChild(buildTopbar());
@@ -574,7 +626,7 @@
 
     stageEl.appendChild(buildFoot());
     applyUnreachable();
-    if (keepFocus) { refocusTopoNode(keepFocus); }
+    if (keepFocus) { restoreFocus(keepFocus); }
   }
 
   /* ---------- C11 Unreachable (STAGE-5 §7.3) ----------
@@ -1780,7 +1832,12 @@
         if (on) { line.classList.add("hot"); } else { line.classList.remove("hot"); }
       }
       if (!state.sel) {
-        state.hover = on ? name : "";
+        var next = on ? name : "";
+        // P2-6: only rebuild the strip when the hovered route actually changes,
+        // so re-entering the same node does not restart its animation. Hover
+        // itself never starts the travel/ambient motion (those are poll-driven).
+        if (next === state.hover) { return; }
+        state.hover = next;
         renderTopoStrip();
       }
     }
@@ -2584,6 +2641,13 @@
     pat.appendChild(svgEl("line", { x1: "0", y1: "0", x2: "0", y2: "6",
       stroke: "var(--chart-unfinished)", "stroke-width": "3" }));
     defs.appendChild(pat);
+    // P2-5: a second, texture channel for FAILED so succeeded (solid) vs failed
+    // (horizontal hatch) survive greyscale and colour-vision deficiency; the
+    // unfinished slice keeps its 45-degree hatch above.
+    var fpat = svgEl("pattern", { id: "usage-fail-hatch", width: "6", height: "6", patternUnits: "userSpaceOnUse" });
+    fpat.appendChild(svgEl("rect", { width: "6", height: "6", fill: "var(--chart-failed)" }));
+    fpat.appendChild(svgEl("line", { x1: "0", y1: "0", x2: "6", y2: "0", stroke: "var(--chart-track)", "stroke-width": "2" }));
+    defs.appendChild(fpat);
     svg.appendChild(defs);
 
     var cols = [], cursor = parseDay(win.drawFrom), end = parseDay(win.to), max = 0;
@@ -2596,6 +2660,14 @@
         total: total });
       cursor.setDate(cursor.getDate() + 1);
     }
+
+    // P2-5: a data summary that exists in the DOM as the chart's text
+    // alternative, so the chart is readable without seeing the bars.
+    var descParts = [];
+    for (var di = 0; di < cols.length; di++) { descParts.push(usageColName(cols[di])); }
+    var desc = svgEl("desc", {});
+    desc.textContent = "Requests per day. " + descParts.join("; ") + ".";
+    svg.appendChild(desc);
 
     var slot = (W - pad * 2) / Math.max(cols.length, 1);
     var bw = Math.max(3, Math.min(26, slot - 3));
@@ -2629,7 +2701,7 @@
         }
         if (f > 0) {
           g.appendChild(svgEl("rect", { x: x, y: yF, width: bw, height: yS - yF,
-            fill: "var(--chart-failed)" }));
+            fill: "url(#usage-fail-hatch)" }));
         }
         if (s > 0) {
           g.appendChild(svgEl("rect", { x: x, y: yS, width: bw, height: H - pad - yS,
@@ -3101,6 +3173,33 @@
 
   var loadInFlight = false;
 
+  // P1-1: one page-level polite announcer (#announcer), updated only when the
+  // summary actually changes, so a no-op poll says nothing. The map's detail
+  // strip keeps its own selection announcements (A-A7); this covers page state
+  // (data change, current<->stale, failure/recovery), a disjoint event set, so
+  // the two never announce the same change twice.
+  function pollSummary() {
+    if (state.error) {
+      return state.keyRejected ? "Credential rejected." : "Gateway unreachable.";
+    }
+    var deps = toRecords(readLive("health"));
+    var n = deps.length;
+    var unobserved = 0;
+    for (var i = 0; i < n; i++) { if (stateOf(deps[i]).tone === "unknown") { unobserved++; } }
+    var s = n + (n === 1 ? " deployment reporting." : " deployments reporting.");
+    if (n && unobserved === n) { s += " No route measured yet."; }
+    var anyFailed = false;
+    for (var k in state.failed) { if (state.failed[k]) { anyFailed = true; break; } }
+    if (anyFailed) { s += " Some readings are stale."; }
+    return s;
+  }
+  function announce(text) {
+    if (text === state.announced) { return; }
+    state.announced = text;
+    var box = document.getElementById("announcer");
+    if (box) { box.textContent = text; }
+  }
+
   function load() {
     // One cycle at a time. The interval can fire while a previous cycle is
     // still waiting on a slow endpoint; overlapping cycles would double the
@@ -3164,6 +3263,7 @@
       updateRecentFreshness();
       renderRail();
       renderStage();
+      announce(pollSummary());
       if (state.keyRejected) { toast("Credential rejected - cleared"); }
     }).then(function () {
       loadInFlight = false;

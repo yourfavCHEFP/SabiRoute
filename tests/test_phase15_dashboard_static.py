@@ -320,15 +320,125 @@ def test_a_a11_interactive_targets_meet_forty_four_px():
 def test_a_a7_the_map_has_one_live_region_the_detail_strip():
     """STAGE-5 §8 A-A7: exactly one polite live region per map — the strip.
 
-    index.html ships #stage aria-live=polite; the console removes it at init so
-    the fixed detail strip is the map's only announcer and a poll does not
-    re-read the whole stage.
+    This pins the invariant in the shipped markup, not a runtime repair of it.
+    An earlier revision of this test required
+    ``stageEl.removeAttribute("aria-live")``, which only made sense while
+    index.html still carried ``aria-live`` on ``#stage``; that attribute is
+    gone, so the call was dead code asserting an absence that already held.
+    A dead neutralisation is worse than none: it reads as a guarantee while
+    testing nothing, and it hid the fact that ``#stage`` was clean.
     """
+    html = read("index.html")
     script = read("dashboard.js")
-    assert 'stageEl.removeAttribute("aria-live")' in script, (
-        "the whole #stage still announces, so the strip is not the one live region"
+    assert not re.search(r'id="stage"[^>]*aria-live', html), (
+        "#stage must not ship as a live region"
+    )
+    assert 'removeAttribute("aria-live")' not in script, (
+        "#stage is no longer a live region in the markup, so repairing it at "
+        "runtime is dead code; the invariant belongs to index.html"
     )
     assert "topo-strip" in script, "the map's detail strip is missing"
+
+
+def test_p1_1_one_page_announcer_and_no_stage_live_region():
+    """P1-1: #stage is not a live region; one hidden #announcer is the page's
+    polite status region, written only via announce() on a real change."""
+    html = read("index.html")
+    js = read("dashboard.js")
+    assert 'id="stage" aria-live' not in html, "#stage must not itself be a live region"
+    assert 'id="announcer"' in html, "the page announcer is missing from index.html"
+    assert 'role="status"' in html and 'aria-atomic="true"' in html, (
+        "the announcer is not an atomic status region"
+    )
+    assert "function announce(" in js and "announce(pollSummary())" in js, (
+        "the announcer is not driven by announce(pollSummary())"
+    )
+
+
+def test_p1_2_focus_capture_restore_unified():
+    """P1-2: one capture/restore path covers the rail and stage rebuilds; the
+    search input and nav carry stable keys."""
+    js = read("dashboard.js")
+    assert "function captureFocus(" in js and "function restoreFocus(" in js
+    assert 'input.id = "rail-search"' in js, "the search input has no stable key"
+    assert 'data-a11y-key", "nav:"' in js, "nav items have no stable key"
+    assert "var railFocus = captureFocus();" in js and "restoreFocus(railFocus)" in js, (
+        "renderRail does not capture/restore focus"
+    )
+    assert "var keepFocus = captureFocus();" in js and "restoreFocus(keepFocus)" in js, (
+        "renderStage does not use the unified focus restore"
+    )
+
+
+def test_labels_on_ink_surfaces_do_not_follow_the_theme_text_tokens():
+    """The topo hub core is filled with --ink-02, which is near-black in BOTH
+    schemes, but its labels used --text-2/--text-3, which flip to dark values
+    under light theme. Live measurement of the shipped console put "SABIROUTE"
+    at 2.6:1 and "14 routes" at 3.8:1 against the hub disc in light mode, both
+    below the 4.5:1 AA floor, while dark mode passed.
+
+    Static guard: anything drawn on an --ink-* surface must use the invariant
+    --on-ink-* pair, so a future edit cannot quietly re-point it at a token
+    that only holds in one scheme.
+    """
+    css = read("dashboard.css")
+    for name, value in (("--on-ink-2", "#A0A09A"), ("--on-ink-3", "#82827A")):
+        assert f"{name}: {value};" in css, f"{name} is missing from the token layer"
+    assert ".hub-core" in css and "fill: var(--ink-02)" in css, (
+        "the hub core no longer uses the scheme-invariant ink fill this guard assumes"
+    )
+    for sel in (".hub-t", ".hub-s"):
+        block = re.search(re.escape(sel) + r"\s*\{[^}]*\}", css)
+        assert block, f"{sel} rule is missing"
+        assert "var(--on-ink-" in block.group(0), (
+            f"{sel} must paint with --on-ink-* (it sits on an --ink-* surface)"
+        )
+        assert "var(--text" not in block.group(0), (
+            f"{sel} still follows a theme text token, which is unreadable on the "
+            "hub disc under light theme"
+        )
+
+
+def test_the_active_nav_row_keeps_its_sub_label_readable():
+    """The active rail row paints a lime wash over --panel. That lift is enough
+    to pull the 10px sub-label off --text-3 below the floor: live measurement
+    in dark at 420px read 4.35:1. The fix is a brighter token on that one
+    state, not a global lift of --text-3, which would flatten the hierarchy
+    everywhere else.
+    """
+    css = read("dashboard.css")
+    active = re.search(
+        r"\.nav-item\.is-active\s*\.nav-item-sub\s*\{[^}]*\}", css
+    )
+    assert active, (
+        "the active nav row has no sub-label rule, so it inherits --text-3 and "
+        "falls to 4.35:1 on the lime wash"
+    )
+    assert "var(--text-2)" in active.group(0), (
+        "the active nav sub-label must use --text-2 on the lime-washed row"
+    )
+
+
+def test_p2_6_hover_does_not_restart_strip_animation():
+    """P2-6: hovering only rebuilds the strip when the route actually changes,
+    and the hover handler never starts motion (that is poll-driven)."""
+    js = read("dashboard.js")
+    assert "if (next === state.hover) { return; }" in js, (
+        "hover re-renders the strip unconditionally, restarting its animation"
+    )
+    _rest, body = _strip_function(js, "attachTopoInput")
+    assert body, "attachTopoInput not found"
+    for fn in ("animateRaw", "pollPulse", "ambientPulse", "motionOnce"):
+        assert fn not in body, f"hover handler starts motion via {fn}"
+
+
+def test_p2_5_chart_has_dom_text_alt_and_fail_texture():
+    """P2-5: the usage chart carries a DOM <desc> summary and a non-colour
+    failure texture, so succeeded vs failed is not colour-only."""
+    js = read("dashboard.js")
+    assert 'svgEl("desc"' in js and "desc.textContent" in js, "no DOM text alternative"
+    assert "usage-fail-hatch" in js, "failed is still colour-only"
+    assert "usageColName(" in js, "per-day spoken summary missing"
 
 
 def test_every_data_panel_reports_its_own_freshness():
