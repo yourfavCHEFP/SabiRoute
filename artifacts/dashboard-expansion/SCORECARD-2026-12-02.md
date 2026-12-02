@@ -98,7 +98,7 @@ Source: `STAGE-5-CONFORMANCE-AUDIT-2026-12-01.md` plus the 2026-12-02 batch.
 | 4 | Count-bearing map filter | DONE | — |
 | 5 | Daily column strip | PARTIAL | truncation footer needs a contract decision |
 | 6 | Freshness / Stale | PARTIAL | dating + retention DONE; C11 Unreachable panel not built |
-| 7 | Detail strip / unreachable | PARTIAL | C11; `aria-atomic`; PINNED caption |
+| 7 | Detail strip / unreachable | PARTIAL | `aria-atomic` and the PINNED caption landed (`98cf064`); C11 Unreachable panel remains |
 | 8 | Accessibility | PARTIAL | six findings dispatched |
 | 9 | API contract | DONE | — |
 | 10 | Open items | IN PROGRESS | truncation contract; `serving=healthy` vs available; ledger empty state |
@@ -186,8 +186,8 @@ git log --oneline -5
 
 ## 9. What remains unverified
 
-Gate evidence at `38dd272`, run 2026-12-02: `pytest tests/ -q` returns
-**1584 passed, 15 skipped, exit 0** [V]. The 15 skips are the
+Gate evidence at `98cf064`, run 2026-12-02: `pytest tests/ -q` returns
+**1587 passed, 15 skipped, exit 0** [V]. The 15 skips are the
 `SABIROUTE_TEST_REDIS_URL` / `SABIROUTE_TEST_PG_URL` environment gates, none a
 contract skip.
 
