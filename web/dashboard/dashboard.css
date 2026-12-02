@@ -541,17 +541,15 @@ html.is-hidden *::after {
   position: relative;
   overflow: hidden;
 }
-.verdict::after {
-  content: "";
-  position: absolute;
-  left: 0; top: 0; bottom: 0;
-  width: 3px;
-  background: var(--lime);
-}
+/* The verdict used to carry a 3px colour stripe down its left edge. Removed:
+   it was a colour-and-position-only state channel (lime / amber / bad) sitting
+   on top of two channels that already say the same thing — the background tint
+   below and the leading icon — plus the verdict's own sentence, which names the
+   condition in words ("Admin endpoint unreachable", "4 failures since start").
+   STAGE-5 §8 A-A13 is explicit that state must not live in colour or position
+   alone, so the stripe was redundant at best and a look-alike signal at worst. */
 .verdict.tone-warn { background: linear-gradient(90deg, var(--amber-tint), transparent 55%), var(--panel); }
-.verdict.tone-warn::after { background: var(--amber); }
 .verdict.tone-bad { background: linear-gradient(90deg, var(--bad-tint), transparent 55%), var(--panel); }
-.verdict.tone-bad::after { background: var(--bad); }
 
 .verdict-ico {
   width: 30px; height: 30px;

@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "pulsing-dot",
+        "value": "*",
+        "files": [
+          "web/dashboard/index.html"
+        ],
+        "createdAt": "2026-12-02T18:38:42.713Z",
+        "reason": "Verified in code, not assumed: the 6px dot (.live .dot) is state-bound, not decorative. dashboard.js adds 'is-stale' to .live when state.error is set and the label becomes 'Poll failing'; .live.is-stale .dot sets animation:none with an amber fill, so it pulses only while polling is healthy and stops when data stops arriving. It is also inert under prefers-reduced-motion (measured live: 0 running animations anywhere). That is the rule's own sanctioned case - motion tied to genuinely live, changing data - so it is kept as designed. Scoped to this one file."
+      }
+    ]
+  }
+}
