@@ -51,7 +51,7 @@ Stage 5 splits into:
 | Slice B UI, freshness/Stale (§6) | DONE — every data panel dated since `fe1..38dd272`; Unreachable panel open |
 | Slice B UI, detail strip / unreachable (§7) | PARTIAL |
 | Slice B UI, accessibility (§8) | PARTIAL — A-A7, A-A9, A-A10 landed; A-A11 partial (nav + `.btn` only) |
-| Slice B UI, home layout (§3) | PARTIAL — C1 `StatusLine` + C8 `AsOf` landed; panel-order restructure DECIDED, not built |
+| Slice B UI, home layout (§3) | PARTIAL — C1 `StatusLine` + C8 `AsOf` landed; panel-order restructure RECOMMENDED, not built |
 | Slice B UI, token layer (§1) | PARTIAL |
 | Slice B UI, component inventory (§2) | PARTIAL |
 | Slice B UI, API contract (§9) | DONE |
@@ -94,7 +94,7 @@ Source: `STAGE-5-CONFORMANCE-AUDIT-2026-12-01.md` plus the 2026-12-02 batch.
 |---|---|---|---|
 | 1 | Token layer | DONE (static) | the literal/alpha sweep is complete: **0** colour literals remain outside token declarations (verified by grep over `dashboard.css`). 55 `rgba()` and the stray hex were hoisted into `:root` under role names (`--lime-edge`, `--bad-node-edge`, `--scrim`, `--ink-01`…). Safe because those literals sat in *component* rules, so they were already theme-agnostic; theme-specific values such as `--lime-dim` stay per-theme |
 | 2 | Component inventory | PARTIAL — inventory complete, conformance not | `COMPONENT-INVENTORY-2026-12-02.md` replaces "incomplete inventory". It finds C1 `StatusLine` and C13 `ThemeToggle` unbuilt, 8 more components short a named state, and 14 spec/code disagreements. §2 cannot close on an inventory alone |
-| 3 | Home layout | PARTIAL, decision made | dimensions landed: 1180px page, 232px rail (the audit's "236" is wrong — the spec's diagram and prose both say 232), 24px gutter, breaks at 1024/900/640. **C1 `StatusLine` and C8 `AsOf` are built** (`buildStatusLine()`), carrying the five copy shapes in §3 and the §7 unreachable sentence. **Decision 2026-12-02: restructure to the spec's order.** Basis: the code comment cited a "spec section 1 order", and §1 is the token layer, so there is no second order to weigh — one spec and one stale comment. The change was additive: Region 1 was added above the stat grid, not substituted for it. **Not built:** the Region 1–4 panel move; whether the stat triad is removed is still the owner's call |
+| 3 | Home layout | PARTIAL, recommendation open | dimensions landed: 1180px page, 232px rail (the audit's "236" is wrong — the spec's diagram and prose both say 232), 24px gutter, breaks at 1024/900/640. **C1 `StatusLine` and C8 `AsOf` are built** (`buildStatusLine()`), carrying the five copy shapes in §3 and the §7 unreachable sentence. **Recommended 2026-12-02, awaiting owner approval: restructure to the spec's order.** Basis: the code comment cited a "spec section 1 order", and §1 is the token layer, so there is no second order to weigh — one spec and one stale comment. The change was additive: Region 1 was added above the stat grid, not substituted for it. **Not built:** the Region 1–4 panel move; whether the stat triad is removed is still the owner's call |
 | 4 | Count-bearing map filter | DONE | — |
 | 5 | Daily column strip | DONE (static) | densification and the left edge match §5.3; per-column accessible names and arrow-key navigation landed in `5150cfe` (one tab stop, Left/Right/Home/End, focused day echoed in a fixed `aria-live` line). Fixes a latent defect: the old column title read a hoisted `total`, so every column announced the last day's count. Four mutation-checked contracts. Still open and tracked in §10: the left-edge truncation contract |
 | 6 | Freshness / Stale | DONE (static) | all panels dated, retention split, C11 built (commit `feat(console): render unreachable panels as unknown, not zero`); no live render |
@@ -219,7 +219,7 @@ live-verified):**
 
 **Build work still open:**
 
-4. **§3 panel-order restructure** [V — decided, not built]. Move Regions 1–4 to
+4. **§3 panel-order restructure** [V — recommended, not built]. Move Regions 1–4 to
    the spec's order. Region 1 is additive today: the sentence and the stat triad
    both render. Whether the triad goes is the owner's call.
 5. **A-A11 completion** [V]. 44px covers `.nav-item` and `.btn` only. Map-filter
