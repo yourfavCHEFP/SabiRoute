@@ -109,12 +109,14 @@ Source: `STAGE-5-CONFORMANCE-AUDIT-2026-12-01.md` plus the 2026-12-02 batch.
 
 | ID | Finding | Severity | Status |
 |---|---|---|---|
-| P1-1 | `#stage` is a polite live region, rebuilt every poll | access-breaking | DONE — `aria-live` is removed at init; the detail strip announces |
-| P1-2 | The rebuild destroys keyboard focus | access-breaking | OPEN — the stage is still rebuilt wholesale every 15s |
+| P1-1 | `#stage` is a polite live region, rebuilt every poll | access-breaking | DONE — `index.html` ships no `aria-live` on `#stage`; the page announcer is `#announcer`, the map's is `#topo-strip`. The old runtime `removeAttribute` was dead code repairing a state that no longer existed, and is removed (`1179b94`) |
+| P1-2 | The rebuild destroys keyboard focus | access-breaking | DONE — live-verified: on `#rail-search`, focus, typed value and selection range all survive a full 15s poll; nav-item focus survives too (`1179b94`) |
 | P2-3 | Light-scheme colour literals; missing tokens | medium | DONE — §1 sweep, plus a `prefers-contrast: more` token block |
-| P2-4 | Lifecycle dialog: focus on destructive action, no trap, no restore | medium | CLASSIFIED ONLY — D-08 says the control is out of scope |
+| P2-4 | Lifecycle dialog: focus on destructive action, no trap, no restore | medium | DONE — the controls are removed outright under the D-08 ruling (`b3cd116`), so the dialog cannot be reached |
 | P2-5 | Chart has no text alternative; colour-only, 2.40:1 / 1.28:1 | medium | DONE — per-column names and arrow-key echo, `5150cfe` |
-| P2-6 | Topology strip churns on hover | low | OPEN |
+| P2-6 | Topology strip churns on hover | low | DONE — live-verified: 0 childList mutations hovering within one node, 4 when the route actually changes |
+| P2-7 | Hub labels on the near-black `--ink-02` disc followed theme text tokens | medium | DONE — light mode measured 2.6:1 ("SABIROUTE") and 3.8:1 ("14 routes"); new scheme-invariant `--on-ink-*` pair (`1179b94`) |
+| P2-8 | Active rail row's lime wash dropped its sub-label to 4.35:1 | low | DONE — dark, at 420px, where the rail is the only navigation (`1179b94`) |
 
 ---
 
@@ -195,58 +197,81 @@ returns **1609 passed, 15 skipped, exit 0** [V]. The 15 skips are the
 `SABIROUTE_TEST_REDIS_URL` / `SABIROUTE_TEST_PG_URL` environment gates, none a
 contract skip.
 
-No authenticated render of the console has ever been captured against a live
-gateway [U]. Every conformance verdict above is static reading plus headless
-`TestClient` assertions — [V] for the server, not for the page as an operator
-sees it. The accessibility work is being verified by keyboard and
-accessibility-tree evidence, still not by a real screen reader.
+An authenticated render of the console **has now been captured against a live
+gateway**, closing the standing [U] in this section [V, `1179b94`]. The stack
+was LiteLLM on :4000, SabiRoute on :8010 and the header-injecting proxy on
+:8011, driven headless at 1440x1200 and 420x900 in both colour schemes; the
+renders are in `artifacts/dashboard-expansion/live-render/`.
+
+What that render settled, and how it was measured:
+
+- **A-A5, contrast in light and dark independently** [V]. Every text node was
+  measured — foreground from the specified paint (computed `color`, and computed
+  `fill` for SVG text, per SVG) against the background sampled from the same
+  page with all text made transparent, so gradients and the lime wash are
+  painted exactly as they sit behind the glyphs. Result: 122 nodes at 1440x1200
+  and 43 at 420x900, **0 below AA in either scheme, before and after the two
+  fixes**. Note the two earlier readings were instrument faults, not findings:
+  deriving foreground from `color` for SVG text produced a phantom 1.1:1, and
+  sampling glyph *pixels* under-reads small antialiased text, which is what
+  produced the phantom 4.02:1 in the QA report.
+- **P1-2 focus retention** [V] and **P2-6 hover churn** [V]: see §5.
+- **P3 reduced-motion** [V]. Under `prefers-reduced-motion: reduce`, zero
+  animations are running anywhere in the document.
+
+Still unverified: **a real screen-reader pass**. Keyboard, focus and DOM
+evidence is not NVDA or VoiceOver, and nothing here substitutes for it.
 
 ---
 
 ## 10. What remains for Phase 15
+
+### Closed at `1179b94` (was items 1, 3, 6-partial and 11)
+
+- **Live authenticated render** — captured; see §9.
+- **A-A5 contrast, measured in light and dark independently** — measured, 0
+  nodes below AA at two widths in both schemes; two real defects found and
+  fixed (§5 P2-7, P2-8). This closes the "never has been" clause, not the rest
+  of item 5.
+- **D-08 lifecycle ruling** — ruled and executed; the controls are removed
+  (`b3cd116`), so P2-4 is unreachable rather than merely out of scope.
+- **P1-2 focus destroyed on every poll** — live-verified as fixed.
+
+### Still open
 
 Ordered by what unblocks the most, not by section number.
 
 **Blocking the word "Complete" (CLAUDE.md §11: implemented + tested +
 live-verified):**
 
-1. **A live authenticated render** [U]. Nothing here has been captured against a
-   real gateway. More static work cannot close this.
-2. **A real screen-reader pass** [U]. Keyboard and a11y-tree evidence is not
-   NVDA or VoiceOver.
-3. **D-08 lifecycle ruling** [V]. Owner decision; blocks
-   `qitem-s5-a11y-build-20261202`.
+1. **A real screen-reader pass**. Keyboard, focus and DOM evidence is not NVDA
+   or VoiceOver. Nothing in this file substitutes for it.
 
 **Build work still open:**
 
-4. **Stat-triad removal** [V — owner's call]. §3 argues for the sentence
+2. **Stat-triad removal** [V — owner's call]. §3 argues for the sentence
    instead of a triad, and the triad now sits below Region 4 rather than in the
    reading path. Nothing is deleted; the call is whether it should go.
-5. **A-A11 completion** [V]. 44px covers `.nav-item` and `.btn` only. Map-filter
+3. **A-A11 completion** [V]. 44px covers `.nav-item` and `.btn` only. Map-filter
    radios, usage-window controls and row actions are uncovered, and a static
    test cannot prove an inventory.
-6. **A-A1, A-A2, A-A3, A-A4, A-A5, A-A6, A-A8, A-A13** [U]. Not attempted.
-   A-A5 needs contrast measured in light and dark independently; it never has
-   been.
-7. **A-A12 / A-T1** [V]. Run the A-T1 grep: no `rgba(` or hex outside the three
+4. **A-A1, A-A2, A-A3, A-A4, A-A6, A-A8, A-A13** [U]. Not attempted. (A-A5 is
+   closed above.)
+5. **A-A12 / A-T1** [V]. Run the A-T1 grep: no `rgba(` or hex outside the three
    token scopes. §1's sweep covered colour literals, not a formal A-T1 pass.
-8. **§2 component conformance** [V]. The inventory exists. C1 and C8 are now
+6. **§2 component conformance** [V]. The inventory exists. C1 and C8 are now
    built. C13 `ThemeToggle` is still unbuilt and still undecided — §3's diagram
    gives it no place, and A-A5 would have to be verified in both themes it
    introduces.
-9. **§10 truncation contract** [V]. The left-edge contract is stated; the
+7. **§10 truncation contract** [V]. The left-edge contract is stated; the
    "response says truncated" footer is not decided.
-10. **§10 `serving=healthy` vs `available`** [V]. Owner's call. One predicate
-    with two labels must never disagree. Recommended: `healthy`, because
-    `available` can be true while a deployment is recovering from cooldown.
-11. **P1-2 focus destroyed on every poll** [V]. The stage is still rebuilt
-    wholesale, so a focused control loses focus every 15s. Removing `aria-live`
-    does not fix this.
+8. **§10 `serving=healthy` vs `available`** [V]. Owner's call. One predicate
+   with two labels must never disagree. Recommended: `healthy`, because
+   `available` can be true while a deployment is recovering from cooldown.
 
 **Housekeeping:**
 
-12. `docs/planning/APPROVALS.md` status lines still read `Proposed` and the
-    checkboxes are unchecked. Agents may not edit either.
-13. `console-merge-20261201` is **12 commits ahead of `38dd272` at `2db044b`**
-    [V]; the docs commit recording this sits on top. Nothing is pushed. A push
-    needs fresh owner authorization.
+9. `docs/planning/APPROVALS.md` status lines still read `Proposed` and the
+   checkboxes are unchecked. Agents may not edit either.
+10. `console-merge-20261201` is **14 commits ahead of `38dd272`** [V]; nothing
+    is pushed. A push needs fresh owner authorization.
