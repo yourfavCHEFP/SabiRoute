@@ -891,7 +891,7 @@ td.unknown { color: var(--text-3); }
 
 /* ---------- home section layout ---------- */
 .home-row { display: grid; gap: 16px; margin-top: 16px; }
-.home-row.two { grid-template-columns: 3fr 2fr; } /* 60/40 per spec 1 */
+.home-row.two { grid-template-columns: 2fr 1fr; } /* §3 Region 4: daily strip 2fr, quick start 1fr */
 
 /* STAGE-5 §3: Region 4 restacks to one column below 1024px. Placed after the
    base rule on purpose — a media query adds no specificity, so declaring it

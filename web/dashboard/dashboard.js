@@ -765,17 +765,27 @@
   }
 
   function renderOverview() {
-    // Spec section 1 order: hero/triad, quick start beside recent requests,
-    // then the map (the map is the summary, the table is the detail).
-    // STAGE-5 §3: Region 1 is the sentence, above everything it summarises.
+    // STAGE-5 §3 order, four regions top to bottom:
+    //   1  C1 StatusLine + C8 AsOf      the answer, in one sentence
+    //   2  C2 topology (hero) + C3 filter + C4 detail strip
+    //   3  C6 recent requests, full width: what actually happened
+    //   4  C5 daily strip (2fr) beside C7 quick start (1fr)
+    // 2 and 3 are adjacent on purpose: the only useful move is from the map
+    // to the request list, and three panels between them was the old defect.
     stageEl.appendChild(buildStatusLine());
-    stageEl.appendChild(buildStats());
-    var two = el("div", "home-row two");
-    two.appendChild(buildQuickStart());
-    two.appendChild(buildRecentRequests());
-    stageEl.appendChild(two);
-    stageEl.appendChild(buildUsagePanel());
     stageEl.appendChild(buildTopologyPanel());
+    stageEl.appendChild(buildRecentRequests());
+    var foot = el("div", "home-row two");
+    foot.appendChild(buildUsagePanel());
+    foot.appendChild(buildQuickStart());
+    stageEl.appendChild(foot);
+
+    // Not placed by any of §3's four regions. Kept and rendered, in their
+    // previous relative order, below the reading path rather than interrupting
+    // it. The stat triad is the notable case: §3 argues for the sentence
+    // instead of a triad, but deleting it is a decision this row does not
+    // hold, so it stays and the tension stays recorded in the scorecard.
+    stageEl.appendChild(buildStats());
     stageEl.appendChild(buildDeployCards());
     stageEl.appendChild(buildTopRoutesPanel());
     var split = el("div", "split");

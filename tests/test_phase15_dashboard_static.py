@@ -813,8 +813,8 @@ def test_region_four_stacks_below_1024_in_source_order():
     defect in this change; this contract pins the ordering.
     """
     css = read("dashboard.css")
-    base = css.find(".home-row.two { grid-template-columns: 3fr 2fr; }")
-    assert base != -1, "the Region 4 base rule is missing"
+    base = css.find(".home-row.two { grid-template-columns: 2fr 1fr; }")
+    assert base != -1, "the Region 4 base rule is missing or is not the spec's 2fr / 1fr"
 
     stack = css.find(".home-row.two { grid-template-columns: 1fr; }")
     assert stack != -1, "Region 4 never restacks to one column"
@@ -1035,4 +1035,54 @@ def test_region_one_unreachable_is_one_bare_sentence():
     assert "buildUnreachable()" not in line, (
         "Region 1 still renders the panel body, so the unreachable copy and "
         "Retry are duplicated above the panels"
+    )
+
+
+def test_home_follows_the_spec_region_order():
+    """STAGE-5 §3: Regions 1-4 top to bottom, with the map directly above the
+    request list, and no unnamed panel interrupting them.
+
+    Order is asserted on renderOverview's call sequence: every panel returns
+    the same `section.panel`, so class names cannot tell them apart. §3 names
+    four regions and does not place the stat triad, the deploy cards, top
+    routes, errors, tokens or the pipeline, so those must sit after Region 4
+    rather than between regions.
+    """
+    script = read("dashboard.js")
+    _, overview = _strip_function(script, "renderOverview")
+    assert overview, "renderOverview is missing"
+
+    def at(name):
+        i = overview.find(name + "()")
+        assert i != -1, "renderOverview no longer renders " + name
+        return i
+
+    region1 = at("buildStatusLine")
+    region2 = at("buildTopologyPanel")
+    region3 = at("buildRecentRequests")
+    region4 = at("buildUsagePanel")
+
+    assert region1 < region2, "Region 1 does not precede Region 2"
+    assert region2 < region3, "the map does not precede the request list"
+    assert region3 < region4, "the request list does not precede Region 4"
+
+    between = overview[region2:region3]
+    assert between.count("appendChild(") == 1, (
+        "a panel is inserted between the map and the request list"
+    )
+
+    assert at("buildQuickStart") > region4, "quick start precedes the daily strip"
+
+    for name in (
+        "buildStats",
+        "buildDeployCards",
+        "buildTopRoutesPanel",
+        "buildErrorsPanel",
+        "buildTokensPanel",
+    ):
+        assert at(name) > region4, name + " interrupts the spec's four regions"
+
+    css = read("dashboard.css")
+    assert "grid-template-columns: 2fr 1fr" in css, (
+        "Region 4 is not the spec's 2fr / 1fr split"
     )
