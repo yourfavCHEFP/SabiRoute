@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from ..monitoring.signals_store import InMemoryBackend, SignalsBackend
+
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
@@ -12,7 +14,9 @@ def utc_now() -> datetime:
 @dataclass
 class DeploymentHealth:
     model_name: str
-    healthy: bool = True
+    # None means "never measured". A cold start registers each deployment in
+    # this unobserved state; the console must render it unknown, not healthy.
+    healthy: bool | None = None
     consecutive_failures: int = 0
     total_successes: int = 0
     total_failures: int = 0
@@ -22,7 +26,10 @@ class DeploymentHealth:
     scoring_events: list[tuple[datetime, bool]] = field(default_factory=list, repr=False)
 
     def is_available(self) -> bool:
-        if not self.healthy:
+        # None (never measured) is available: routing must not refuse a
+        # deployment merely because it has not been tried yet. Only an explicit
+        # False (a tripped health gate) can make it unavailable.
+        if self.healthy is False:
             if self.cooldown_until is None:
                 return False
 
@@ -38,6 +45,37 @@ class HealthRegistry:
     failure_threshold: int = 3
     cooldown_seconds: int = 30
     state_scope_id: str = field(default_factory=lambda: str(uuid4()))
+    backend: SignalsBackend = field(
+        default_factory=InMemoryBackend, repr=False, compare=False
+    )
+
+    def __post_init__(self) -> None:
+        # Hydrate observations that survived a restart. Cooldown state
+        # (healthy / consecutive_failures / cooldown_until) is deliberately not
+        # restored: a restart still grants one fresh failure budget, exactly as
+        # it did before signals were persisted.
+        for model_name, events in self.backend.load_health().items():
+            if not events:
+                continue
+            health = self.deployments.setdefault(
+                model_name,
+                DeploymentHealth(model_name=model_name),
+            )
+            health.scoring_events.extend(events)
+            health.scoring_events.sort(key=lambda item: item[0])
+            successes = sum(1 for _, success in events if success)
+            health.total_successes += successes
+            health.total_failures += len(events) - successes
+            success_times = [
+                observed_at for observed_at, success in events if success
+            ]
+            failure_times = [
+                observed_at for observed_at, success in events if not success
+            ]
+            if success_times:
+                health.last_success = max(success_times)
+            if failure_times:
+                health.last_failure = max(failure_times)
 
     def register(self, model_name: str) -> None:
         self.deployments.setdefault(
@@ -57,6 +95,7 @@ class HealthRegistry:
         health.last_success = observed_at
         health.scoring_events.append((observed_at, True))
         health.cooldown_until = None
+        self.backend.append_health(model_name, observed_at, True)
 
     def mark_failure(self, model_name: str) -> None:
         self.register(model_name)
@@ -68,6 +107,7 @@ class HealthRegistry:
         observed_at = utc_now()
         health.last_failure = observed_at
         health.scoring_events.append((observed_at, False))
+        self.backend.append_health(model_name, observed_at, False)
 
         if health.consecutive_failures >= self.failure_threshold:
             health.healthy = False
@@ -81,7 +121,7 @@ class HealthRegistry:
         if not health.is_available():
             return False
 
-        if not health.healthy:
+        if health.healthy is False:
             # Cooldown expired: enter half-open state and grant a fresh
             # failure budget instead of re-tripping on the first error.
             health.healthy = True
@@ -109,9 +149,16 @@ class HealthRegistry:
         )
 
     def snapshot(self) -> dict[str, dict[str, bool | int | datetime | None]]:
-        return {
-            name: {
+        # `observed` is the honesty bit: false means no success or failure has
+        # ever been recorded for this deployment, so `healthy` is None (unknown)
+        # rather than a claim. The console renders unobserved entries as
+        # unknown, never "up".
+        out: dict[str, dict[str, bool | int | datetime | None]] = {}
+        for name, health in self.deployments.items():
+            observed = bool(health.total_successes or health.total_failures)
+            out[name] = {
                 "healthy": health.healthy,
+                "observed": observed,
                 "available": health.is_available(),
                 "consecutive_failures": health.consecutive_failures,
                 "total_successes": health.total_successes,
@@ -120,5 +167,4 @@ class HealthRegistry:
                 "last_failure": health.last_failure,
                 "cooldown_until": health.cooldown_until,
             }
-            for name, health in self.deployments.items()
-        }
+        return out

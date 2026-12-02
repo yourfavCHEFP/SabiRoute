@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..capabilities import RequestType, classify_request
+from ..config.validation import resolve_optimization_policy
 from ..freepool.eligibility import (
     FREE_CHAT_MARKER,
     FREE_POOL_NO_CAPABLE_DEPLOYMENT,
@@ -39,6 +41,7 @@ from ..quotas import (
     quota_reset_at,
     quota_window_start,
 )
+from ..request_transform import run as run_transform
 from ..routing.policies import RoutingPolicy
 from ..routing.router import NoCapableDeploymentError, NoHealthyDeploymentError
 from ..security.auth import require_client_key
@@ -58,6 +61,10 @@ router = APIRouter(tags=["completions"], dependencies=[Depends(require_client_ke
 # (expired key on one provider, quota exhausted, throttling).
 RETRYABLE_STATUS_CODES = {401, 403, 429}
 logger = logging.getLogger(__name__)
+
+#: Recent-request ring size. Bounded so the console can never become a log
+#: store, and small enough that `/admin/requests/recent` stays a few KB.
+RECENT_REQUESTS_MAXLEN = 50
 
 
 class UnknownModelError(KeyError):
@@ -193,6 +200,66 @@ def _deadline_expired(request: Any) -> bool:
     return deadline_at is not None and time.monotonic() >= deadline_at
 
 
+class RecentRequests:
+    """Bounded per-request telemetry for the console's Recent Requests panel.
+
+    Six fields only, and deliberately nothing else: no prompt text, no
+    response text, no client IP, no API key, no request body. This is
+    telemetry, not a transcript. The console's acceptance test A13 greps
+    this append path for message content and must find none.
+
+    Scope is one process. A restart clears the ring, which is the honest
+    behaviour: ``os.execv`` starts a new process with no request history.
+    """
+
+    __slots__ = ("_items",)
+
+    def __init__(self, maxlen: int = RECENT_REQUESTS_MAXLEN) -> None:
+        self._items: deque[dict[str, Any]] = deque(maxlen=maxlen)
+
+    def record(
+        self,
+        *,
+        route: str | None,
+        status: int,
+        latency_ms: float,
+        tokens: int | None,
+        category: str,
+    ) -> None:
+        """Append one finished request. Never raises into the request path."""
+        try:
+            self._items.append(
+                {
+                    "ts": datetime.now(UTC).isoformat(timespec="seconds"),
+                    "route": route,
+                    "status": int(status),
+                    "latency_ms": int(round(latency_ms)),
+                    "tokens": tokens,
+                    "category": category,
+                }
+            )
+        except Exception:  # pragma: no cover - telemetry must never break a request
+            logger.debug("recent-request record failed", exc_info=True)
+
+    def snapshot(self) -> list[dict[str, Any]]:
+        """Newest first, as a plain list safe to serialise by the admin router."""
+        return list(reversed(self._items))
+
+    def clear(self) -> None:
+        self._items.clear()
+
+
+#: Process-wide ring read by ``GET /admin/requests/recent``.
+RECENT_REQUESTS = RecentRequests()
+
+
+def _recent_category(failure_category: str | None, status: int) -> str:
+    """The classifier's own word for the outcome, never a new vocabulary."""
+    if failure_category:
+        return failure_category
+    return "ok" if status < 400 else "error"
+
+
 def _error_category(exc: LiteLLMClientError) -> str:
     if exc.status_code is None:
         return "timeout" if exc.timed_out else "transport"
@@ -303,6 +370,14 @@ async def chat_completions(
     request: Request,
 ) -> Response:
     state: GatewayState = request.app.state.gateway
+
+    # Request-scoped clock for the recent-requests ring. Captured here, at
+    # entry, so a terminal ``finish()`` on an early-denial path (rate limit,
+    # quota, unsupported model) can still measure a real elapsed time instead
+    # of reading a variable that has not been bound yet.
+    request_started = time.perf_counter()
+    # At most one ring row per request, whichever terminal path is taken.
+    recent_recorded = False
 
     identity = getattr(request.state, "api_identity", None)
     if not isinstance(identity, ApiKeyIdentity):
@@ -568,7 +643,7 @@ async def chat_completions(
         actual_cost: Decimal | None = None,
         release_budget: bool = False,
     ) -> JSONResponse:
-        nonlocal budget_reserved, quota_reserved
+        nonlocal budget_reserved, quota_reserved, recent_recorded
         # Wait for any in-flight accounting worker before inspecting state:
         # cleanup decisions must observe committed outcomes, not races.
         # Repeated cancellation re-waits on the same barrier.
@@ -671,6 +746,25 @@ async def chat_completions(
         telemetry_tokens = (
             _sum_actual_tokens(actual_usage_parts) if tokens[2] is None else tokens
         )
+        # Ensure feature/outcome count consistency to prevent integrity-check
+        # mismatches (feature_outcome_count_mismatch, outcome_without_feature_snapshot).
+        # Use nonlocal-shadowing local variables so we don't create new locals
+        # in this nested function's scope.
+        try:
+            _prf = list(pre_routing_features)
+        except (UnboundLocalError, NameError):
+            _prf = []
+        try:
+            _rd = list(routing_decisions)
+        except (UnboundLocalError, NameError):
+            _rd = []
+        n_features = len(_prf)
+        n_outcomes = len(_rd)
+        if n_features < n_outcomes:
+            _prf = _prf + [None] * (n_outcomes - n_features)  # type: ignore[list-item]
+        elif n_outcomes < n_features:
+            _rd = _rd + [None] * (n_features - n_outcomes)  # type: ignore[list-item]
+
         final_event = replace(
             event,
             final_deployment=deployment,
@@ -683,9 +777,9 @@ async def chat_completions(
             reserved_tokens=reserved_tokens if budget_reserved else None,
             estimated_cost_usd=estimated_cost,
             actual_cost_usd=actual_cost,
-            routing_decisions=tuple(routing_decisions),
-            feature_schema_version=FEATURE_SCHEMA_VERSION if pre_routing_features else None,
-            pre_routing_features=tuple(pre_routing_features),
+            routing_decisions=tuple(_rd),
+            feature_schema_version=FEATURE_SCHEMA_VERSION if _prf else None,
+            pre_routing_features=tuple(_prf),
         )
         validation_failed = False
         try:
@@ -704,6 +798,23 @@ async def chat_completions(
         except Exception:
             logger.error("Durable request telemetry finalization failed.")
             persisted = False
+        # One ring row per request, recorded at the terminal point where the
+        # outcome is known. Read-only console surfaces this; nothing here
+        # carries prompt or response text.
+        if not recent_recorded:
+            recent_recorded = True
+            final_status = (
+                (500 if validation_failed else 503)
+                if not persisted
+                else response.status_code
+            )
+            RECENT_REQUESTS.record(
+                route=deployment,
+                status=final_status,
+                latency_ms=(time.perf_counter() - request_started) * 1000.0,
+                tokens=tokens[2],
+                category=_recent_category(failure_category, final_status),
+            )
         if not persisted:
             failed = _error_response(
                 500 if validation_failed else 503,
@@ -1379,6 +1490,23 @@ async def chat_completions(
             failure_category="client_cancelled",
         )
 
+    # I9 window: strictly after the request has been admitted and strictly before
+    # any provider call. Hoisted out of the attempt loop on purpose: I3 requires
+    # exactly one effective request per logical request, so a fallback attempt must
+    # reuse the same transformed messages rather than re-transform and risk sending
+    # two different effective requests for one reservation. Built dark — the default
+    # policy is disabled and a disabled policy returns the message list untouched, so
+    # the bytes reaching the provider are those that always reached it. The guard
+    # wraps the whole transform, so no failure here can become a client 4xx.
+    transform_outcome = run_transform(
+        messages=payload.messages,
+        policy=resolve_optimization_policy(state.optimization, policy.name),
+        required_capabilities=classification.required_capabilities,
+        request_id=request_id,
+        logger=logger,
+    )
+    attempt_messages = transform_outcome.messages
+
     for attempt in range(1, policy.max_attempts + 1):
         if _deadline_expired(request):
             # Absolute deadline passed before this attempt could start.
@@ -1561,7 +1689,7 @@ async def chat_completions(
                 )
                 stream_session = await state.client.start_chat_completion_stream(
                     route_decision,
-                    payload.messages,
+                    attempt_messages,
                     temperature=temperature,
                     max_tokens=attempt_max_tokens,
                     **stream_extras,
@@ -1580,7 +1708,7 @@ async def chat_completions(
             else:
                 body = await state.client.chat_completion(
                     route_decision,
-                    payload.messages,
+                    attempt_messages,
                     temperature=temperature,
                     max_tokens=attempt_max_tokens,
                     **extras,

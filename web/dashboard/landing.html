@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SabiRoute — one endpoint, fourteen providers</title>
+<link rel="stylesheet" href="landing.css?v=1">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <span class="brand">SabiRoute</span>
+    <span class="top-note">demo surface · not the live console</span>
+  </header>
+
+  <h1>One endpoint.<br><em>Fourteen</em> providers.</h1>
+  <p class="sub">
+    Every request enters through a single hub, which picks a provider, retries past
+    failures and falls back when a route breaks. This is the Pulse Flow view:
+    continuous streaming trails along each route, ripple rings at the hub, and an
+    arrival ring on the node each route lands on.
+  </p>
+
+  <section class="stage" aria-label="Provider topology, demo surface">
+    <div class="stage-head">
+      <span class="stage-title">Provider topology · 14 routes</span>
+      <span class="fixture" title="This page is a fixed demo. Nothing here is live traffic.">
+        Injected fixtures
+      </span>
+    </div>
+    <div id="topo"></div>
+    <div class="legend">
+      <span class="up"><i></i>up</span>
+      <span class="held"><i></i>held (cooldown)</span>
+      <span class="down"><i></i>down</span>
+      <span class="unknown"><i></i>unknown</span>
+    </div>
+  </section>
+
+  <section class="stats" aria-label="Demo figures, injected">
+    <div class="stat">
+      <div class="stat-k">Routes</div>
+      <div class="stat-v">14</div>
+      <div class="stat-n">providers behind one endpoint</div>
+    </div>
+    <div class="stat">
+      <div class="stat-k">Healthy now</div>
+      <div class="stat-v" id="s-up">—</div>
+      <div class="stat-n">injected, not measured</div>
+    </div>
+    <div class="stat">
+      <div class="stat-k">Fallback depth</div>
+      <div class="stat-v">3</div>
+      <div class="stat-n">tries before a request fails</div>
+    </div>
+    <div class="stat">
+      <div class="stat-k">Route p50</div>
+      <div class="stat-v">—</div>
+      <div class="stat-n">injected, not measured</div>
+    </div>
+  </section>
+
+  <footer>
+    <strong>Demo surface.</strong> Every route state on this page is an injected
+    fixture written into the markup, so the motion can be judged without a running
+    gateway. The live console at <strong>/admin/dashboard/</strong> shows real
+    traffic, where a route's packets stop when its traffic stops.
+  </footer>
+</div>
+<script src="landing.js?v=1" defer></script>
+</body>
+</html>
