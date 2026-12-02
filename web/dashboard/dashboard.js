@@ -617,7 +617,51 @@
     else { renderTokens(); }
 
     stageEl.appendChild(buildFoot());
+    applyUnreachable();
     if (keepFocus) { refocusTopoNode(keepFocus); }
+  }
+
+  /* ---------- C11 Unreachable (STAGE-5 §7.3) ----------
+     `unreachable` is not zero and not empty: those are readings, and this is
+     the absence of one. So the body is replaced, not blanked -- the head
+     stays, because it is the only thing on the panel that says which reading
+     is missing. One sentence and one Retry, and the Retry is the ordinary
+     poll: a transient failure gets no second code path to the gateway. */
+  function buildUnreachable() {
+    var box = el("div", "unreachable");
+    box.appendChild(el("p", "unreachable-line",
+      "Can't reach the gateway. This panel is unknown, not zero."));
+    // A rejected credential is not a transient failure. Re-sending the same
+    // request would fail the same way and teach the operator nothing, so the
+    // key prompt owns that case and this panel does not offer a retry.
+    if (!state.keyRejected) {
+      var retry = el("button", "ts-btn", "Retry");
+      retry.type = "button";
+      retry.addEventListener("click", function () {
+        retry.disabled = true;
+        retry.textContent = "Retrying...";
+        load();
+      });
+      box.appendChild(retry);
+    }
+    return box;
+  }
+
+  function applyUnreachable() {
+    // Only after a cycle has run. Before the first answer, "nothing has
+    // arrived yet" is not a finding about the gateway, and the first paint
+    // must not accuse it.
+    if (!state.polledOnce) { return; }
+    var panels = stageEl.querySelectorAll('[data-freshness="unreachable"]');
+    for (var i = 0; i < panels.length; i++) {
+      var panel = panels[i];
+      var head = panel.children[0];
+      if (!head || String(head.className).indexOf("panel-head") === -1) { continue; }
+      while (panel.lastChild && panel.lastChild !== head) {
+        panel.removeChild(panel.lastChild);
+      }
+      panel.appendChild(buildUnreachable());
+    }
   }
 
   // C12. Same predicate as the map filter -- one definition, two renderings.
@@ -3115,6 +3159,9 @@
         } else if (!firstErr) { firstErr = item.error; }
       }
       state.data = data;
+      // From here on, an absent reading is a finding about the gateway rather
+      // than the first paint not having asked yet.
+      state.polledOnce = true;
       state.caps = data.caps || null;
       state.error = firstErr;
       state.dailyError = dailyErr;

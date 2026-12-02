@@ -546,3 +546,43 @@ def test_the_detail_strip_is_one_atomic_announcement():
     assert ".node.sel rect { stroke: var(--focus-ring)" in css, (
         "the pinned node is not drawn with the focus ring"
     )
+
+
+def test_an_unreachable_panel_is_unknown_not_zero():
+    """STAGE-5 section 7.3.
+
+    ``unreachable`` is the state where nothing ever arrived. An empty table
+    would be a false zero, which D-08 forbids in the same words it forbids a
+    false unknown. The Retry is the ordinary poll, and a rejected credential
+    gets no Retry at all, because that one cannot succeed.
+    """
+    script = read("dashboard.js")
+    _, box = _strip_function(script, "buildUnreachable")
+    assert box, "buildUnreachable is missing, so section 7.3 is unbuilt"
+    assert "Can't reach the gateway" in box, "the panel does not say it is unreachable"
+    assert "unknown, not zero" in box, (
+        "the panel does not distinguish an absent reading from a zero"
+    )
+    assert "state.keyRejected" in box, (
+        "a rejected credential is offered a Retry that cannot succeed"
+    )
+    assert "load()" in box, "the Retry does not reuse the ordinary poll"
+
+    _, apply_ = _strip_function(script, "applyUnreachable")
+    assert apply_, "applyUnreachable is missing"
+    assert 'data-freshness="unreachable"' in apply_, (
+        "the pass does not find the panels the freshness head marked"
+    )
+    assert "state.polledOnce" in apply_, (
+        "the first paint would accuse the gateway before it has asked"
+    )
+
+    _, stage = _strip_function(script, "renderStage")
+    assert "applyUnreachable()" in stage, (
+        "renderStage never applies the unreachable body"
+    )
+
+    _, loader = _strip_function(script, "load")
+    assert "state.polledOnce = true" in loader, (
+        "load never records that the first cycle ran"
+    )

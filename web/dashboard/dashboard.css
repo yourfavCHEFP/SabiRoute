@@ -410,6 +410,17 @@ html.is-hidden *::after {
 }
 .alert-badge.is-attention { color: var(--bad); border-color: var(--bad); }
 .alert-badge.is-unknown { color: var(--text-3); }
+
+/* C11. Unreachable is not empty: an empty list is a reading, and this is the
+   absence of one. The sentence says which it is; the button is the poll. */
+.unreachable {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 0;
+}
+.unreachable-line { margin: 0; color: var(--text-2); font-size: 12.5px; }
 .live {
   display: inline-flex;
   align-items: center;
