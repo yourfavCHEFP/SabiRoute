@@ -443,7 +443,7 @@ def test_non_stream_cancellation_finalizes_an_interrupted_attempt():
     assert event.routing_decisions[0]["outcome"] == "failure"
     # Cancellation must not poison deployment health: no failure recorded.
     snapshot = state.health.snapshot()
-    assert snapshot["primary"]["healthy"] is True
+    assert snapshot["primary"]["healthy"] is not False
     assert snapshot["primary"]["total_failures"] == 0
 
 
@@ -702,8 +702,8 @@ def test_policy_exhaustion_fails_closed_with_finalized_telemetry():
     snapshot = state.health.snapshot()
     assert snapshot["primary"]["total_failures"] == 1
     assert snapshot["secondary"]["total_failures"] == 1
-    assert snapshot["primary"]["healthy"] is True
-    assert snapshot["secondary"]["healthy"] is True
+    assert snapshot["primary"]["healthy"] is not False
+    assert snapshot["secondary"]["healthy"] is not False
 
     store = state.key_store
     assert isinstance(store, InMemoryApiKeyStore)

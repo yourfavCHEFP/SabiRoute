@@ -14,7 +14,9 @@ def utc_now() -> datetime:
 @dataclass
 class DeploymentHealth:
     model_name: str
-    healthy: bool = True
+    # None means "never measured". A cold start registers each deployment in
+    # this unobserved state; the console must render it unknown, not healthy.
+    healthy: bool | None = None
     consecutive_failures: int = 0
     total_successes: int = 0
     total_failures: int = 0
@@ -24,7 +26,10 @@ class DeploymentHealth:
     scoring_events: list[tuple[datetime, bool]] = field(default_factory=list, repr=False)
 
     def is_available(self) -> bool:
-        if not self.healthy:
+        # None (never measured) is available: routing must not refuse a
+        # deployment merely because it has not been tried yet. Only an explicit
+        # False (a tripped health gate) can make it unavailable.
+        if self.healthy is False:
             if self.cooldown_until is None:
                 return False
 
@@ -116,7 +121,7 @@ class HealthRegistry:
         if not health.is_available():
             return False
 
-        if not health.healthy:
+        if health.healthy is False:
             # Cooldown expired: enter half-open state and grant a fresh
             # failure budget instead of re-tripping on the first error.
             health.healthy = True
@@ -144,9 +149,16 @@ class HealthRegistry:
         )
 
     def snapshot(self) -> dict[str, dict[str, bool | int | datetime | None]]:
-        return {
-            name: {
+        # `observed` is the honesty bit: false means no success or failure has
+        # ever been recorded for this deployment, so `healthy` is None (unknown)
+        # rather than a claim. The console renders unobserved entries as
+        # unknown, never "up".
+        out: dict[str, dict[str, bool | int | datetime | None]] = {}
+        for name, health in self.deployments.items():
+            observed = bool(health.total_successes or health.total_failures)
+            out[name] = {
                 "healthy": health.healthy,
+                "observed": observed,
                 "available": health.is_available(),
                 "consecutive_failures": health.consecutive_failures,
                 "total_successes": health.total_successes,
@@ -155,5 +167,4 @@ class HealthRegistry:
                 "last_failure": health.last_failure,
                 "cooldown_until": health.cooldown_until,
             }
-            for name, health in self.deployments.items()
-        }
+        return out

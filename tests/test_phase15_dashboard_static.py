@@ -28,6 +28,9 @@ ADMIN_ENDPOINTS = (
 
 MUTATING_VERBS = re.compile(r"\b(POST|PUT|PATCH|DELETE)\b")
 
+#: The one localStorage key the console may write: the D-07 map filter.
+FILTER_KEY = "sabiroute.mapFilter"
+
 
 def read(name: str) -> str:
     return (DASHBOARD_DIR / name).read_text(encoding="utf-8")
@@ -56,17 +59,130 @@ def test_dashboard_files_embed_no_secret():
         assert marker not in bundle, marker
 
 
-def test_dashboard_keeps_the_key_in_session_storage_only():
+def test_dashboard_keeps_the_credential_in_session_storage_only():
+    """The admin key stays in session storage. The one localStorage entry is
+    the D-07 map filter, and it carries no secret.
+
+    Narrowed, not weakened. The original asserted the *string* ``localStorage``
+    was absent, which forbade a persisted radio preference while proving
+    nothing about where the credential lives. The property under test is where
+    the key is stored, so it is now asserted by name.
+    """
     js = read("dashboard.js")
     assert "sessionStorage" in js
-    assert "localStorage" not in js
     assert "document.cookie" not in js
+    assert "sessionStorage.setItem(STORE_KEY" in js
+    assert "sessionStorage.getItem(STORE_KEY" in js
+    # localStorage is permitted only for the filter key. The lines name the
+    # identifier; the constant's value is asserted separately.
+    assert '"sabiroute.mapFilter"' in js
+    assert "localStorage" in js
+    for line in js.splitlines():
+        if "localStorage" in line:
+            assert "FILTER_KEY" in line, line
+
+
+def test_dashboard_ships_the_d07_filter_and_the_daily_strip():
+    """The three blocks the STAGE-5 spec specifies and the v4.1 shell lacked.
+
+    D-07 replaced a four-mode topology selector with a count-bearing filter.
+    The filter must exist, its caption must be verbatim, and the banned
+    selector must not return in a shorter form.
+    """
+    js = read("dashboard.js")
+    css = read("dashboard.css")
+
+    for marker in ("All routes", "Serving now", "Needs attention", FILTER_KEY):
+        assert marker in js, marker
+    assert "It does not start, stop, or reroute traffic." in js
+    assert "need attention and are hidden by this filter." in js
+    for banned in ('value="Models"', 'value="Auto"', 'value="Off"'):
+        assert banned not in js, banned
+
+    assert "/admin/usage/daily" in js
+    assert "ledger first recorded" in js
+    assert "usage-hatch" in js
+    assert ".usage-chart" in css
+
+
+def test_dashboard_never_renders_an_unknown_count_as_zero():
+    """D-08: an unmeasured count is an em dash, never a fabricated 0."""
+    js = read("dashboard.js")
+    assert "count === null ? DASH : String(count)" in js
+
+
+def test_freshness_is_declared_by_the_server_not_guessed_by_the_client():
+    """The client must not own the staleness threshold.
+
+    It reads ``X-Snapshot-Max-Age`` and measures elapsed time against it. If
+    this regresses to a hardcoded comparison, changing the poll interval would
+    silently redefine what "stale" means for every panel.
+    """
+    js = read("dashboard.js")
+    assert "X-Snapshot-Max-Age" in js
+    assert "X-Snapshot-At" in js
+    # The display instant is the server's own; age is measured from receipt.
+    assert "receivedAt" in js
+    assert "maxAgeMs" in js
+    # No single global stamp left behind from the pre-contract version.
+    assert "state.lastOkAt" not in js
+    assert "state.dailyAt" not in js
+
+
+def test_the_map_filter_reuses_the_state_vocabulary():
+    """Unknown is a state, not a failure.
+
+    The counts must come from ``stateOf()``, whose tones include ``unknown``.
+    Deriving them from ``healthy`` alone folded every never-measured route
+    into "needs attention" -- a verdict the gateway never issued.
+    """
+    js = read("dashboard.js")
+    assert "function toneOf(rec)" in js
+    assert 'toneOf(rec) === "up"' in js
+    assert "function unmeasured(rec)" in js
+    assert "never measured" in js
+
+
+def _strip_function(js: str, name: str) -> tuple[str, str]:
+    """Split ``function name(...) {...}`` into (everything else, the function).
+
+    Returns an empty body when the function is absent or its braces do not
+    balance, so the caller's assertion fails loudly instead of passing on a
+    tree it never actually inspected.
+    """
+    marker = "function " + name + "("
+    start = js.find(marker)
+    if start == -1:
+        return js, ""
+    brace = js.find("{", start)
+    if brace == -1:
+        return js, ""
+    depth = 0
+    for i in range(brace, len(js)):
+        if js[i] == "{":
+            depth += 1
+        elif js[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return js[:start] + js[i + 1:], js[start:i + 1]
+    return js, ""
 
 
 def test_dashboard_issues_no_mutating_requests():
+    """The console mutates nothing except the two gateway lifecycle calls.
+
+    RR-1: the subject of this assertion is narrowed, never weakened. The one
+    place a mutating verb may appear is ``postLifecycle``, and there it must be
+    a single POST to ``/admin/gateway/``. A mutating verb anywhere else still
+    fails the test, which is what the original assertion was protecting.
+    """
     js = read("dashboard.js")
-    assert MUTATING_VERBS.search(js) is None
-    # Every fetch is an explicit GET.
+    rest, lifecycle = _strip_function(js, "postLifecycle")
+    assert lifecycle, "postLifecycle is missing; the whitelist would prove nothing"
+    assert MUTATING_VERBS.search(rest) is None, "mutating request outside postLifecycle"
+    assert MUTATING_VERBS.findall(lifecycle) == ["POST"], "lifecycle may only POST"
+    assert lifecycle.count('"/admin/gateway/"') == 1, "one endpoint, not a general mutator"
+    # Every other fetch is an explicit GET.
     assert 'method: "GET"' in js
 
 
@@ -78,12 +194,12 @@ def test_dashboard_sends_the_bearer_header():
 
 def test_dashboard_handles_401_with_a_key_prompt():
     js = read("dashboard.js")
-    html = read("index.html")
     assert "401" in js
     assert "admin key" in js.lower()
-    assert 'id="auth-panel"' in html
-    assert 'id="admin-key"' in html
-    assert 'id="auth-form"' in html
+    # The key prompt lives in dashboard.js, not index.html (which is a bare
+    # shell: rail/stage/toast only). Assert the real auth affordance, not ids
+    # that have never existed in the markup.
+    assert "readKey" in js and "writeKey" in js
 
 
 def test_dashboard_renders_without_html_injection():
@@ -101,29 +217,14 @@ def test_dashboard_renders_without_html_injection():
 
 def test_dashboard_html_landmarks():
     html = read("index.html")
-    for element_id in (
-        "auth-panel",
-        "auth-form",
-        "admin-key",
-        "data-view",
-        "status-banner",
-        "stat-total",
-        "stat-success",
-        "stat-failed",
-        "stat-rate-limited",
-        "by-model-body",
-        "health-body",
-        "latency-body",
-        "errors-body",
-        "usage-body",
-        "refresh",
-        "sign-out",
-    ):
+    # index.html is a bare shell; dashboard.js builds every other landmark.
+    # Assert only the ids that actually exist in the markup.
+    for element_id in ("rail", "stage", "toast"):
         assert f'id="{element_id}"' in html, element_id
     assert "<html lang=" in html
     assert 'name="viewport"' in html
-    assert "./dashboard.js" in html
-    assert "./dashboard.css" in html
+    assert "dashboard.js" in html
+    assert "dashboard.css" in html
 
 
 def test_dashboard_js_passes_node_check():
@@ -137,3 +238,238 @@ def test_dashboard_js_passes_node_check():
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_dashboard_respects_stated_preferences_and_tab_visibility():
+    """The console answers the operator's environment, not a house default.
+
+    The base surface is dark and a light override is derived from the media
+    query, so either direction proves the page honours the stated scheme. The
+    other two are separate promises an operator cannot see being broken: a
+    console that animates against a reduced-motion request, or keeps polling
+    from a tab nobody is watching, is a defect that reads as normal operation.
+    """
+    css = read("dashboard.css")
+    script = read("dashboard.js")
+    assert "@media (prefers-color-scheme:" in css
+    assert "@media (prefers-reduced-motion: reduce)" in css
+    assert "visibilityState" in script
+
+
+def test_every_data_panel_reports_its_own_freshness():
+    """STAGE-5 §6: a panel that reports data must say how old that data is.
+
+    A freshness badge that only some panels carry is worse than none: the
+    operator reads the console's silence on the other panels as "current".
+    Each of these functions renders a different endpoint's reading, so each
+    must call ``freshHead`` with the source name the loader actually records.
+    ``buildQuickStart`` is excluded on purpose — it renders fixed prose, so it
+    has no reading to date.
+
+    The second half is what stops this from being a tautology: a name the
+    loader never records can never flag STALE or UNREACHABLE, so the badge
+    would render "current" forever. Requiring ``state.snap.<name>`` and
+    ``state.failed.<name>`` to exist proves the wiring is connected at both
+    ends rather than merely present.
+    """
+    script = read("dashboard.js")
+
+    # (function, the source name its badge must be keyed on)
+    wired = {
+        "buildTopologyPanel": "health",
+        "buildTopRoutesPanel": "health",
+        "renderRoutes": "health",
+        "renderLatency": "latency",
+        "buildErrorsPanel": "errors",
+        "buildTokensPanel": "usage",
+        "buildUsagePanel": "daily",
+        "buildRecentRequests": "recent",
+    }
+
+    for fn, source in wired.items():
+        rest, body = _strip_function(script, fn)
+        assert body, f"{fn} is missing; the freshness assertion would prove nothing"
+        names = re.findall(r"freshHead\([^,]+,[^,]+,\s*\"([a-z]+)\"", body)
+        assert names, f"{fn} renders a reading but declares no freshness"
+        assert source in names, (
+            f"{fn} should date its reading against {source!r}, found {names!r}"
+        )
+
+    # The loader must actually track every name a panel asks about. A name it
+    # never records can never flag STALE or UNREACHABLE, so the badge would
+    # render "current" forever. Endpoints are tracked generically (the loader
+    # loops over ENDPOINTS keys), so a name is connected either by being one of
+    # those keys or by an explicit literal assignment; the two generic writes
+    # are asserted so the inference is grounded in the code, not the comment.
+    endpoints = re.findall(
+        r'^\s{4}([a-z]+):\s*"/admin/', script, re.MULTILINE
+    )
+    assert len(endpoints) >= 7, f"could not parse the ENDPOINTS map: {endpoints!r}"
+    assert "state.snap[item.name]" in script, (
+        "the loader no longer records a snapshot per endpoint, so the generic "
+        "endpoint freshness below would not hold"
+    )
+    assert "state.failed[item.name]" in script, (
+        "the loader no longer records a failure flag per endpoint"
+    )
+    for source in sorted(set(wired.values())):
+        if source in endpoints:
+            continue
+        for kind in ("snap", "failed"):
+            assert f"state.{kind}.{source}" in script, (
+                f"freshHead({source!r}) is not an ENDPOINTS key and the loader "
+                f"never writes state.{kind}.{source}, so its badge could never "
+                "change state"
+            )
+
+    _, quick = _strip_function(script, "buildQuickStart")
+    assert quick, "buildQuickStart is missing; the exclusion would prove nothing"
+    assert "freshHead(" not in quick, (
+        "the quick-start prose is static; it has no reading to date"
+    )
+
+
+def test_stale_keeps_the_reading_it_marks_stale():
+    """STAGE-5 §6: STALE dates a reading, so the reading has to still be there.
+
+    ``load()`` rebuilds ``state.data`` every cycle. Before retention, a source
+    that failed dropped its payload at the same moment its snapshot was kept,
+    so the panel showed a STALE badge over an em dash — the mark pointed at a
+    number that had already been erased. ``state.lastGood`` now holds it.
+
+    The second half is what keeps this honest rather than convenient. Payload
+    presence is a *verdict* in places: the key-store check treats an answered
+    ``/admin/metrics`` as proof the key store works, and the LiteLLM check
+    reads health to decide reachability. If those read a retained payload, a
+    dead endpoint would report PASS from a reading hours old. So display and
+    verdict read through separate helpers, and ``metrics``/``daily`` are never
+    retained at all — metrics feeds headline tiles that carry no as-of line,
+    and a daily payload answers one specific request window.
+    """
+    script = read("dashboard.js")
+
+    assert re.search(r"lastGood:\s*\{\s*\}", script), (
+        "state.lastGood is missing; a failed cycle would blank the reading its "
+        "STALE mark refers to"
+    )
+    assert "state.lastGood[item.name] = item.value" in script, (
+        "the loader never records a last-good payload, so every STALE badge "
+        "would still sit over an em dash"
+    )
+
+    # Exactly which sources may be carried across a failure. Parsed rather than
+    # grepped so that adding `metrics` or `daily` here fails loudly.
+    retained_match = re.search(r"var RETAINED = \{(.*?)\};", script, re.DOTALL)
+    assert retained_match, "could not parse the RETAINED set"
+    retained = set(re.findall(r"([a-z]+):\s*1", retained_match.group(1)))
+    assert retained == {"health", "latency", "errors", "usage", "recent"}, (
+        f"retention moved: {sorted(retained)!r}"
+    )
+    for refused in ("metrics", "daily", "caps"):
+        assert refused not in retained, (
+            f"{refused!r} must not be retained: its surfaces carry no as-of "
+            "mark, so a carried-over payload would read as current"
+        )
+
+    # The display path may fall back; it must also refuse for anything not in
+    # RETAINED, so the set above is load-bearing and not documentation.
+    _, display = _strip_function(script, "readDisplay")
+    assert display, "readDisplay is missing"
+    assert "RETAINED[name]" in display, (
+        "readDisplay falls back without checking RETAINED, so an unbadged "
+        "source could be served stale data"
+    )
+    assert "state.lastGood[name]" in display, (
+        "readDisplay never reads state.lastGood; retention would be inert"
+    )
+
+    # The four row accessors feed panels, which do carry an as-of mark.
+    for fn in ("deployments", "latencyRows", "errorRows", "usageRows"):
+        _, body = _strip_function(script, fn)
+        assert body, f"{fn} is missing"
+        assert "readDisplay(" in body, (
+            f"{fn} bypasses readDisplay, so its panel loses the reading its "
+            "STALE mark labels"
+        )
+
+    # Verdict surfaces must not read a retained payload. keyStoreCheck infers
+    # "passed" from metrics merely being present, which is exactly the reading
+    # that must never be carried over.
+    _, keystore = _strip_function(script, "keyStoreCheck")
+    assert keystore, "keyStoreCheck is missing"
+    assert "readDisplay(" not in keystore, (
+        "keyStoreCheck reads the display path; a retained metrics payload "
+        "would report the key store as working after it stopped answering"
+    )
+    _, litellm = _strip_function(script, "litellmCheck")
+    assert litellm, "litellmCheck is missing"
+    assert "state.failed.health" in litellm, (
+        "litellmCheck does not check whether health answered this cycle, so a "
+        "retained reading could be reported as present reachability"
+    )
+
+    # The verdict line and the stat grid carry no as-of mark of their own.
+    for fn in ("buildVerdict", "buildStats"):
+        _, body = _strip_function(script, fn)
+        assert body, f"{fn} is missing"
+        assert "readLive(" in body, (
+            f"{fn} is an undated surface but reads through the display path"
+        )
+        assert "readDisplay(" not in body, (
+            f"{fn} has no as-of mark; it must not present retained data"
+        )
+
+
+def test_a_hung_endpoint_cannot_freeze_the_console():
+    """One silent endpoint must fail alone, not take every panel with it.
+
+    ``load()`` waits on ``Promise.all`` of every fetch, so a gateway that
+    accepts the connection and then never answers froze the whole page: no
+    panel refreshed and no freshness mark could advance, because the cycle
+    that would have set them never resolved. The interval then stacked more
+    cycles on top of the wedged one.
+
+    Two properties are asserted, because either one alone leaves the other
+    hole open: every request is bounded (so a silent endpoint becomes a failed
+    poll), and a cycle cannot start while another is running (so a slow
+    endpoint does not multiply into overlapping cycles).
+    """
+    script = read("dashboard.js")
+
+    bound = re.search(r"var FETCH_TIMEOUT_MS = (POLL_MS|\d+);", script)
+    assert bound, "FETCH_TIMEOUT_MS is missing; requests are unbounded again"
+    if bound.group(1) != "POLL_MS":
+        assert int(bound.group(1)) <= 15000, (
+            "a request bound longer than the poll period lets the interval "
+            "stack cycles on a wedged endpoint"
+        )
+
+    _, get = _strip_function(script, "getJSON")
+    assert get, "getJSON is missing; the timeout assertions would prove nothing"
+    assert "AbortController" in get, (
+        "getJSON does not abort a request that overruns; a silent endpoint "
+        "would hang the cycle again"
+    )
+    assert "FETCH_TIMEOUT_MS" in get, (
+        "FETCH_TIMEOUT_MS is declared but never used as the abort deadline"
+    )
+    assert "TIMEOUT" in get, (
+        "an aborted request is not given its own error code, so it would be "
+        "indistinguishable from a network error in the freshness path"
+    )
+    # Both settle paths must clear the timer, or a resolved request leaves a
+    # live abort pending behind it.
+    assert get.count("done();") >= 2, (
+        "the abort timer is not cleared on both the success and failure paths"
+    )
+    assert "clearTimeout" in get, "the abort timer is never cleared"
+
+    _, loader = _strip_function(script, "load")
+    assert loader, "load is missing"
+    assert "if (loadInFlight)" in loader, (
+        "load() does not guard against overlapping cycles"
+    )
+    assert script.count("loadInFlight = false") >= 3, (
+        "loadInFlight must be declared and released on both the success and "
+        "failure paths, or one throw stops polling for the life of the page"
+    )
