@@ -708,3 +708,47 @@ def test_the_focused_day_and_the_chart_ring_are_not_colour_only():
         "the focused column uses a literal instead of the focus token"
     )
     assert ".usage-focus" in css, "the echo line has no style"
+
+
+def test_the_home_layout_matches_the_spec_numbers():
+    """STAGE-5 section 3.
+
+    1180px page, 232px sidebar, breaks at 1024/900/640. The 232 matters: the
+    conformance audit's summary said 236, but the spec's diagram and its prose
+    both say 232, and the spec is the authority.
+    """
+    css = read("dashboard.css")
+    assert "max-width: 1180px" in css, "the page grid is not 1180px"
+    assert "--rail-w: 232px" in css, "the sidebar is not the spec's 232px"
+
+    for bp in ("max-width: 1024px", "max-width: 900px", "max-width: 640px"):
+        assert "@media (" + bp + ")" in css, "missing the " + bp + " break"
+
+    # Nothing should pin the rail at an intermediate width any more: the spec
+    # holds 232 down to 900, then collapses outright.
+    assert "--rail-w: 228px" not in css, (
+        "a 1024px rail override reintroduces a width the spec does not have"
+    )
+
+
+def test_region_four_stacks_below_1024_in_source_order():
+    """STAGE-5 section 3.
+
+    A media query adds no specificity, so a stacking rule declared *before* the
+    base rule loses to it on source order and never applies. That was a real
+    defect in this change; this contract pins the ordering.
+    """
+    css = read("dashboard.css")
+    base = css.find(".home-row.two { grid-template-columns: 3fr 2fr; }")
+    assert base != -1, "the Region 4 base rule is missing"
+
+    stack = css.find(".home-row.two { grid-template-columns: 1fr; }")
+    assert stack != -1, "Region 4 never restacks to one column"
+    assert stack > base, (
+        "the stacking rule precedes the base rule, so source order silently "
+        "defeats it below 1024px"
+    )
+
+    # And the stack must be inside a 1024px media block, not global.
+    head = css.rfind("@media (max-width: 1024px)", 0, stack)
+    assert head != -1 and css.find("}", stack) != -1, "the stack is not in a media block"

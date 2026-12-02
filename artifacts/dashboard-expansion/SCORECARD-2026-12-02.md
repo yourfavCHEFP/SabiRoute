@@ -26,7 +26,7 @@ dispatched. Nothing is merged. `main` is untouched.
 |---|---|---|---|---|
 | Dashboard expansion (register 1) | Stages 1–4 | Stage 5 Build | — | — |
 | Planning slices (register 2) | — | — | S0, D1, A, Kit, B | Later (deferred) |
-| Stage-5 UI conformance | §4, §5, §6, §7, §9 | §1, §2, §8, §10 | §3 | — |
+| Stage-5 UI conformance | §1, §4, §5, §6, §7, §9 | §2, §3, §8, §10 | — | — |
 | Accessibility (six findings) | — | build in progress | QA | — |
 
 ---
@@ -92,9 +92,9 @@ Source: `STAGE-5-CONFORMANCE-AUDIT-2026-12-01.md` plus the 2026-12-02 batch.
 
 | § | Area | Verdict | What remains |
 |---|---|---|---|
-| 1 | Token layer | PARTIAL | `--focus-ring`/`--chart-axis`/`--chart-grid` added to both themes and `:focus-visible` wired; the literal/alpha sweep (12 hex, 53 `rgba()`) remains |
-| 2 | Component inventory | PARTIAL | incomplete inventory |
-| 3 | Home layout | PARTIAL | C12 AlertBadge landed and the topbar copy is read-only; 1180/236/60-40 layout and 900/1024/640 breaks remain |
+| 1 | Token layer | DONE (static) | the literal/alpha sweep is complete: **0** colour literals remain outside token declarations (verified by grep over `dashboard.css`). 55 `rgba()` and the stray hex were hoisted into `:root` under role names (`--lime-edge`, `--bad-node-edge`, `--scrim`, `--ink-01`…). Safe because those literals sat in *component* rules, so they were already theme-agnostic; theme-specific values such as `--lime-dim` stay per-theme |
+| 2 | Component inventory | PARTIAL — inventory complete, conformance not | `COMPONENT-INVENTORY-2026-12-02.md` replaces "incomplete inventory". It finds C1 `StatusLine` and C13 `ThemeToggle` unbuilt, 8 more components short a named state, and 14 spec/code disagreements. §2 cannot close on an inventory alone |
+| 3 | Home layout | PARTIAL | dimensions landed: 1180px page, 232px rail (the audit's "236" is wrong — the spec's diagram and prose both say 232), 24px gutter, breaks at 1024/900/640, Region 4 restacks below 1024 (corrected a source-order bug where the media rule preceded the base rule). **Open: the spec's Region 1–4 panel order.** The code cites a stale "spec section 1 order", and §3 would move every panel plus replace the stat triad with a C1 sentence — a design change that needs a decision, not a guess |
 | 4 | Count-bearing map filter | DONE | — |
 | 5 | Daily column strip | DONE (static) | densification and the left edge match §5.3; per-column accessible names and arrow-key navigation landed in `5150cfe` (one tab stop, Left/Right/Home/End, focused day echoed in a fixed `aria-live` line). Fixes a latent defect: the old column title read a hoisted `total`, so every column announced the last day's count. Four mutation-checked contracts. Still open and tracked in §10: the left-edge truncation contract |
 | 6 | Freshness / Stale | DONE (static) | all panels dated, retention split, C11 built (commit `feat(console): render unreachable panels as unknown, not zero`); no live render |
