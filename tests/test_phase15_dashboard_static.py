@@ -519,3 +519,30 @@ def test_the_token_layer_has_the_three_missing_tokens():
         "focus-visible does not use the focus-ring token, so the outline can "
         "drift to a hue that fails 3:1 against its surface"
     )
+
+
+def test_the_detail_strip_is_one_atomic_announcement():
+    """STAGE-5 section 7.1 and section 8 A-A7.
+
+    One polite region per map, and it is atomic: a screen reader must hear the
+    whole line ("sabiroute-openai, up, 620 ms"), never the fragment that moved.
+    """
+    script = read("dashboard.js")
+    _, strip = _strip_function(script, "buildTopoStrip")
+    assert strip, "buildTopoStrip is missing"
+    assert 'setAttribute("aria-live", "polite")' in strip, (
+        "the strip is not a polite live region"
+    )
+    assert 'setAttribute("aria-atomic", "true")' in strip, (
+        "without aria-atomic a screen reader announces only the changed fragment"
+    )
+    assert '"PINNED"' in script, "the selection caption is not the spec's PINNED"
+    assert '"SELECTED"' not in script, (
+        "the old SELECTED caption still exists beside PINNED, so a pinned node "
+        "can carry two names for one state"
+    )
+
+    css = read("dashboard.css")
+    assert ".node.sel rect { stroke: var(--focus-ring)" in css, (
+        "the pinned node is not drawn with the focus ring"
+    )

@@ -1647,7 +1647,7 @@
         "class": "pin-cap", x: p.x.toFixed(1),
         y: (p.y + (p.y > TOPO.cy ? 54 : -30)).toFixed(1)
       });
-      cap.textContent = "SELECTED";
+      cap.textContent = "PINNED";
       g.appendChild(cap);
     }
 
@@ -1686,6 +1686,10 @@
     var strip = el("div", "topo-strip");
     strip.id = "topo-strip";
     strip.setAttribute("aria-live", "polite");
+    // STAGE-5 §7.1 and §8 A-A7: exactly one polite region per map, and it is
+    // atomic. Without this a screen reader announces only the fragment that
+    // changed ("620 ms"), which is not a sentence.
+    strip.setAttribute("aria-atomic", "true");
     renderIntoStrip(strip, routes);
     return strip;
   }
@@ -1706,7 +1710,7 @@
     if (!name || !rec) {
       strip.appendChild(el("div", "ts-idle",
         routes.length
-          ? "Focus or select a route to read its detail here."
+          ? "No route selected. Tab into the map, or click a node."
           : "No deployments are reporting."));
       return;
     }
