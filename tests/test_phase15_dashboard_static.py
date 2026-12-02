@@ -169,21 +169,22 @@ def _strip_function(js: str, name: str) -> tuple[str, str]:
 
 
 def test_dashboard_issues_no_mutating_requests():
-    """The console mutates nothing except the two gateway lifecycle calls.
+    """The console mutates nothing at all.
 
-    RR-1: the subject of this assertion is narrowed, never weakened. The one
-    place a mutating verb may appear is ``postLifecycle``, and there it must be
-    a single POST to ``/admin/gateway/``. A mutating verb anywhere else still
-    fails the test, which is what the original assertion was protecting.
+    D-08 (owner ruling 2026-12-02): this surface is read-only — no lifecycle
+    buttons, no lifecycle calls. The mutation whitelist this test once carried
+    is gone with the controls, so a mutating verb anywhere, or any remnant of
+    the lifecycle UI, fails the test.
     """
     js = read("dashboard.js")
-    rest, lifecycle = _strip_function(js, "postLifecycle")
-    assert lifecycle, "postLifecycle is missing; the whitelist would prove nothing"
-    assert MUTATING_VERBS.search(rest) is None, "mutating request outside postLifecycle"
-    assert MUTATING_VERBS.findall(lifecycle) == ["POST"], "lifecycle may only POST"
-    assert lifecycle.count('"/admin/gateway/"') == 1, "one endpoint, not a general mutator"
-    # Every other fetch is an explicit GET.
-    assert 'method: "GET"' in js
+    assert MUTATING_VERBS.search(js) is None, (
+        "a mutating request (POST/PUT/DELETE/PATCH) remains in the read-only console"
+    )
+    assert "postLifecycle" not in js, "the lifecycle POST helper still exists"
+    assert '"/admin/gateway/"' not in js, "the lifecycle endpoint is still called"
+    assert "lifecycleButton" not in js, "the lifecycle button helper still exists"
+    assert "Shut down" not in js, "the shutdown control label remains"
+    assert "Restart" not in js, "the restart control label remains"
 
 
 def test_dashboard_sends_the_bearer_header():
@@ -378,7 +379,7 @@ def test_every_data_panel_reports_its_own_freshness():
     endpoints = re.findall(
         r'^\s{4}([a-z]+):\s*"/admin/', script, re.MULTILINE
     )
-    assert len(endpoints) >= 7, f"could not parse the ENDPOINTS map: {endpoints!r}"
+    assert len(endpoints) >= 6, f"could not parse the ENDPOINTS map: {endpoints!r}"
     assert "state.snap[item.name]" in script, (
         "the loader no longer records a snapshot per endpoint, so the generic "
         "endpoint freshness below would not hold"

@@ -2,7 +2,7 @@
    SabiRoute Console - v3
    Vanilla IIFE. No framework, no build step, no external asset.
    DOM is built with createElement/textContent only.
-   Read-only except the two explicit gateway lifecycle calls.
+   Read-only: no mutating calls.
    ============================================================ */
 (function () {
   "use strict";
@@ -43,14 +43,11 @@
     // §3 Region 3: the request list shows the 10 most recent, full width. The
     // server default is 20, so the page asks for the number the spec names
     // rather than inheriting it.
-    recent: "/admin/requests/recent?limit=10",
-    caps: "/admin/gateway/capabilities"
+    recent: "/admin/requests/recent?limit=10"
   };
 
   // Sources whose last good payload is kept so a failed cycle can still show
-  // the reading it marks STALE. The rest must read current or not at all:
-  // `metrics` and `caps` feed surfaces that carry no as-of line or that gate
-  // lifecycle actions, and a retained copy there would read as current.
+  // the reading it marks STALE. The rest must read current or not at all.
   var RETAINED = { health: 1, latency: 1, errors: 1, usage: 1, recent: 1 };
 
   var VIEWS = [
@@ -287,10 +284,6 @@
     data: null,
     error: null,
     keyRejected: false,
-    // {restart, shutdown, reason} from /admin/gateway/capabilities, which
-    // evaluates all three lifecycle gates server-side. null until the first
-    // poll lands, and null again if that call itself failed.
-    caps: null,
     updatedAt: null,
     filter: "",
     // D-07 draw-time filter. Persisted per operator, and never allowed to gate
@@ -336,12 +329,6 @@
     qsModel: "",
     lastReqTs: null,
     reqFresh: false,
-    // Lifecycle reconnect state. A failed reconnect is remembered so the
-    // banner can say so instead of spinning forever.
-    reconnecting: false,
-    reconnectFailed: false,
-    reconnectBanner: "",
-    reconnectUntil: 0,
     // RR-9 resonance bookkeeping. Every surface compares against the number it
     // rendered last poll, so "it moved" is a difference between two real
     // measurements and never an invented animation.
@@ -401,7 +388,7 @@
     mark.appendChild(icon("shield", 18));
     var btext = el("div", "brand-text");
     btext.appendChild(el("div", "brand-name", "SabiRoute"));
-    btext.appendChild(el("div", "brand-ver", "CONSOLE · READ-ONLY EXCEPT LIFECYCLE"));
+    btext.appendChild(el("div", "brand-ver", "CONSOLE · READ-ONLY"));
     brand.appendChild(mark);
     brand.appendChild(btext);
     railEl.appendChild(brand);
@@ -483,45 +470,8 @@
     actions.appendChild(refresh);
     actions.appendChild(forget);
 
-    // Two quiet text buttons, below the live chip, per spec 5.4.
-    actions.appendChild(lifecycleButton("restart", state.caps));
-    actions.appendChild(lifecycleButton("shutdown", state.caps));
-
-    // The reason is rendered, not just put in a title attribute: a disabled
-    // button takes no pointer events, so a tooltip on it is unreachable.
-    if (state.caps && state.caps.reason &&
-        (state.caps.restart === false || state.caps.shutdown === false)) {
-      var why = el("p", "rail-note", state.caps.reason);
-      why.id = "lifecycle-why";
-      actions.appendChild(why);
-    }
-
     foot.appendChild(actions);
     railEl.appendChild(foot);
-  }
-
-  /* One lifecycle button, disabled with a stated reason when the server says
-     the action would be refused. `/admin/gateway/capabilities` evaluates all
-     three gates and returns `reason` naming the caller's own observed source,
-     so a refused operator learns what to add instead of getting a bare 403.
-
-     `caps` is null until the first poll lands, and stays null when that call
-     itself failed. In that case the button stays ENABLED and the server
-     remains the authority: guessing "disabled" would strand an operator whose
-     gate is actually open, which is worse than a 403 they can read. */
-  function lifecycleButton(action, caps) {
-    var btn = el("button", "btn quiet", action === "restart" ? "Restart" : "Shut down");
-    btn.type = "button";
-    if (caps && caps[action] === false) {
-      btn.disabled = true;
-      btn.classList.add("is-gated");
-      // Points at the single reason paragraph renderRail appends after both
-      // buttons, so either control announces the same explanation.
-      btn.setAttribute("aria-describedby", "lifecycle-why");
-    } else {
-      btn.addEventListener("click", function () { confirmLifecycle(action); });
-    }
-    return btn;
   }
 
   function railStat(label, value) {
@@ -614,8 +564,6 @@
     clear(stageEl);
     motionReset();
     stageEl.appendChild(buildTopbar());
-    var banner = buildReconnectBanner();
-    if (banner) { stageEl.appendChild(banner); }
     stageEl.appendChild(buildVerdict());
 
     if (state.view === "overview") { renderOverview(); }
@@ -3130,167 +3078,15 @@
     }
   }
 
-  /* ---------- lifecycle (spec 5) ----------
-     Three server-side gates decide whether this works: admin auth, loopback
-     only, and SABIROUTE_ALLOW_LIFECYCLE=1. The console reads
-     /admin/gateway/capabilities, which evaluates all three server-side, and
-     pre-disables each button the server reports as refused, rendering the
-     server's own reason as visible text (a disabled button takes no pointer
-     events, so a tooltip on it would be unreachable). If capabilities could
-     not be fetched the buttons stay enabled and the gate's 403 is shown
-     verbatim on attempt: the server is always the authority. */
-  var LIFECYCLE_COPY = {
-    restart: {
-      title: "Restart the gateway?",
-      body: "The gateway will stop serving for a few seconds.",
-      confirm: "Restart",
-      banner: "Gateway restarting…"
-    },
-    shutdown: {
-      title: "Shut down the gateway?",
-      body: "The gateway will stop until started again.",
-      confirm: "Shut down",
-      banner: "Gateway shutting down…"
-    }
-  };
-
   function authHeader() {
     var key = readKey();
     return key ? { Authorization: "Bearer " + key } : {};
   }
 
-  function confirmLifecycle(action) {
-    var copy = LIFECYCLE_COPY[action];
-    if (!copy) { return; }
-    var back = el("div", "modal-back");
-    var box = el("div", "modal");
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", "true");
-    box.setAttribute("aria-labelledby", "lifecycle-title");
-
-    var title = el("h3", "modal-title", copy.title);
-    title.id = "lifecycle-title";
-    box.appendChild(title);
-    box.appendChild(el("p", "modal-body", copy.body));
-
-    var row = el("div", "modal-actions");
-    var closed = false;
-    function close() {
-      if (closed) { return; }
-      closed = true;
-      if (back.parentNode) { back.parentNode.removeChild(back); }
-      document.removeEventListener("keydown", onKey);
-    }
-    function onKey(e) { if (e.key === "Escape") { close(); } }
-
-    var cancel = el("button", "btn", "Cancel");
-    cancel.type = "button";
-    cancel.addEventListener("click", close);
-
-    var go = el("button", "btn is-stop", copy.confirm);
-    go.type = "button";
-    go.addEventListener("click", function () { close(); postLifecycle(action); });
-
-    row.appendChild(cancel);
-    row.appendChild(go);
-    box.appendChild(row);
-    back.appendChild(box);
-    back.addEventListener("click", function (e) { if (e.target === back) { close(); } });
-    document.addEventListener("keydown", onKey);
-    document.body.appendChild(back);
-    go.focus();
-  }
-
-  function postLifecycle(action) {
-    fetch("/admin/gateway/" + action, {
-      method: "POST",
-      credentials: "omit",
-      cache: "no-store",
-      headers: authHeader()
-    }).then(function (response) {
-      if (response.status === 403) {
-        return response.json().then(function (body) {
-          toast(body.detail || "Lifecycle is disabled");
-        }, function () { toast("Lifecycle refused (403)"); });
-      }
-      if (!response.ok) {
-        toast("Lifecycle call failed (" + response.status + ")");
-        return;
-      }
-      startReconnect(action);
-    }, function () {
-      toast("Lifecycle call failed: network");
-    });
-  }
-
-  function startReconnect(action) {
-    state.reconnecting = true;
-    state.reconnectFailed = false;
-    state.reconnectBanner = (LIFECYCLE_COPY[action] || {}).banner || "Reconnecting…";
-    state.reconnectUntil = Date.now() + 30000;
-    document.body.classList.add("is-reconnecting");
-    renderStage();
-    pollUntilBack();
-  }
-
-  function stopReconnect(failed) {
-    state.reconnecting = false;
-    state.reconnectFailed = !!failed;
-    document.body.classList.remove("is-reconnecting");
-    renderStage();
-  }
-
-  function pollUntilBack() {
-    if (!state.reconnecting) { return; }
-    fetch(ENDPOINTS.health, {
-      credentials: "omit",
-      cache: "no-store",
-      headers: authHeader()
-    }).then(function (response) {
-      if (response.ok) {
-        stopReconnect(false);
-        load();
-        return;
-      }
-      nextReconnectPoll();
-    }, function () {
-      nextReconnectPoll();
-    });
-  }
-
-  function nextReconnectPoll() {
-    if (Date.now() > state.reconnectUntil) {
-      // A spinner that never resolves is a lie; say it plainly instead.
-      stopReconnect(true);
-      return;
-    }
-    window.setTimeout(pollUntilBack, 1000);
-  }
-
-  function buildReconnectBanner() {
-    if (!state.reconnecting && !state.reconnectFailed) { return null; }
-    var banner = el("div", "banner" + (state.reconnectFailed ? " is-bad" : ""));
-    banner.setAttribute("role", "status");
-    banner.appendChild(el("b", null, state.reconnectFailed
-      ? "Gateway did not come back."
-      : state.reconnectBanner));
-    banner.appendChild(el("span", null, state.reconnectFailed
-      ? " Start it manually."
-      : " Polling /admin/health once a second."));
-    return banner;
-  }
-
   function buildFoot() {
     var foot = el("div", "stage-foot");
     var sentence = el("span");
-    sentence.appendChild(document.createTextNode("Read-only except "));
-    sentence.appendChild(el("b", null, "Restart"));
-    sentence.appendChild(document.createTextNode(" and "));
-    sentence.appendChild(el("b", null, "Shut down"));
-    sentence.appendChild(document.createTextNode(
-      ", which stop the gateway. They are disabled unless "));
-    sentence.appendChild(el("code", null, "SABIROUTE_ALLOW_LIFECYCLE=1"));
-    sentence.appendChild(document.createTextNode("."));
+    sentence.appendChild(document.createTextNode("Read-only."));
     foot.appendChild(sentence);
     foot.appendChild(el("span", null, "SabiRoute decides. LiteLLM executes."));
     return foot;
@@ -3356,7 +3152,6 @@
       // From here on, an absent reading is a finding about the gateway rather
       // than the first paint not having asked yet.
       state.polledOnce = true;
-      state.caps = data.caps || null;
       state.error = firstErr;
       state.dailyError = dailyErr;
       // Freshness is per endpoint: the snapshots and failure flags were set
