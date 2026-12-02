@@ -375,6 +375,11 @@
   var railEl = document.getElementById("rail");
   var stageEl = document.getElementById("stage");
   var toastEl = document.getElementById("toast");
+  // STAGE-5 §8 A-A7: the map's one live region is the fixed detail strip
+  // (#topo-strip). A live #stage re-reads every panel on every poll, so the
+  // whole stage must not announce; only the strip speaks. index.html is out of
+  // this row's edit scope, so neutralise the stage attribute here.
+  if (stageEl) { stageEl.removeAttribute("aria-live"); }
   var toastTimer = null;
 
   function toast(msg) {
@@ -762,6 +767,8 @@
   function renderOverview() {
     // Spec section 1 order: hero/triad, quick start beside recent requests,
     // then the map (the map is the summary, the table is the detail).
+    // STAGE-5 §3: Region 1 is the sentence, above everything it summarises.
+    stageEl.appendChild(buildStatusLine());
     stageEl.appendChild(buildStats());
     var two = el("div", "home-row two");
     two.appendChild(buildQuickStart());
@@ -778,6 +785,110 @@
     var pipe = buildPipelineStrip();
     stageEl.appendChild(pipe);
     spawnPipelineDashes(pipe);
+  }
+
+  /* ---------- C1 StatusLine + C8 AsOf (STAGE-5 §3 Region 1) ----------
+     One sentence, never a triad of numerals: three large numbers make the
+     reader compose the answer, and none of them can say "nothing has
+     happened", which is the most important thing this page must be able to
+     say. Every figure here is server-derived. The configured count is a count
+     of configured aliases, and the word "configured" is part of the sentence
+     so a bare "{n} routes" can never imply that all of them answer. */
+  function configuredCount() {
+    // Only the health payload names the configured deployments. If it has
+    // never answered, the count is unknown -- never zero, and never a
+    // remembered fourteen.
+    return readDisplay("health") ? deployments().length : null;
+  }
+
+  function statusRequests() {
+    // Region 1 reads the persisted ledger only. /admin/usage is in-memory and
+    // must not appear on Home (STAGE-5 §3 source rule).
+    if (!state.data.daily) { return null; }
+    var win = usageWindow();
+    var totals = usageTotals(usageBuckets(state.data.daily), win.drawFrom, win.to);
+    // An answered ledger with no row in the window is a real zero, not an
+    // unknown: the endpoint said it has no requests to report for that window.
+    return totals.requests;
+  }
+
+  function statusSentence() {
+    var configured = configuredCount();
+    var count = configured === null ? DASH : String(configured);
+    var head = count + " configured";
+    var counts = mapCounts(mergedRoutes());
+    if (counts.attention !== null && counts.attention > 0) {
+      // The problem leads: anyone scanning one line must not have to read past
+      // a request count to learn that something is wrong.
+      return String(counts.attention) + " of " + count +
+        " configured routes need attention.";
+    }
+    var n = statusRequests();
+    if (n === null) {
+      // The ledger has not answered, so "no requests" would be a false zero.
+      return head + ". Request count unknown.";
+    }
+    if (n > 0) {
+      return head + ". " + String(n) + " requests in the last " +
+        String(USAGE_WINDOW_DAYS) + " days.";
+    }
+    var verified = mergedRoutes().some(function (rec) { return avgOf(rec) !== null; });
+    if (verified) {
+      return head + ". No requests recorded yet.";
+    }
+    return head + ". No requests recorded yet, and no route has runtime evidence.";
+  }
+
+  function buildStatusLine() {
+    var section = el("section", "statusline");
+    section.setAttribute("aria-label", "Status");
+    var snap = state.snap.health || null;
+    var failed = !!state.failed.health;
+    var fresh = freshnessAt(snap, failed);
+    var sentence;
+    if (!state.polledOnce) {
+      // Nothing has arrived yet. "No requests recorded" would be a claim about
+      // the gateway made before asking it.
+      sentence = (configuredCount() === null ? DASH : String(configuredCount())) +
+        " configured. Waiting for the first reading.";
+    } else if (fresh === "unreachable") {
+      // Sec 7: Region 1 keeps its function as ONE sentence, with no hedging.
+      // It must not borrow the panel body's copy ("This panel is unknown, not
+      // zero") or its Retry control: every panel below already offers one, and
+      // a region sentence that says "this panel" is not a sentence about the
+      // page. The AsOf below still carries the last successful time.
+      sentence = "The gateway is not responding.";
+    } else if (fresh === "stale") {
+      // Stale wraps the last good reading. It never replaces it with a bare
+      // "stale", and it never drops the as-of.
+      sentence = "Last known — " + statusSentence().replace(/\.$/, "") +
+        ", as of " + (snap && snap.asOf ? shortTime(snap.asOf) : DASH) + ".";
+    } else {
+      sentence = statusSentence();
+    }
+    if (sentence) {
+      section.appendChild(el("p", "statusline-sentence", sentence));
+    }
+
+    // C8, from the same snapshot and the same failed flag as the sentence
+    // above, so the two cannot disagree about staleness.
+    var asof = el("span", "as-of");
+    if (snap && snap.asOf) {
+      asof.appendChild(document.createTextNode(fresh === "stale" ? "Last updated " : "As of "));
+      var t = el("time");
+      t.dateTime = snap.asOf;
+      t.textContent = shortTime(snap.asOf);
+      asof.appendChild(t);
+    } else {
+      asof.appendChild(document.createTextNode("As of " + DASH));
+    }
+    section.appendChild(asof);
+
+    // C9: the same always-visible badge the panels carry.
+    var badge = el("span", "stale-badge", "STALE");
+    badge.hidden = fresh !== "stale";
+    section.appendChild(badge);
+    return section;
   }
 
   function buildStats() {
@@ -1360,6 +1471,9 @@
         "data-route": name,
         "aria-label": topoAriaLabel(name, rec, cls)
       });
+      // A-A11: the drawn spine node stays 34px; this transparent 44x44 rect is
+      // the padded hit area so the target meets >=44px without enlarging it.
+      g.appendChild(svgEl("rect", { x: 17, y: y - 22, width: 44, height: 44, rx: 12, fill: "transparent" }));
       g.appendChild(svgEl("rect", { x: 22, y: y - 17, width: 34, height: 34, rx: 9 }));
       var gl = svgEl("text", { x: 39, y: y + 3.5 });
       gl.textContent = glyphOf(name);

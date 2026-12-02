@@ -256,6 +256,80 @@ def test_dashboard_respects_stated_preferences_and_tab_visibility():
     assert "visibilityState" in script
 
 
+def test_a_a9_reduced_transparency_and_more_contrast_solidify_composites():
+    """STAGE-5 §8 A-A9: reduced-transparency and more-contrast make composite
+    fills go solid and raise contrast, but no hue channel disappears.
+
+    The fills are recomposited with color-mix from the same hue tokens, so the
+    tint survives (channel kept) while becoming opaque (solid) instead of the
+    surface showing through. Both preference queries must exist.
+    """
+    css = read("dashboard.css")
+    assert "@media (prefers-reduced-transparency: reduce)" in css
+    assert "@media (prefers-contrast: more)" in css
+    assert "color-mix(in srgb" in css, (
+        "composite fills are not recomposited from existing tokens, so they "
+        "cannot go solid without inventing colour values"
+    )
+    assert re.search(r"color-mix\(in srgb,\s*var\(--(?:lime|amber|bad)\)\s+[1-9]\d*%", css), (
+        "no state hue is carried into an opaque composite (channel dropped)"
+    )
+
+
+def test_a_a10_phone_reflow_keeps_the_spine_and_drops_to_one_column():
+    """STAGE-5 §8 A-A10: at 320px there is no horizontal page scroll, and the
+    map is the spine, not a shrunk ellipse.
+
+    The minmax tracks overflow a ~288px content box at 320px, so the phone
+    reflow query collapses both grids to one column and lets the spine fill the
+    width. The topology already renders as the spine below 900px.
+    """
+    css = read("dashboard.css")
+    script = read("dashboard.js")
+    assert "@media (max-width: 380px)" in css
+    assert "grid-template-columns: 1fr" in css, (
+        "the two-up/card grids are never collapsed, so they overflow at 320px"
+    )
+    assert ".topo-spine { max-width: 100%; }" in css, "the spine is not allowed to fill the width"
+    assert "buildTopoSpine" in script, "the narrow-width topology is not the spine"
+
+
+def test_a_a11_interactive_targets_meet_forty_four_px():
+    """STAGE-5 §8 A-A11, partial: the rail nav rows and `.btn` carry a 44px
+    floor, and the drawn spine node stays 34px while a transparent 44x44 rect
+    pads its hit area.
+
+    Scope note: this pins the selectors the row changed. It does not prove every
+    interactive target meets A-A11; the map filter radios and the usage window
+    controls are uncovered and stay open in the scorecard.
+    """
+    css = read("dashboard.css")
+    script = read("dashboard.js")
+    assert re.search(r"\.nav-item\s*\{[^}]*min-height:\s*44px", css), (
+        "the rail nav rows have no 44px floor"
+    )
+    assert re.search(r"\.btn\s*\{[^}]*min-height:\s*44px", css), (
+        "the buttons have no 44px floor"
+    )
+    assert 'width: 44, height: 44, rx: 12, fill: "transparent"' in script, (
+        "the 34px spine node has no padded 44px hit area"
+    )
+
+
+def test_a_a7_the_map_has_one_live_region_the_detail_strip():
+    """STAGE-5 §8 A-A7: exactly one polite live region per map — the strip.
+
+    index.html ships #stage aria-live=polite; the console removes it at init so
+    the fixed detail strip is the map's only announcer and a poll does not
+    re-read the whole stage.
+    """
+    script = read("dashboard.js")
+    assert 'stageEl.removeAttribute("aria-live")' in script, (
+        "the whole #stage still announces, so the strip is not the one live region"
+    )
+    assert "topo-strip" in script, "the map's detail strip is missing"
+
+
 def test_every_data_panel_reports_its_own_freshness():
     """STAGE-5 §6: a panel that reports data must say how old that data is.
 
@@ -797,3 +871,168 @@ def test_an_empty_ledger_reads_as_empty_not_as_a_failure():
     assert '"Usage is unavailable."' in panel, "the unavailable state lost its copy"
     assert "not valid." in panel, "a 422 window is no longer distinguished"
     assert "payload.empty" in panel, "emptiness is inferred from absence of days"
+
+
+def test_region_one_is_a_sentence_above_the_stat_grid():
+    """STAGE-5 section 3, Region 1.
+
+    The sentence comes first and the numerals second. If the grid renders
+    above the sentence the page leads with a triad of numerals, which section 3
+    rejects in the same words it orders Region 1.
+    """
+    script = read("dashboard.js")
+    _, overview = _strip_function(script, "renderOverview")
+    assert overview, "renderOverview is missing"
+    status_at = overview.find("buildStatusLine()")
+    grid_at = overview.find("buildStats()")
+    assert status_at != -1, "Region 1 never renders, so C1 is unbuilt"
+    assert grid_at != -1, "the stat grid is no longer rendered from the overview"
+    assert status_at < grid_at, "Region 1 renders below the stat grid instead of above it"
+
+
+def test_the_status_sentence_is_one_sentence_saying_configured():
+    """STAGE-5 C1: one sentence, and it never says a bare "routes".
+
+    The configured count is a count of configured aliases. Pairing a bare
+    "{n} routes" with a health colour implies every route answers, so the word
+    "configured" is part of the sentence itself, not a caption elsewhere.
+    """
+    script = read("dashboard.js")
+    _, sentence = _strip_function(script, "statusSentence")
+    assert sentence, "statusSentence is missing, so C1 is unbuilt"
+    assert '" configured"' in sentence, "the sentence never says the word configured"
+    assert '" configured routes need attention."' in sentence, (
+        "the attention sentence drops the word configured"
+    )
+    assert "configured routes need attention" in sentence, (
+        "the attention form is no longer the configured-routes form"
+    )
+
+
+def test_zero_requests_states_the_absence_explicitly():
+    """STAGE-5 C1 Empty and unknown.
+
+    An empty ledger must be said in words, and the version where no route has
+    runtime evidence must be distinguishable from the version where one does.
+    Falling back to a count of zero would be the false zero D-08 forbids.
+    """
+    script = read("dashboard.js")
+    _, sentence = _strip_function(script, "statusSentence")
+    assert sentence, "statusSentence is missing"
+    assert "No requests recorded yet." in sentence, (
+        "the verified empty form lost its explicit copy"
+    )
+    assert "No requests recorded yet, and no route has runtime evidence." in sentence, (
+        "the unverified empty form lost its no-runtime-evidence wording"
+    )
+    assert "avgOf(" in sentence, (
+        "the empty forms are not distinguished by whether a route has evidence"
+    )
+    assert "Request count unknown." in sentence, (
+        "an unanswered ledger would be reported as zero instead of unknown"
+    )
+
+
+def test_attention_routes_lead_the_sentence():
+    """STAGE-5 C1: the problem leads.
+
+    When routes need attention, the sentence opens with that fact. A request
+    count first would make the reader finish the line to discover a fault.
+    """
+    script = read("dashboard.js")
+    _, sentence = _strip_function(script, "statusSentence")
+    assert sentence, "statusSentence is missing"
+    attention_at = sentence.find("counts.attention")
+    requests_at = sentence.find("statusRequests()")
+    assert attention_at != -1, "the sentence never consults the attention count"
+    assert requests_at != -1, "the sentence never consults the request window"
+    assert attention_at < requests_at, (
+        "the request count is computed before the attention check, so a fault "
+        "does not lead the sentence"
+    )
+    assert " of " in sentence and "configured routes need attention." in sentence, (
+        "the attention sentence lost its {n} of {configured} shape"
+    )
+
+
+def test_stale_wraps_the_previous_sentence_instead_of_replacing_it():
+    """STAGE-5 C1 Stale: `Last known — {previous sentence}, as of {time}.`
+
+    Replacing the sentence with a bare "stale" destroys the last good reading;
+    the wrapper must carry it. The as-of time is part of the same sentence.
+    """
+    script = read("dashboard.js")
+    _, line = _strip_function(script, "buildStatusLine")
+    assert line, "buildStatusLine is missing"
+    assert '"Last known — " + statusSentence()' in line, (
+        "stale replaces the sentence instead of wrapping the previous one"
+    )
+    assert '", as of "' in line, "the stale sentence drops its as-of time"
+    assert "shortTime(" in line, "the stale sentence has no rendered time"
+    assert ".replace(/\\.$/, \"\")" in line, (
+        "the wrapper appends a second full stop after the wrapped sentence"
+    )
+
+
+def test_status_line_pairs_its_sentence_with_its_own_as_of():
+    """STAGE-5 C1 + C8: the sentence and the AsOf cannot disagree.
+
+    Both are derived from the same health snapshot and the same failed flag. A
+    sentence computed from one basis and an as-of from another could report a
+    fresh time beside a stale reading.
+    """
+    script = read("dashboard.js")
+    _, line = _strip_function(script, "buildStatusLine")
+    assert line, "buildStatusLine is missing"
+    assert "state.snap.health" in line, "the sentence ignores the health snapshot"
+    assert "!!state.failed.health" in line, (
+        "the sentence ignores the poll-failure flag, so it cannot know it is stale"
+    )
+    assert "freshnessAt(snap, failed)" in line, (
+        "the sentence and the as-of do not share one freshness basis"
+    )
+    assert '"Last updated "' in line, "the stale as-of lost the C8 Last updated wording"
+    assert '"As of " + DASH' in line, "an unfetched as-of would claim a time it never saw"
+    assert "t.dateTime = snap.asOf" in line, "the as-of time is not machine-readable"
+    assert 'el("span", "as-of")' in line, "the sentence is not paired with an AsOf element"
+    assert 'el("p", "statusline-sentence"' in line, (
+        "the region is not one sentence element"
+    )
+
+
+def test_the_status_line_does_not_delete_the_verdict_or_the_stat_grid():
+    """STAGE-5 Region 1 is additive for this row.
+
+    The verdict bar and the stat grid are UI the spec does not order removed.
+    Whether the triad should go is an owner decision, so this row keeps both and
+    reports the tension rather than resolving it in code.
+    """
+    script = read("dashboard.js")
+    _, verdict = _strip_function(script, "buildVerdict")
+    _, stats = _strip_function(script, "buildStats")
+    _, overview = _strip_function(script, "renderOverview")
+    assert verdict, "buildVerdict was deleted, which this row does not authorize"
+    assert stats, "buildStats was deleted, which this row does not authorize"
+    assert "buildStats()" in overview, "the stat grid is no longer rendered"
+    assert "buildStatusLine()" in overview, "Region 1 is not rendered"
+
+
+def test_region_one_unreachable_is_one_bare_sentence():
+    """STAGE-5 §7: under unreachable, Region 1 is `The gateway is not
+    responding.` and nothing more.
+
+    The panel body's copy ("This panel is unknown, not zero") and its Retry
+    control belong to panels. Repeated in Region 1 they make the region talk
+    about a panel that does not exist there, and offer the same control once
+    per panel plus once more above them all.
+    """
+    script = read("dashboard.js")
+    _, line = _strip_function(script, "buildStatusLine")
+    assert line, "buildStatusLine is missing"
+    assert '"The gateway is not responding."' in line, (
+        "Region 1 lost its unreachable sentence"
+    )
+    assert "buildUnreachable()" not in line, (
+        "Region 1 still renders the panel body, so the unreachable copy and "
+        "Retry are duplicated above the panels"
+    )

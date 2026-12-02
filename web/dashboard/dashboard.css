@@ -336,6 +336,7 @@ html.is-hidden *::after {
   grid-template-columns: 18px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
+  min-height: 44px; /* A-A11 target size */
   padding: 7px 8px;
   border-radius: var(--r-sm);
   color: var(--text-2);
@@ -403,6 +404,7 @@ html.is-hidden *::after {
   flex: 1;
   font: inherit;
   font-size: 11.5px;
+  min-height: 44px; /* A-A11 target size */
   padding: 7px 10px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border);
@@ -1222,8 +1224,34 @@ td.unknown { color: var(--text-3); }
   .hub-halo, .hub-echo { animation: none; opacity: 0; }
   .pulse-ghost, .stat-flash, .p95-ring, .ub-hi, .pl-dash { display: none; }
 }
-@media (prefers-reduced-transparency: reduce) {
+/* STAGE-5 §8 A-A9. Under reduced-transparency and more-contrast the composite
+   fills go SOLID and contrast rises, but no hue channel disappears: each
+   translucent fill token is recomposited as an opaque colour-mix of its own
+   hue over the panel, so the same tint reads with nothing showing through.
+   Base token values are untouched; only this preference path changes. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --lime-10: color-mix(in srgb, var(--lime) 10%, var(--panel));
+    --lime-dim: color-mix(in srgb, var(--lime) 12%, var(--panel));
+    --lime-active: color-mix(in srgb, var(--lime) 55%, var(--panel));
+    --amber-tint: color-mix(in srgb, var(--amber) 10%, var(--panel));
+    --amber-fill: color-mix(in srgb, var(--amber) 12%, var(--panel));
+    --amber-fill-soft: color-mix(in srgb, var(--amber) 7%, var(--panel));
+    --bad-tint: color-mix(in srgb, var(--bad) 10%, var(--panel));
+    --bad-fill: color-mix(in srgb, var(--bad) 12%, var(--panel));
+    --bad-fill-soft: color-mix(in srgb, var(--bad) 4.5%, var(--panel));
+    --bad-wash: color-mix(in srgb, var(--bad) 7%, var(--panel));
+    --bad-active: color-mix(in srgb, var(--bad) 40%, var(--panel));
+    --unknown-fill: color-mix(in srgb, var(--text-3) 45%, var(--panel));
+    --track: color-mix(in srgb, var(--text) 6%, var(--canvas));
+    --track-weak: color-mix(in srgb, var(--text) 5%, var(--canvas));
+    --shimmer: color-mix(in srgb, var(--text) 10%, var(--canvas));
+  }
   .qs-snippet { background: var(--panel-2); }
+}
+@media (prefers-contrast: more) {
+  :root { --text-3: var(--text-2); --border: var(--border-control); }
+  .btn, .nav-item { border-color: var(--border-control); }
 }
 
 /* ---------- topology detail pass (design review fixes 1-4) ---------- */
@@ -1329,6 +1357,17 @@ td.unknown { color: var(--text-3); }
    Class names are the mock's except the pipeline, which is namespaced .pl-*:
    the topology owns .node and .dot in this sheet. */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+
+/* STAGE-5 §8 A-A10. Phone reflow: at <=380px the two-up and card grids drop to
+   one column so nothing forces a horizontal scroll at 320px (the minmax(320px)
+   tracks otherwise overflow a ~288px content box). The topology already becomes
+   the vertical spine below 900px (TOPO_NARROW in dashboard.js). */
+@media (max-width: 380px) {
+  .stage { padding: 12px 12px 32px; }
+  .split { grid-template-columns: 1fr; }
+  .grid { grid-template-columns: 1fr; }
+  .topo-spine { max-width: 100%; }
+}
 .card {
   position: relative;
   background: var(--panel);
