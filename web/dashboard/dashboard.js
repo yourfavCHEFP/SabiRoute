@@ -2474,13 +2474,29 @@
     return Math.round((now - first) / 86400000);
   }
 
+  // STAGE-5 §5: every column carries a spoken name, and the chart is a single
+  // tab stop. One sentence per column is built here and used twice — as the
+  // column's accessible name and as the echo line's text — so the two cannot
+  // drift apart the way a hand-written caption would.
+  function usageColName(c) {
+    if (!c.inLedger) { return c.day + ": not yet recording"; }
+    var s = c.b ? (num(c.b.succeeded) || 0) : 0;
+    var f = c.b ? (num(c.b.failed) || 0) : 0;
+    var u = c.b ? (num(c.b.unfinished) || 0) : 0;
+    return c.day + ": " + c.total + " requests, " + s + " succeeded, " + f +
+      " failed, " + u + " unfinished";
+  }
+
   function buildUsageChart(byDay, win, firstDay) {
     var W = 720, H = 150, pad = 6;
     var svg = svgEl("svg", {
       viewBox: "0 0 " + W + " " + H,
       role: "group",
+      tabindex: "0",
       "aria-label": "Requests per day, " + USAGE_WINDOW_DAYS +
-        " days, starting " + win.drawFrom
+        " days, starting " + win.drawFrom +
+        ". Press Left and Right arrows to read each day.",
+      "aria-describedby": "usage-focus-echo"
     });
     svg.setAttribute("class", "usage-chart");
 
@@ -2501,7 +2517,8 @@
       var b = byDay[key] || null;
       var total = b ? (num(b.requests) || 0) : 0;
       if (total > max) { max = total; }
-      cols.push({ day: key, inLedger: !firstDay || key >= firstDay, b: b });
+      cols.push({ day: key, inLedger: !firstDay || key >= firstDay, b: b,
+        total: total });
       cursor.setDate(cursor.getDate() + 1);
     }
 
@@ -2509,14 +2526,20 @@
     var bw = Math.max(3, Math.min(26, slot - 3));
     for (var i = 0; i < cols.length; i++) {
       var c = cols[i], x = pad + i * slot + (slot - bw) / 2;
-      var g = svgEl("g", {});
+      var g = svgEl("g", {
+        "class": "usage-col",
+        id: "usage-col-" + c.day,
+        "data-day": c.day,
+        role: "img",
+        "aria-label": usageColName(c)
+      });
       var title = svgEl("title", {});
       if (!c.inLedger) {
         // Before the ledger existed: a visible gap, never a zero-length
         // column. A zero would claim the gateway was measuring then.
         g.appendChild(svgEl("rect", { x: x, y: pad, width: bw, height: H - pad * 2,
           fill: "none", stroke: "var(--border-soft)", "stroke-dasharray": "2 4" }));
-        title.textContent = c.day + ": not yet recording";
+        title.textContent = usageColName(c);
       } else {
         var s = c.b ? (num(c.b.succeeded) || 0) : 0;
         var f = c.b ? (num(c.b.failed) || 0) : 0;
@@ -2542,13 +2565,57 @@
           g.appendChild(svgEl("rect", { x: x, y: H - pad - 1, width: bw, height: 1,
             fill: "var(--chart-track)" }));
         }
-        title.textContent = c.day + ": " + total + " requests, " + s +
-          " succeeded, " + f + " failed, " + u + " unfinished";
+        title.textContent = usageColName(c);
       }
       g.appendChild(title);
       svg.appendChild(g);
     }
-    return svg;
+
+    // The echo is a fixed line, not a tooltip: it exists in every state so
+    // aria-describedby always resolves, and it is announced on every move.
+    var echo = el("p", "usage-focus");
+    echo.id = "usage-focus-echo";
+    echo.setAttribute("role", "status");
+    echo.setAttribute("aria-live", "polite");
+    echo.setAttribute("aria-atomic", "true");
+
+    var nodes = svg.querySelectorAll(".usage-col");
+    var idx = nodes.length ? nodes.length - 1 : -1;
+
+    function show(n) {
+      if (!nodes.length) { return; }
+      if (idx >= 0 && nodes[idx]) { nodes[idx].classList.remove("is-focused"); }
+      if (n < 0) { n = 0; }
+      if (n > nodes.length - 1) { n = nodes.length - 1; }
+      idx = n;
+      var node = nodes[idx];
+      node.classList.add("is-focused");
+      svg.setAttribute("aria-activedescendant", node.id);
+      echo.textContent = node.getAttribute("aria-label") || "";
+    }
+
+    svg.addEventListener("focus", function () { show(idx); });
+    svg.addEventListener("keydown", function (e) {
+      var k = e.key;
+      if (k !== "ArrowLeft" && k !== "ArrowRight" && k !== "Home" && k !== "End") {
+        return;
+      }
+      // Arrow keys move within the chart, so the page never scrolls sideways
+      // while a keyboard user is reading the columns.
+      e.preventDefault();
+      if (k === "ArrowLeft") { show(idx - 1); }
+      else if (k === "ArrowRight") { show(idx + 1); }
+      else if (k === "Home") { show(0); }
+      else { show(nodes.length - 1); }
+    });
+
+    var block = el("div", "usage-chart-block");
+    block.appendChild(svg);
+    block.appendChild(echo);
+    // Seed the line with the newest day so it never reads as empty before the
+    // chart is focused.
+    show(idx);
+    return block;
   }
 
   function buildUsagePanel() {

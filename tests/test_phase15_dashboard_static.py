@@ -586,3 +586,125 @@ def test_an_unreachable_panel_is_unknown_not_zero():
     assert "state.polledOnce = true" in loader, (
         "load never records that the first cycle ran"
     )
+
+
+def test_the_daily_chart_is_one_tab_stop_with_arrow_key_navigation():
+    """STAGE-5 section 5.
+
+    Fourteen columns must not mean fourteen tab stops. The chart is entered
+    once, Left and Right walk the days, and Home and End jump to the ends.
+    ``preventDefault`` on those keys is part of the contract: without it a
+    horizontal-scroll page moves while a keyboard user is reading columns.
+    """
+    script = read("dashboard.js")
+    _, chart = _strip_function(script, "buildUsageChart")
+    assert chart, "buildUsageChart is missing, so section 5 is unbuilt"
+
+    assert chart.count('tabindex: "0"') == 1, (
+        "the chart must be exactly one tab stop, not one per column"
+    )
+    # Membership alone is not enough: the guard clause names every handled key,
+    # so a chart that lost its movement would still pass a plain "in" check.
+    for move in (
+        'if (k === "ArrowLeft") { show(idx - 1); }',
+        'else if (k === "ArrowRight") { show(idx + 1); }',
+        'else if (k === "Home") { show(0); }',
+        'else { show(nodes.length - 1); }',
+    ):
+        assert move in chart, "the chart does not move between days: " + move
+    assert "preventDefault" in chart, (
+        "arrow keys would scroll the page instead of moving between days"
+    )
+    assert "aria-activedescendant" in chart, (
+        "the focused column is never exposed to assistive technology"
+    )
+
+
+def test_every_chart_column_is_named_by_its_own_figures():
+    """STAGE-5 section 5.
+
+    A column's spoken name and its echo both come from ``usageColName``, so the
+    two cannot drift. The earlier code read a ``total`` that leaked out of the
+    window loop, which made every column announce the last day's count; the
+    contract now pins the reading to the column's own record.
+    """
+    script = read("dashboard.js")
+    _, name = _strip_function(script, "usageColName")
+    assert name, "usageColName is missing"
+    assert "c.total" in name, (
+        "the column name does not use the column's own request count"
+    )
+    for word in ("requests", "succeeded", "failed", "unfinished"):
+        assert word in name, "the column name omits " + word
+    assert "not yet recording" in name, (
+        "a pre-ledger day would read as a measured zero"
+    )
+
+    _, chart = _strip_function(script, "buildUsageChart")
+    assert 'aria-label": usageColName(c)' in chart, (
+        "columns are not given their own accessible name"
+    )
+    assert chart.count("usageColName(c)") >= 2, (
+        "the spoken name and the column title must share one source"
+    )
+
+
+def test_the_focused_day_is_echoed_below_the_chart():
+    """STAGE-5 section 5.
+
+    The echo is a fixed line under the chart, present in every state so that
+    ``aria-describedby`` always resolves, and announced politely on each move.
+    It repeats the focused column's own name rather than restating the figures
+    separately, which is what keeps the two in step.
+    """
+    script = read("dashboard.js")
+    _, chart = _strip_function(script, "buildUsageChart")
+    assert 'aria-describedby": "usage-focus-echo"' in chart, (
+        "the chart does not point at its echo line"
+    )
+    assert 'echo.id = "usage-focus-echo"' in chart, (
+        "the echo line's id does not match the description"
+    )
+    assert 'setAttribute("aria-live", "polite")' in chart, (
+        "the echo is not announced"
+    )
+    assert 'setAttribute("aria-atomic", "true")' in chart, (
+        "a partial announcement could leave a stale figure behind"
+    )
+    assert 'getAttribute("aria-label")' in chart, (
+        "the echo restates the figures instead of reusing the column's name"
+    )
+    assert "block.appendChild(echo)" in chart, (
+        "the echo is not rendered below the chart"
+    )
+
+    _, panel = _strip_function(script, "buildUsagePanel")
+    assert "buildUsageChart(byDay, win, firstDay)" in panel, (
+        "the panel no longer renders the chart block"
+    )
+
+
+def test_the_focused_day_and_the_chart_ring_are_not_colour_only():
+    """STAGE-5 section 5 and section 8.
+
+    Two cues carry focus: the ring on the chart and a stroke on the focused
+    column. Both resolve through ``--focus-ring``, so the light theme gets its
+    own higher-contrast blue rather than a literal tuned for the dark canvas.
+    """
+    css = read("dashboard.css")
+    assert ".usage-chart:focus-visible" in css, (
+        "the chart has no visible focus indicator"
+    )
+    assert "outline: 2px solid var(--focus-ring)" in css, (
+        "the chart ring does not use the theme's focus token"
+    )
+    assert ".usage-col.is-focused rect" in css, (
+        "the focused column is not marked, so only the ring would move"
+    )
+    # The rule itself must resolve through the token; a literal here would pin
+    # one theme's contrast into both.
+    block = css.split(".usage-col.is-focused rect", 1)[1].split("}", 1)[0]
+    assert "var(--focus-ring)" in block, (
+        "the focused column uses a literal instead of the focus token"
+    )
+    assert ".usage-focus" in css, "the echo line has no style"
