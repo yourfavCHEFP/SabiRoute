@@ -40,7 +40,10 @@
     latency: "/admin/latency",
     errors: "/admin/errors",
     usage: "/admin/usage",
-    recent: "/admin/requests/recent",
+    // §3 Region 3: the request list shows the 10 most recent, full width. The
+    // server default is 20, so the page asks for the number the spec names
+    // rather than inheriting it.
+    recent: "/admin/requests/recent?limit=10",
     caps: "/admin/gateway/capabilities"
   };
 

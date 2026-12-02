@@ -1086,3 +1086,7 @@ def test_home_follows_the_spec_region_order():
     assert "grid-template-columns: 2fr 1fr" in css, (
         "Region 4 is not the spec's 2fr / 1fr split"
     )
+
+    assert 'recent: "/admin/requests/recent?limit=10"' in script, (
+        "Region 3 does not request the 10 rows §3 specifies"
+    )
