@@ -247,6 +247,5 @@ live-verified):**
 
 12. `docs/planning/APPROVALS.md` status lines still read `Proposed` and the
     checkboxes are unchecked. Agents may not edit either.
-13. `console-merge-20261201` is **8 commits ahead of `38dd272`**, plus the
-    uncommitted work from this pair of rows. Nothing is pushed [V]. A push needs
-    fresh owner authorization.
+13. `console-merge-20261201` is **10 commits ahead of `38dd272`** [V]. Nothing
+    is pushed. A push needs fresh owner authorization.
