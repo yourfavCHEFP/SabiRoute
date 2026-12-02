@@ -37,6 +37,13 @@
   --chart-unfinished: var(--amber);
   --state-stale-stroke: var(--amber);
 
+  /* STAGE-5 §1.4. Defined per theme rather than aliased to --state-*: the day
+     the chart needs a different failure hue than the map, an alias forces a
+     wrong colour or a second scope. */
+  --chart-axis: #74767F;
+  --chart-grid: #1B1B21;
+  --focus-ring: #8AB4FF;
+
   --font-display: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-data: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
@@ -80,6 +87,10 @@
     --chart-failed: var(--bad);
     --chart-unfinished: var(--amber);
     --state-stale-stroke: var(--amber);
+
+    --chart-axis: #74767F;
+    --chart-grid: #F0F0F3;
+    --focus-ring: #1C4FD8;
   }
 }
 
@@ -95,6 +106,13 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
+}
+
+/* STAGE-5 §8 A-A2. One focus treatment, both themes: the ring is a token, so
+   it cannot drift to a hue that fails 3:1 against the surface it sits on. */
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* film grain, generated inline - no external asset */
@@ -377,6 +395,21 @@ html.is-hidden *::after {
 .page-sub { font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
 
 .topbar-right { display: flex; align-items: center; gap: 8px; }
+
+/* C12. Number plus word: a bare count is a riddle, and "0 need attention" is
+   itself the answer. Hidden when health has never answered this session --
+   a count of unknown state is not a count. */
+.alert-badge {
+  font-family: var(--font-data);
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.alert-badge.is-attention { color: var(--bad); border-color: var(--bad); }
+.alert-badge.is-unknown { color: var(--text-3); }
 .live {
   display: inline-flex;
   align-items: center;

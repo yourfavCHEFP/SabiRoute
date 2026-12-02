@@ -620,15 +620,34 @@
     if (keepFocus) { refocusTopoNode(keepFocus); }
   }
 
+  // C12. Same predicate as the map filter -- one definition, two renderings.
+  // "2 need attention" in the topbar beside "Needs attention (3)" in the
+  // filter is exactly the confusion that control exists to prevent.
+  function buildAlertBadge() {
+    // Unreachable: health has never answered this session. A count of unknown
+    // state is not a count, so the badge is absent rather than invented.
+    if (!readDisplay("health")) { return null; }
+    var counts = mapCounts(mergedRoutes());
+    var n = counts.attention;
+    var badge = el("span", "alert-badge", (n === null ? DASH : String(n)) + " need attention");
+    if (n === null) { badge.classList.add("is-unknown"); }
+    else if (n > 0) { badge.classList.add("is-attention"); }
+    return badge;
+  }
+
   function buildTopbar() {
     var bar = el("div", "topbar");
     var left = el("div");
     var view = VIEWS.filter(function (v) { return v.id === state.view; })[0] || VIEWS[0];
     left.appendChild(el("h1", "page-title", view.title));
-    left.appendChild(el("div", "page-sub", view.sub + " · read-only except the two lifecycle actions"));
+    // D-08 / STAGE-5 §11: the slice is read-only, and the topbar says so. The
+    // old copy advertised lifecycle actions the surface must not carry.
+    left.appendChild(el("div", "page-sub", view.sub + " · read-only"));
     bar.appendChild(left);
 
     var right = el("div", "topbar-right");
+    var alert = buildAlertBadge();
+    if (alert) { right.appendChild(alert); }
     var live = el("div", "live" + (state.error ? " is-stale" : ""));
     live.appendChild(el("span", "dot"));
     live.appendChild(el("span", null, state.error ? "Poll failing" : "Live · 15s poll"));

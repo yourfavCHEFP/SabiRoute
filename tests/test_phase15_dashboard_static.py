@@ -473,3 +473,49 @@ def test_a_hung_endpoint_cannot_freeze_the_console():
         "loadInFlight must be declared and released on both the success and "
         "failure paths, or one throw stops polling for the life of the page"
     )
+
+
+def test_the_topbar_carries_the_attention_count():
+    """C12. One predicate, two renderings.
+
+    The badge and the map filter must never disagree: "2 need attention" in the
+    topbar beside "Needs attention (3)" in the fieldset is the exact confusion
+    the filter exists to prevent, so both are derived from mapCounts().
+    """
+    script = read("dashboard.js")
+    _, badge = _strip_function(script, "buildAlertBadge")
+    assert badge, "buildAlertBadge is missing, so section 3 has no AlertBadge"
+    assert "mapCounts(mergedRoutes())" in badge, (
+        "the badge must count with the same predicate the filter uses"
+    )
+    assert "need attention" in badge, "the badge carries a number but no word"
+    assert '!readDisplay("health")' in badge, (
+        "with health never answered the badge must hide, not print an invented 0"
+    )
+    assert "DASH" in badge, (
+        "an unknown count must render as an em dash, never as a zero"
+    )
+
+    _, bar = _strip_function(script, "buildTopbar")
+    assert "buildAlertBadge()" in bar, "the topbar never renders the badge"
+    # Read the rendered subtitle, not the whole function: a comment may name the
+    # thing the copy must not promise.
+    sub_lines = [ln for ln in bar.splitlines() if "page-sub" in ln]
+    assert sub_lines, "the topbar has no subtitle line"
+    assert "read-only" in sub_lines[0], "the topbar subtitle does not say read-only"
+    assert "lifecycle" not in sub_lines[0], (
+        "the topbar still advertises lifecycle actions on a read-only slice"
+    )
+
+
+def test_the_token_layer_has_the_three_missing_tokens():
+    """STAGE-5 section 1.4. Each token is defined per theme, never aliased."""
+    css = read("dashboard.css")
+    for token in ("--focus-ring", "--chart-axis", "--chart-grid"):
+        assert css.count(token + ":") >= 2, (
+            f"{token} must be defined in both the light and dark token scopes"
+        )
+    assert "outline: 2px solid var(--focus-ring)" in css, (
+        "focus-visible does not use the focus-ring token, so the outline can "
+        "drift to a hue that fails 3:1 against its surface"
+    )
