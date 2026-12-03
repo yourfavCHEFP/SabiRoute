@@ -37,6 +37,85 @@
   --chart-unfinished: var(--amber);
   --state-stale-stroke: var(--amber);
 
+  /* STAGE-5 §1.4. Defined per theme rather than aliased to --state-*: the day
+     the chart needs a different failure hue than the map, an alias forces a
+     wrong colour or a second scope. */
+  --chart-axis: #74767F;
+  --chart-grid: #1B1B21;
+  --focus-ring: #8AB4FF;
+
+  /* STAGE-5 §1.3 alpha sweep. Every value below is the EXACT literal it replaces
+     in a component rule, hoisted here so no colour literal survives outside the
+     theme blocks. Dark and light share one value on purpose: the pre-sweep rules
+     used these same literals in both themes, so keeping the value identical is
+     what makes this a pure refactor with no visual change. --lime-dim above is
+     this family's 0.12 member; the rest are named by the role the literal played
+     (edge / line / spoke / fill / tint) so a reader can map rule->token. If light
+     mode is later composited per §1.3 (own light values), only these lines change. */
+  /* lime */
+  --lime-10: rgba(200, 255, 122, 0.1);
+  --lime-faint: rgba(200, 255, 122, 0.2);
+  --lime-edge: rgba(200, 255, 122, 0.26);
+  --lime-core: rgba(200, 255, 122, 0.28);
+  --lime-node-edge: rgba(200, 255, 122, 0.32);
+  --lime-pulse: rgba(200, 255, 122, 0.35);
+  --lime-pulse-out: rgba(200, 255, 122, 0);
+  --lime-line: rgba(200, 255, 122, 0.4);
+  --lime-spoke: rgba(200, 255, 122, 0.42);
+  --lime-active: rgba(200, 255, 122, 0.55);
+  --lime-node-hover: rgba(200, 255, 122, 0.68);
+  /* amber */
+  --amber-fill-soft: rgba(227, 167, 60, 0.07);
+  --amber-tint: rgba(227, 167, 60, 0.1);
+  --amber-fill: rgba(227, 167, 60, 0.12);
+  --amber-edge: rgba(227, 167, 60, 0.28);
+  --amber-banner-edge: rgba(227, 167, 60, 0.35);
+  --amber-line: rgba(227, 167, 60, 0.4);
+  --amber-node-edge: rgba(227, 167, 60, 0.5);
+  --amber-rate: rgba(227, 167, 60, 0.6);
+  --amber-spoke: rgba(227, 167, 60, 0.62);
+  --amber-node-hover: rgba(227, 167, 60, 0.85);
+  /* bad */
+  --bad-fill-soft: rgba(255, 107, 94, 0.045);
+  --bad-wash: rgba(255, 107, 94, 0.07);
+  --bad-tint: rgba(255, 107, 94, 0.1);
+  --bad-fill: rgba(255, 107, 94, 0.12);
+  --bad-spoke: rgba(255, 107, 94, 0.2);
+  --bad-edge: rgba(255, 107, 94, 0.28);
+  --bad-node-edge: rgba(255, 107, 94, 0.3);
+  --bad-card-edge: rgba(255, 107, 94, 0.34);
+  --bad-line: rgba(255, 107, 94, 0.35);
+  --bad-active: rgba(255, 107, 94, 0.4);
+  --bad-strong: rgba(255, 107, 94, 0.45);
+  /* unknown (unmeasured route) */
+  --unknown-faint: rgba(140, 140, 133, 0.2);
+  --unknown-fill: rgba(140, 140, 133, 0.45);
+  /* overlay / hairline / shimmer */
+  --hairline: rgba(255, 255, 255, 0.045);
+  --track-weak: rgba(255, 255, 255, 0.05);
+  --track: rgba(255, 255, 255, 0.06);
+  --shimmer: rgba(255, 255, 255, 0.1);
+  /* shadow / scrim */
+  --shadow-ambient: rgba(0, 0, 0, 0.42);
+  --shadow-dialog: rgba(0, 0, 0, 0.5);
+  --scrim: rgba(6, 6, 7, 0.72);
+  /* structural near-blacks and greys that were literal in rules */
+  --node-body: #c8d4e4;
+  --ink-01: #0d0d0f;
+  --ink-02: #0c0c0e;
+  --ink-03: #0b0b0d;
+  /* Labels painted on the --ink-* surfaces (today: the topo hub core).
+     Those surfaces stay near-black in BOTH schemes, so their labels must not
+     follow --text-*, which flips to a dark value under light theme: measured
+     live at 2.6:1 and 3.8:1 before this pair existed. The values equal the
+     dark-theme text tokens, so dark mode renders pixel-identically. */
+  --on-ink-2: #A0A09A;
+  --on-ink-3: #82827A;
+  --gray-1: #3a3a40;
+  --gray-2: #2c2c30;
+  --gray-3: #2e2e33;
+  --card-olive: #191a14;
+
   --font-display: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-data: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
@@ -45,42 +124,50 @@
   --r-lg: 16px;
 
   --ease: cubic-bezier(0.32, 0.72, 0, 1);
-  --rail-w: 268px;
+  /* STAGE-5 §3: fixed 232px above 900; the rail collapses to one column at 900. */
+  --rail-w: 232px;
   --grain-alpha: 0.035;
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    --canvas: #FAFAF9;
-    --canvas-2: #F4F4F2;
-    --panel: #FFFFFF;
-    --panel-2: #F7F7F5;
-    --panel-3: #EFEFEC;
-    --row-alt: #F4F4F2;
+/* STAGE-5 §2 C13. One definition, two entry points. The inline bootstrap in
+   index.html resolves the stored choice before the first paint and always
+   writes an explicit `data-theme`, so the stylesheet never has to guess from
+   the OS and the light palette cannot drift out of sync with a second copy of
+   itself. Dark is the `:root` default, so only light needs an override. */
+:root[data-theme="light"] {
+  --canvas: #FAFAF9;
+  --canvas-2: #F4F4F2;
+  --panel: #FFFFFF;
+  --panel-2: #F7F7F5;
+  --panel-3: #EFEFEC;
+  --row-alt: #F4F4F2;
 
-    --text: #121210;
-    --text-2: #55554E;
-    --text-3: #6E6E66;
+  --text: #121210;
+  --text-2: #55554E;
+  --text-3: #6E6E66;
 
-    --lime: #4C7A0B;
-    --lime-muted: #3F6609;
-    --lime-dim: rgba(76, 122, 11, 0.10);
-    --cyan: #0E7C8C;
-    --violet: #6C4FC4;
-    --amber: #8A6100;
-    --bad: #B42318;
+  --lime: #4C7A0B;
+  --lime-muted: #3F6609;
+  --lime-dim: rgba(76, 122, 11, 0.10);
+  --cyan: #0E7C8C;
+  --violet: #6C4FC4;
+  --amber: #8A6100;
+  --bad: #B42318;
 
-    --rule: #E6E6E0;
-    --border: #D8D8D2;
-    --border-soft: #E9E9E3;
-    --grain-alpha: 0.02;
+  --rule: #E6E6E0;
+  --border: #D8D8D2;
+  --border-soft: #E9E9E3;
+  --grain-alpha: 0.02;
 
-    --chart-track: #E4E4DE;
-    --chart-succeeded: var(--lime);
-    --chart-failed: var(--bad);
-    --chart-unfinished: var(--amber);
-    --state-stale-stroke: var(--amber);
-  }
+  --chart-track: #E4E4DE;
+  --chart-succeeded: var(--lime);
+  --chart-failed: var(--bad);
+  --chart-unfinished: var(--amber);
+  --state-stale-stroke: var(--amber);
+
+  --chart-axis: #74767F;
+  --chart-grid: #F0F0F3;
+  --focus-ring: #1C4FD8;
 }
 
 /* ---------- reset ---------- */
@@ -95,6 +182,13 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
+}
+
+/* STAGE-5 §8 A-A2. One focus treatment, both themes: the ring is a token, so
+   it cannot drift to a hue that fails 3:1 against the surface it sits on. */
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* film grain, generated inline - no external asset */
@@ -207,6 +301,7 @@ html.is-hidden *::after {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 44px; /* A-A11 */
   padding: 7px 10px;
   border-radius: var(--r-sm);
   background: var(--panel);
@@ -252,6 +347,7 @@ html.is-hidden *::after {
   grid-template-columns: 18px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
+  min-height: 44px; /* A-A11 target size */
   padding: 7px 8px;
   border-radius: var(--r-sm);
   color: var(--text-2);
@@ -284,6 +380,10 @@ html.is-hidden *::after {
 }
 .nav-item.is-active .ico { color: var(--lime); }
 .nav-item.is-active .nav-item-title { color: var(--text); font-weight: 560; }
+/* STAGE-5 §8: the active row's lime wash lifts its background away from
+   --panel, which left the sub-label at 4.35:1 in dark (measured live at
+   420px, where the rail is the only navigation). --text-2 restores 6.4:1. */
+.nav-item.is-active .nav-item-sub { color: var(--text-2); }
 .nav-count {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
@@ -314,11 +414,55 @@ html.is-hidden *::after {
   font-weight: 560;
   font-variant-numeric: tabular-nums;
 }
+/* ---------- C13 ThemeToggle ----------
+   A radio group, not a cycling button: the current choice is then part of the
+   control's own state, so a screen reader announces which of the three is
+   selected instead of leaving it to be inferred from a label that changes
+   under the pointer. Targets are 44px for A-A11; the ring is the focus token
+   for A-A2. Client-side only, so it stays operable under D-08: it changes this
+   tab's presentation and mutates nothing. */
+.theme-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border: 0;
+  margin: 0 0 10px;
+  padding: 0;
+  min-inline-size: 0;
+}
+.theme-toggle legend {
+  padding: 0 0 6px;
+  font-size: 9px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.theme-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+.theme-opt:hover { border-color: var(--lime); color: var(--text); }
+/* The input is the focus target, so the ring has to be drawn on the label it
+   sits inside — otherwise the ring is a 12px box around an invisible dot. */
+.theme-opt:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.theme-opt:has(input:checked) { border-color: var(--lime); color: var(--text); }
+.theme-opt input { margin: 0; accent-color: var(--lime); }
+
 .rail-actions { display: flex; gap: 8px; margin-top: 2px; }
 .btn {
   flex: 1;
   font: inherit;
   font-size: 11.5px;
+  min-height: 44px; /* A-A11 target size */
   padding: 7px 10px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border);
@@ -328,7 +472,7 @@ html.is-hidden *::after {
   transition: border-color 140ms var(--ease), color 140ms var(--ease), background 140ms var(--ease);
 }
 .btn:hover { border-color: var(--lime); color: var(--text); }
-.btn:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* A lifecycle button refuses its action server-side; render that refusal
    instead of leaving a live button that answers with a bare 403. */
 .btn:disabled, .btn.is-gated {
@@ -348,15 +492,17 @@ html.is-hidden *::after {
   margin: 7px 0 0;
   max-width: 34ch;
   font: 500 10.5px/1.45 var(--mono);
-  color: #e3a73c;
+  color: var(--amber);
 }
 .btn.is-danger:hover { border-color: var(--bad); color: var(--bad); }
 
 /* ---------- stage ---------- */
 .stage {
   min-width: 0;
-  padding: 22px 30px 60px;
-  max-width: 1480px;
+  padding: 22px 24px 60px;
+  /* STAGE-5 §3: single column, max-width 1180px, padding 0 24px (16px below
+     640, see the media block). Vertical rhythm is unchanged. */
+  max-width: 1180px;
 }
 
 .topbar {
@@ -377,6 +523,32 @@ html.is-hidden *::after {
 .page-sub { font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
 
 .topbar-right { display: flex; align-items: center; gap: 8px; }
+
+/* C12. Number plus word: a bare count is a riddle, and "0 need attention" is
+   itself the answer. Hidden when health has never answered this session --
+   a count of unknown state is not a count. */
+.alert-badge {
+  font-family: var(--font-data);
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.alert-badge.is-attention { color: var(--bad); border-color: var(--bad); }
+.alert-badge.is-unknown { color: var(--text-3); }
+
+/* C11. Unreachable is not empty: an empty list is a reading, and this is the
+   absence of one. The sentence says which it is; the button is the poll. */
+.unreachable {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 0;
+}
+.unreachable-line { margin: 0; color: var(--text-2); font-size: 12.5px; }
 .live {
   display: inline-flex;
   align-items: center;
@@ -397,9 +569,9 @@ html.is-hidden *::after {
 }
 .live.is-stale .dot { background: var(--amber); animation: none; }
 @keyframes pulse {
-  0%   { box-shadow: 0 0 0 0 rgba(200,255,122,0.35); }
-  70%  { box-shadow: 0 0 0 7px rgba(200,255,122,0); }
-  100% { box-shadow: 0 0 0 0 rgba(200,255,122,0); }
+  0%   { box-shadow: 0 0 0 0 var(--lime-pulse); }
+  70%  { box-shadow: 0 0 0 7px var(--lime-pulse-out); }
+  100% { box-shadow: 0 0 0 0 var(--lime-pulse-out); }
 }
 
 /* ---------- verdict callout ---------- */
@@ -415,17 +587,15 @@ html.is-hidden *::after {
   position: relative;
   overflow: hidden;
 }
-.verdict::after {
-  content: "";
-  position: absolute;
-  left: 0; top: 0; bottom: 0;
-  width: 3px;
-  background: var(--lime);
-}
-.verdict.tone-warn { background: linear-gradient(90deg, rgba(227,167,60,0.10), transparent 55%), var(--panel); }
-.verdict.tone-warn::after { background: var(--amber); }
-.verdict.tone-bad { background: linear-gradient(90deg, rgba(255,107,94,0.10), transparent 55%), var(--panel); }
-.verdict.tone-bad::after { background: var(--bad); }
+/* The verdict used to carry a 3px colour stripe down its left edge. Removed:
+   it was a colour-and-position-only state channel (lime / amber / bad) sitting
+   on top of two channels that already say the same thing — the background tint
+   below and the leading icon — plus the verdict's own sentence, which names the
+   condition in words ("Admin endpoint unreachable", "4 failures since start").
+   STAGE-5 §8 A-A13 is explicit that state must not live in colour or position
+   alone, so the stripe was redundant at best and a look-alike signal at worst. */
+.verdict.tone-warn { background: linear-gradient(90deg, var(--amber-tint), transparent 55%), var(--panel); }
+.verdict.tone-bad { background: linear-gradient(90deg, var(--bad-tint), transparent 55%), var(--panel); }
 
 .verdict-ico {
   width: 30px; height: 30px;
@@ -459,58 +629,6 @@ html.is-hidden *::after {
   background: var(--rule);
   display: inline-block;
 }
-
-/* ---------- stat grid ---------- */
-.stat-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
-  gap: 10px;
-  margin-bottom: 18px;
-}
-.stat {
-  padding: 13px 15px;
-  border-radius: var(--r-md);
-  background: var(--panel);
-  border: 1px solid var(--border);
-  position: relative;
-  overflow: hidden;
-  transition: border-color 160ms var(--ease), transform 160ms var(--ease);
-}
-.stat:hover { border-color: var(--border); transform: translateY(-1px); }
-.stat-head {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 9px;
-}
-.stat-ico { color: var(--text-3); display: grid; place-items: center; }
-.stat-label {
-  font-size: 9.5px;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
-  color: var(--text-3);
-}
-.stat-value {
-  font-size: 25px;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
-  color: var(--text);
-}
-.stat-value.is-unknown { color: var(--text-3); }
-/* RR-9 item 3: the >10% change tint. A child overlay whose OPACITY animates -
-   the card itself never transitions background-color, so the surface stays
-   inside the transform/opacity constraint while reading as a background
-   flash. */
-.stat-flash {
-  position: absolute; inset: 0;
-  background: var(--lime); opacity: 0;
-  pointer-events: none;
-}
-.stat-note { font-size: 10px; color: var(--text-3); margin-top: 6px; }
-.stat.is-lime .stat-ico { color: var(--lime); }
-.stat.is-bad .stat-ico { color: var(--bad); }
-.stat.is-amber .stat-ico { color: var(--amber); }
 
 /* ---------- panels ---------- */
 .panel {
@@ -574,10 +692,10 @@ html.is-hidden *::after {
   pointer-events: none;
   mix-blend-mode: screen;
 }
-@media (prefers-color-scheme: light) {
-  .topology { background: radial-gradient(ellipse 60% 70% at 50% 45%, #FFFFFF, transparent 72%), var(--canvas-2); }
-  .topology canvas.ambient { opacity: 0.16; mix-blend-mode: multiply; }
+:root[data-theme="light"] .topology {
+  background: radial-gradient(ellipse 60% 70% at 50% 45%, var(--panel), transparent 72%), var(--canvas-2);
 }
+:root[data-theme="light"] .topology canvas.ambient { opacity: 0.16; mix-blend-mode: multiply; }
 .topology-empty {
   position: absolute;
   inset: 0;
@@ -634,7 +752,7 @@ td.num { position: relative; }
    break the transform-only constraint. */
 .lbar {
   display: block; height: 3px; margin-top: 4px;
-  border-radius: 2px; background: rgba(255, 255, 255, 0.06);
+  border-radius: 2px; background: var(--track);
   overflow: hidden;
 }
 .lbar-fill {
@@ -652,7 +770,7 @@ td.num { position: relative; }
 /* RR-9 item 6: stacked prompt/completion bar under the token total. */
 .ubar {
   position: relative; display: block; height: 3px; margin-top: 4px;
-  background: rgba(255, 255, 255, 0.05); border-radius: 2px;
+  background: var(--track-weak); border-radius: 2px;
   overflow: hidden;
   transform-origin: left center;
 }
@@ -680,13 +798,13 @@ td.unknown { color: var(--text-3); }
   color: var(--text-2);
 }
 .badge .bd { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.badge.up { color: var(--lime); border-color: rgba(200,255,122,0.26); background: var(--lime-dim); }
-.badge.warn { color: var(--amber); border-color: rgba(227,167,60,0.28); background: rgba(227,167,60,0.10); }
-.badge.bad { color: var(--bad); border-color: rgba(255,107,94,0.28); background: rgba(255,107,94,0.10); }
+.badge.up { color: var(--lime); border-color: var(--lime-edge); background: var(--lime-dim); }
+.badge.warn { color: var(--amber); border-color: var(--amber-edge); background: var(--amber-tint); }
+.badge.bad { color: var(--bad); border-color: var(--bad-edge); background: var(--bad-tint); }
 .badge.unknown { color: var(--text-3); }
 /* RR-9 item 7: an error class uses the same badge vocabulary as a route
    state rather than a second chip design. */
-.badge.err { color: var(--bad); border-color: rgba(255, 107, 94, 0.28); background: rgba(255, 107, 94, 0.10); }
+.badge.err { color: var(--bad); border-color: var(--bad-edge); background: var(--bad-tint); }
 
 /* ---------- two-up ---------- */
 .split {
@@ -729,15 +847,15 @@ td.unknown { color: var(--text-3); }
   border: 1px solid var(--border);
   color: var(--text);
   font-size: 12px;
-  box-shadow: 0 12px 32px rgba(0,0,0,0.42);
+  box-shadow: 0 12px 32px var(--shadow-ambient);
 }
 
 /* ---------- responsive ---------- */
-@media (max-width: 1080px) {
-  :root { --rail-w: 228px; }
-  .stage { padding: 18px 18px 48px; }
+@media (max-width: 1024px) {
+  /* §3: the rail stays 232px down to 900; only Region 4 restacks here. */
+  .stage { padding: 18px 24px 48px; }
 }
-@media (max-width: 860px) {
+@media (max-width: 900px) {
   .shell { grid-template-columns: 1fr; }
   .rail {
     position: static;
@@ -749,12 +867,16 @@ td.unknown { color: var(--text-3); }
   .topbar { flex-direction: column; align-items: flex-start; }
   .verdict-line { font-size: 17px; }
 }
+/* STAGE-5 §3: below 640px the stage drops to a 16px gutter (spec: 24px page
+   padding, 16px below 640). The rail has already collapsed to one column at 900. */
+@media (max-width: 640px) {
+  .stage { padding: 16px 16px 40px; }
+}
 
 /* ---------- motion preferences ---------- */
 @media (prefers-reduced-motion: reduce) {
   .edge-glow { animation: none; }
   .live .dot { animation: none; }
-  .stat:hover { transform: none; }
   .topology canvas.ambient { display: none; }
   * { transition-duration: 1ms !important; animation-duration: 1ms !important; }
 }
@@ -772,7 +894,14 @@ td.unknown { color: var(--text-3); }
 
 /* ---------- home section layout ---------- */
 .home-row { display: grid; gap: 16px; margin-top: 16px; }
-.home-row.two { grid-template-columns: 3fr 2fr; } /* 60/40 per spec 1 */
+.home-row.two { grid-template-columns: 2fr 1fr; } /* §3 Region 4: daily strip 2fr, quick start 1fr */
+
+/* STAGE-5 §3: Region 4 restacks to one column below 1024px. Placed after the
+   base rule on purpose — a media query adds no specificity, so declaring it
+   earlier in the file would lose to this rule on source order. */
+@media (max-width: 1024px) {
+  .home-row.two { grid-template-columns: 1fr; }
+}
 
 /* ---------- Obsidian provider topology (spec 2) ---------- */
 .topo-wrap { position: relative; margin-top: 2px; }
@@ -784,15 +913,15 @@ td.unknown { color: var(--text-3); }
    travelling packet below still fires only on a positive delta, which is
    what A14 tests: stop traffic, the packets stop, the breath does not. */
 .spoke.up {
-  stroke: rgba(200, 255, 122, 0.42);
+  stroke: var(--lime-spoke);
   animation: spoke-ambient 4.2s ease-in-out infinite;
 }
 @keyframes spoke-ambient {
   0%, 100% { stroke-opacity: 0.55; }
   50% { stroke-opacity: 1; }
 }
-.spoke.held { stroke: rgba(227, 167, 60, 0.62); stroke-dasharray: 3 3; }
-.spoke.down { stroke: rgba(255, 107, 94, 0.2); }
+.spoke.held { stroke: var(--amber-spoke); stroke-dasharray: 3 3; }
+.spoke.down { stroke: var(--bad-spoke); }
 /* Cold-start atmosphere (declared, companion to RR-9 item 10). Before any
    route has been measured there is no .up spoke to breathe and no delta to
    travel, so the map sat completely still and read as "the animations were
@@ -801,7 +930,7 @@ td.unknown { color: var(--text-3); }
    it reads as idle scanning rather than traffic, and stops the moment the
    route gains a real state (unknown -> up/held/down replaces this class). */
 .spoke.unknown {
-  stroke: rgba(140, 140, 133, 0.2);
+  stroke: var(--unknown-faint);
   stroke-dasharray: 2 6;
   animation: spoke-idle 7.5s linear infinite;
 }
@@ -828,14 +957,14 @@ td.unknown { color: var(--text-3); }
   line-height: 1;
   font-weight: 650;
   font-family: ui-sans-serif, system-ui, sans-serif;
-  fill: #c8d4e4;
+  fill: var(--node-body);
   letter-spacing: 0.01em;
   pointer-events: none;
 }
-.node.up rect { stroke: rgba(200, 255, 122, 0.32); }
-.node.held rect { fill: rgba(227, 167, 60, 0.07); stroke: rgba(227, 167, 60, 0.5); }
+.node.up rect { stroke: var(--lime-node-edge); }
+.node.held rect { fill: var(--amber-fill-soft); stroke: var(--amber-node-edge); }
 .node.held text { fill: var(--amber); }
-.node.down rect { fill: #0d0d0f; stroke: rgba(255, 107, 94, 0.3); stroke-dasharray: 2 2; }
+.node.down rect { fill: var(--ink-01); stroke: var(--bad-node-edge); stroke-dasharray: 2 2; }
 .node.down text { fill: var(--text-2); opacity: 0.45; }
 /* An unmeasured node listens rather than sits dead. Painting stroke-opacity
    on the rect (not the group) leaves the group's hover/focus transform
@@ -851,13 +980,13 @@ td.unknown { color: var(--text-3); }
 }
 .node.unknown text { fill: var(--text-3); }
 .node:hover, .node:focus-visible { transform: scale(calc(var(--ns, 1) * 1.06)); }
-.node:hover rect { stroke: rgba(200, 255, 122, 0.68); }
-.node.held:hover rect { stroke: rgba(227, 167, 60, 0.85); }
+.node:hover rect { stroke: var(--lime-node-hover); }
+.node.held:hover rect { stroke: var(--amber-node-hover); }
 .node:focus { outline: none; }
-.node:focus-visible rect { stroke: var(--lime); stroke-width: 2; }
+.node:focus-visible rect { stroke: var(--focus-ring); stroke-width: 2; }
 
 .hub-ring { fill: none; stroke: var(--border-2); stroke-width: 1; }
-.hub-ring.o { stroke-dasharray: 2 5; stroke: rgba(200, 255, 122, 0.2); }
+.hub-ring.o { stroke-dasharray: 2 5; stroke: var(--lime-faint); }
 /* Cold-state scan: while no route has been measured, the outer ring turns
    slowly so the map reads as listening for telemetry rather than frozen.
    It encodes nothing (it is not tied to a poll, a delta, or a state) and it
@@ -872,7 +1001,7 @@ td.unknown { color: var(--text-3); }
   from { transform: rotate(0deg); }
   to   { transform: rotate(360deg); }
 }
-.hub-core { fill: #0c0c0e; stroke: rgba(200, 255, 122, 0.28); }
+.hub-core { fill: var(--ink-02); stroke: var(--lime-core); }
 /* RR-9 declared atmosphere (item 10): a halo breathing on 8s at very low
    opacity. It encodes nothing - not tied to a poll, a delta or a state - and
    it is the only looping element inside the hub. Declared, so it is allowed
@@ -901,10 +1030,10 @@ td.unknown { color: var(--text-3); }
 .hub-t {
   font: 9.5px/1 var(--mono);
   letter-spacing: 0.16em;
-  fill: var(--text-2);
+  fill: var(--on-ink-2);
   text-anchor: middle;
 }
-.hub-s { font: 9px/1 var(--mono); fill: var(--text-3); text-anchor: middle; }
+.hub-s { font: 9px/1 var(--mono); fill: var(--on-ink-3); text-anchor: middle; }
 .hub-hit { cursor: pointer; }
 
 .pkt { fill: var(--lime); opacity: 0.85; }
@@ -914,10 +1043,10 @@ td.unknown { color: var(--text-3); }
 .topo-legend { display: flex; gap: 18px; margin-top: 10px; font-size: 12px; color: var(--text-3); }
 .topo-legend span { display: flex; align-items: center; gap: 6px; }
 .sw { width: 14px; height: 1px; display: inline-block; }
-.sw.up { background: rgba(200, 255, 122, 0.55); }
+.sw.up { background: var(--lime-active); }
 .sw.held { background: repeating-linear-gradient(90deg, var(--amber) 0 3px, transparent 3px 6px); }
-.sw.down { background: rgba(255, 107, 94, 0.4); }
-.sw.unknown { background: rgba(140, 140, 133, 0.45); }
+.sw.down { background: var(--bad-active); }
+.sw.unknown { background: var(--unknown-fill); }
 
 .topo-filter {
   display: flex;
@@ -968,14 +1097,14 @@ td.unknown { color: var(--text-3); }
   cursor: pointer;
   flex: none;
 }
-.copy:hover { color: var(--text); border-color: #3a3a40; }
-.copy[data-done="1"] { color: var(--lime); border-color: rgba(200, 255, 122, 0.4); }
+.copy:hover { color: var(--text); border-color: var(--gray-1); }
+.copy[data-done="1"] { color: var(--lime); border-color: var(--lime-line); }
 
 .qs-snippet {
   font-family: var(--mono);
   font-size: 12.5px;
   line-height: 1.65;
-  background: #0b0b0d;
+  background: var(--ink-03);
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   padding: 14px 16px;
@@ -998,6 +1127,28 @@ td.unknown { color: var(--text-3); }
   cursor: pointer;
 }
 .alias:hover { border-color: var(--lime); color: var(--text); }
+
+/* STAGE-5 §8 A-A11: interactive targets ≥44px, and the spec lets the drawn
+   control stay small provided it has a padded hit area. Measured live, `.copy`
+   drew 23px tall and `.alias` 26px — inflating them would cost the density the
+   whole surface is built on, so the hit area is expanded instead: a centred
+   pseudo-element with the control's own box and a 44px floor. The visual does
+   not move; only the target grows. Overlap between neighbouring chips is
+   possible and is the accepted cost, since a 26px target is the worse failure. */
+.copy,
+.alias { position: relative; }
+.copy::after,
+.alias::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 100%;
+  height: 100%;
+  min-width: 44px;
+  min-height: 44px;
+}
 .alias[aria-pressed="true"] { border-color: var(--lime); color: var(--text); }
 
 .qs-checks { margin-top: 16px; display: grid; gap: 8px; }
@@ -1020,14 +1171,14 @@ td.unknown { color: var(--text-3); }
   margin-top: 1px;
 }
 .qs-check.pass .qs-dot {
-  border-color: rgba(200, 255, 122, 0.4);
+  border-color: var(--lime-line);
   color: var(--lime);
-  background: rgba(200, 255, 122, 0.1);
+  background: var(--lime-10);
 }
 .qs-check.fail .qs-dot {
-  border-color: rgba(255, 107, 94, 0.45);
+  border-color: var(--bad-strong);
   color: var(--bad);
-  background: rgba(255, 107, 94, 0.1);
+  background: var(--bad-tint);
 }
 .qs-check.unknown .qs-dot { border-color: var(--border-2); color: var(--text-3); }
 .qs-why { display: block; color: var(--text-3); font-size: 11.5px; margin-top: 1px; }
@@ -1047,7 +1198,7 @@ td.unknown { color: var(--text-3); }
 .req-table td {
   font-size: 12px;
   padding: 8px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.045);
+  border-top: 1px solid var(--hairline);
   color: var(--text-2);
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
@@ -1069,9 +1220,9 @@ td.unknown { color: var(--text-3); }
   border-radius: 4px;
   display: inline-block;  /* RR-9 item 4: a status pulse scales, so it must be a box */
 }
-.st-ok { color: var(--lime); background: rgba(200, 255, 122, 0.1); }
-.st-bad { color: var(--bad); background: rgba(255, 107, 94, 0.12); }
-.st-warn { color: var(--amber); background: rgba(227, 167, 60, 0.12); }
+.st-ok { color: var(--lime); background: var(--lime-10); }
+.st-bad { color: var(--bad); background: var(--bad-fill); }
+.st-warn { color: var(--amber); background: var(--amber-fill); }
 
 /* ---------- v4.1 motion preferences (first-class branch, spec 2.4) ---------- */
 @media (prefers-reduced-motion: reduce) {
@@ -1098,14 +1249,49 @@ td.unknown { color: var(--text-3); }
   .hub-halo, .hub-echo { animation: none; opacity: 0; }
   .pulse-ghost, .stat-flash, .p95-ring, .ub-hi, .pl-dash { display: none; }
 }
-@media (prefers-reduced-transparency: reduce) {
+/* STAGE-5 §8 A-A9. Under reduced-transparency and more-contrast the composite
+   fills go SOLID and contrast rises, but no hue channel disappears: each
+   translucent fill token is recomposited as an opaque colour-mix of its own
+   hue over the panel, so the same tint reads with nothing showing through.
+   Base token values are untouched; only this preference path changes. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --lime-10: color-mix(in srgb, var(--lime) 10%, var(--panel));
+    --lime-dim: color-mix(in srgb, var(--lime) 12%, var(--panel));
+    --lime-active: color-mix(in srgb, var(--lime) 55%, var(--panel));
+    --amber-tint: color-mix(in srgb, var(--amber) 10%, var(--panel));
+    --amber-fill: color-mix(in srgb, var(--amber) 12%, var(--panel));
+    --amber-fill-soft: color-mix(in srgb, var(--amber) 7%, var(--panel));
+    --bad-tint: color-mix(in srgb, var(--bad) 10%, var(--panel));
+    --bad-fill: color-mix(in srgb, var(--bad) 12%, var(--panel));
+    --bad-fill-soft: color-mix(in srgb, var(--bad) 4.5%, var(--panel));
+    --bad-wash: color-mix(in srgb, var(--bad) 7%, var(--panel));
+    --bad-active: color-mix(in srgb, var(--bad) 40%, var(--panel));
+    --unknown-fill: color-mix(in srgb, var(--text-3) 45%, var(--panel));
+    --track: color-mix(in srgb, var(--text) 6%, var(--canvas));
+    --track-weak: color-mix(in srgb, var(--text) 5%, var(--canvas));
+    --shimmer: color-mix(in srgb, var(--text) 10%, var(--canvas));
+  }
   .qs-snippet { background: var(--panel-2); }
+}
+@media (prefers-contrast: more) {
+  :root { --text-3: var(--text-2); --border: var(--border-control); }
+  .btn, .nav-item { border-color: var(--border-control); }
+}
+
+/* P1-1: visually-hidden but screen-reader-available (the #announcer). */
+.visually-hidden {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0);
+  white-space: nowrap; border: 0;
 }
 
 /* ---------- topology detail pass (design review fixes 1-4) ---------- */
 .panel-head-side { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 
-.spoke.hot { stroke: rgba(200, 255, 122, 0.4); }
+.spoke.hot { stroke: var(--lime-line); }
 .spoke.unknown { stroke-dasharray: 1 4; }
 .spoke.down { stroke-dasharray: none; }
 
@@ -1118,7 +1304,7 @@ td.unknown { color: var(--text-3); }
 /* Ambient travel: the continuous "the map is alive" layer, deliberately
    dimmer and slower than a traffic packet so the two never read as the same
    thing. Encodes route health; see ambientPulse in dashboard.js. */
-.pulse-ambient { stroke: rgba(200, 255, 122, 0.55); stroke-width: 1.7; stroke-linecap: round; }
+.pulse-ambient { stroke: var(--lime-active); stroke-width: 1.7; stroke-linecap: round; }
 /* RR-9 item 2: the afterglow. Same geometry as the dash, 80ms behind, at 30%
    opacity, so the motion carries a trail instead of reading as a discrete
    object. It is a separate element so it has its own budget slot. */
@@ -1126,10 +1312,10 @@ td.unknown { color: var(--text-3); }
 .spoke.spoke-glow { stroke-opacity: 0.5; }
 
 .rate { stroke-width: 2; stroke-linecap: round; }
-.rate.up { stroke: rgba(200, 255, 122, 0.55); }
-.rate.held { stroke: rgba(227, 167, 60, 0.6); }
-.rate.down { stroke: rgba(255, 107, 94, 0.45); }
-.rate.unknown { stroke: rgba(140, 140, 133, 0.45); }
+.rate.up { stroke: var(--lime-active); }
+.rate.held { stroke: var(--amber-rate); }
+.rate.down { stroke: var(--bad-strong); }
+.rate.unknown { stroke: var(--unknown-fill); }
 
 /* The state channel: shape first, colour second. */
 .mark .mk-fill { fill: var(--lime); stroke: none; }
@@ -1140,7 +1326,7 @@ td.unknown { color: var(--text-3); }
 .mark.held .mk-arc { stroke: var(--amber); }
 .mark.down .mk-bar { stroke: var(--bad); }
 
-.node.sel rect { stroke: var(--lime); stroke-width: 2; }
+.node.sel rect { stroke: var(--focus-ring); stroke-width: 2; }
 .pin-cap {
   font: 9px/1 var(--mono);
   letter-spacing: 0.12em;
@@ -1149,16 +1335,16 @@ td.unknown { color: var(--text-3); }
 }
 
 .hub-hit:focus { outline: none; }
-.hub-hit:focus-visible .hub-core { stroke: var(--lime); stroke-width: 2; }
+.hub-hit:focus-visible .hub-core { stroke: var(--focus-ring); stroke-width: 2; }
 
 /* Narrow screens: a vertical spine, same component, fixed pixel sizes. */
 .topo-spine { max-width: 420px; }
 .spine-rail { fill: none; stroke: var(--border-2); stroke-width: 1; }
 .spine-name { font: 12px/1 var(--mono); fill: var(--text-2); text-anchor: start; }
 .spine-row rect { fill: var(--panel-2); stroke: var(--border-2); }
-.spine-row.down rect { fill: #0d0d0f; }
+.spine-row.down rect { fill: var(--ink-01); }
 .spine-row:focus { outline: none; }
-.spine-row:focus-visible rect { stroke: var(--lime); stroke-width: 2; }
+.spine-row:focus-visible rect { stroke: var(--focus-ring); stroke-width: 2; }
 
 /* The fixed detail strip: one surface for hover, focus and selection. */
 .topo-strip {
@@ -1178,9 +1364,9 @@ td.unknown { color: var(--text-3); }
   border: 1px solid var(--border-2);
   color: var(--text-3);
 }
-.ts-state.up { color: var(--lime); border-color: rgba(200, 255, 122, 0.35); }
-.ts-state.held { color: var(--amber); border-color: rgba(227, 167, 60, 0.4); }
-.ts-state.down { color: var(--bad); border-color: rgba(255, 107, 94, 0.35); }
+.ts-state.up { color: var(--lime); border-color: var(--lime-pulse); }
+.ts-state.held { color: var(--amber); border-color: var(--amber-line); }
+.ts-state.down { color: var(--bad); border-color: var(--bad-line); }
 .ts-facts { font-size: 12px; color: var(--text-3); margin-top: 5px; font-variant-numeric: tabular-nums; }
 .ts-actions { display: flex; gap: 8px; }
 .ts-btn {
@@ -1192,7 +1378,7 @@ td.unknown { color: var(--text-3); }
   padding: 6px 10px;
   cursor: pointer;
 }
-.ts-btn:hover { color: var(--text); border-color: #3a3a40; }
+.ts-btn:hover { color: var(--text); border-color: var(--gray-1); }
 .ts-btn.ghost { background: none; }
 
 /* ---------- quick start extras ---------- */
@@ -1205,6 +1391,17 @@ td.unknown { color: var(--text-3); }
    Class names are the mock's except the pipeline, which is namespaced .pl-*:
    the topology owns .node and .dot in this sheet. */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+
+/* STAGE-5 §8 A-A10. Phone reflow: at <=380px the two-up and card grids drop to
+   one column so nothing forces a horizontal scroll at 320px (the minmax(320px)
+   tracks otherwise overflow a ~288px content box). The topology already becomes
+   the vertical spine below 900px (TOPO_NARROW in dashboard.js). */
+@media (max-width: 380px) {
+  .stage { padding: 12px 12px 32px; }
+  .split { grid-template-columns: 1fr; }
+  .grid { grid-template-columns: 1fr; }
+  .topo-spine { max-width: 100%; }
+}
 .card {
   position: relative;
   background: var(--panel);
@@ -1214,12 +1411,12 @@ td.unknown { color: var(--text-3); }
   overflow: hidden;
   transition: border-color 0.2s var(--ease), background 0.2s var(--ease), transform 0.22s var(--ease);
 }
-.card:hover { border-color: #2c2c30; background: var(--panel-2); transform: translateY(-1px); }
+.card:hover { border-color: var(--gray-2); background: var(--panel-2); transform: translateY(-1px); }
 .card-top { display: flex; align-items: center; gap: 11px; }
 .glyph {
   width: 34px; height: 34px; border-radius: 9px; flex: 0 0 auto;
   display: grid; place-items: center;
-  background: #191a14; border: 1px solid var(--border);
+  background: var(--card-olive); border: 1px solid var(--border);
   font: 600 13px/1 var(--font-display); color: var(--text-2); letter-spacing: -0.02em;
 }
 .card-name { font-weight: 600; font-size: 14px; letter-spacing: -0.01em; }
@@ -1245,7 +1442,7 @@ td.unknown { color: var(--text-3); }
   text-transform: uppercase; color: var(--text-3);
   border: 1px solid var(--border); border-radius: 5px; padding: 3px 6px;
 }
-.card.down { border-color: rgba(255, 107, 94, 0.34); background: rgba(255, 107, 94, 0.045); }
+.card.down { border-color: var(--bad-card-edge); background: var(--bad-fill-soft); }
 .card.down .card-name { color: var(--text-2); }
 
 /* ---------- pipeline strip (spec 1f) ---------- */
@@ -1264,12 +1461,12 @@ td.unknown { color: var(--text-3); }
   white-space: nowrap; letter-spacing: 0.01em;
 }
 .pl-node b { color: var(--text-2); font-weight: 550; }
-.pl-node .pl-dot { width: 4px; height: 4px; border-radius: 50%; background: #2e2e33; }
+.pl-node .pl-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--gray-3); }
 .pl-node.hot { color: var(--lime); }
 .pl-node.hot b { color: var(--lime); }
 .pl-link {
   flex: 1; min-width: 22px; height: 1px; margin: 0 10px; position: relative;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.1), transparent);
+  background: linear-gradient(90deg, transparent, var(--shimmer), transparent);
 }
 /* RR-9 item 8: the pipeline dash is spawned once per poll while traffic is
    live and travels on transform only. The previous rule animated `left` on an
@@ -1296,7 +1493,7 @@ td.unknown { color: var(--text-3); }
   z-index: 90;
   display: grid;
   place-items: center;
-  background: rgba(6, 6, 7, 0.72);
+  background: var(--scrim);
   padding: 24px;
 }
 .modal {
@@ -1305,13 +1502,13 @@ td.unknown { color: var(--text-3); }
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: 20px 22px 18px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 24px 60px var(--shadow-dialog);
 }
 .modal-title { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 8px; }
 .modal-body { font-size: 13px; color: var(--text-2); margin: 0 0 18px; line-height: 1.5; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.btn.is-stop { border-color: rgba(255, 107, 94, 0.45); color: var(--bad); }
-.btn.is-stop:hover { background: rgba(255, 107, 94, 0.1); color: var(--bad); }
+.btn.is-stop { border-color: var(--bad-strong); color: var(--bad); }
+.btn.is-stop:hover { background: var(--bad-tint); color: var(--bad); }
 
 .banner {
   display: flex;
@@ -1319,14 +1516,14 @@ td.unknown { color: var(--text-3); }
   gap: 4px;
   margin: 0 0 14px;
   padding: 11px 14px;
-  border: 1px solid rgba(227, 167, 60, 0.35);
-  background: rgba(227, 167, 60, 0.07);
+  border: 1px solid var(--amber-banner-edge);
+  background: var(--amber-fill-soft);
   border-radius: 10px;
   font-size: 12.5px;
   color: var(--text-2);
 }
 .banner b { color: var(--amber); font-weight: 600; }
-.banner.is-bad { border-color: rgba(255, 107, 94, 0.4); background: rgba(255, 107, 94, 0.07); }
+.banner.is-bad { border-color: var(--bad-active); background: var(--bad-wash); }
 .banner.is-bad b { color: var(--bad); }
 
 /* While the gateway is restarting the chip must stop claiming it is live. */
@@ -1412,6 +1609,7 @@ body.is-reconnecting .live .dot { background: var(--text-3); box-shadow: none; }
 .map-filter label {
   display: inline-flex;
   align-items: center;
+  min-height: 44px; /* A-A11 */
   gap: 5px;
   font-family: var(--font-data);
   font-size: 11.5px;
@@ -1474,13 +1672,32 @@ body.is-reconnecting .live .dot { background: var(--text-3); box-shadow: none; }
   font-size: 11.5px;
   color: var(--text-2);
 }
+/* STAGE-5 §5: the chart and its echo line move together. The block owns the
+   inset so the focus ring is drawn inside the panel rather than against it. */
+.usage-chart-block {
+  margin: 8px 0 0;
+  padding: 0 16px;
+}
 .usage-chart {
   display: block;
   width: 100%;
   height: 150px;
-  margin: 8px 0 0;
-  padding: 0 16px;
   box-sizing: border-box;
+}
+/* One tab stop, so the ring belongs to the chart and the focused day is shown
+   by a stroke on its own column. Two cues, neither of them colour-only. */
+.usage-chart:focus { outline: none; }
+.usage-chart:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+.usage-col.is-focused rect { stroke: var(--focus-ring); stroke-width: 2; }
+.usage-focus {
+  margin: 6px 0 12px;
+  font-family: var(--font-data);
+  font-size: 10.5px;
+  color: var(--text-2);
 }
 .usage-window {
   margin: 6px 0 12px;

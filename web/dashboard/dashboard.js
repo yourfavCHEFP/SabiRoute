@@ -2,7 +2,7 @@
    SabiRoute Console - v3
    Vanilla IIFE. No framework, no build step, no external asset.
    DOM is built with createElement/textContent only.
-   Read-only except the two explicit gateway lifecycle calls.
+   Read-only: no mutating calls.
    ============================================================ */
 (function () {
   "use strict";
@@ -17,6 +17,10 @@
 
   // D-07: a three-state draw-time filter, never a topology-mode selector.
   var FILTER_KEY = "sabiroute.mapFilter";
+  // C13. The same key the inline bootstrap in index.html reads before first
+  // paint. "system" is stored explicitly so a deliberate return to System is
+  // distinguishable from never having chosen, which the bootstrap treats alike.
+  var THEME_KEY = "sabiroute.theme";
   var MAP_FILTERS = [
     { id: "all", label: "All routes" },
     { id: "serving", label: "Serving now" },
@@ -34,20 +38,27 @@
   var USAGE_WINDOW_DAYS = 14;
   var USAGE_FETCH_DAYS = USAGE_WINDOW_DAYS * 2;
 
+  // A-A6. The words a screen reader gets when it enters a stale panel. The
+  // visible badge says "STALE"; this says the same thing as a sentence, so a
+  // non-visual reader is told the reading is stale rather than being left to
+  // infer it from a badge they may never reach.
+  var STALE_DESCRIPTION =
+    "Stale. This panel is showing the last reading it received, not a current one.";
+
   var ENDPOINTS = {
     health: "/admin/health",
     metrics: "/admin/metrics",
     latency: "/admin/latency",
     errors: "/admin/errors",
     usage: "/admin/usage",
-    recent: "/admin/requests/recent",
-    caps: "/admin/gateway/capabilities"
+    // §3 Region 3: the request list shows the 10 most recent, full width. The
+    // server default is 20, so the page asks for the number the spec names
+    // rather than inheriting it.
+    recent: "/admin/requests/recent?limit=10"
   };
 
   // Sources whose last good payload is kept so a failed cycle can still show
-  // the reading it marks STALE. The rest must read current or not at all:
-  // `metrics` and `caps` feed surfaces that carry no as-of line or that gate
-  // lifecycle actions, and a retained copy there would read as current.
+  // the reading it marks STALE. The rest must read current or not at all.
   var RETAINED = { health: 1, latency: 1, errors: 1, usage: 1, recent: 1 };
 
   var VIEWS = [
@@ -253,23 +264,38 @@
   function stateOf(rec) {
     var raw = pick(rec, ["state", "status", "health", "deployment_state"]);
     if (raw === null) {
-      // /admin/health reports booleans (healthy, available) and a cooldown
-      // timestamp, never a state string. Read them rather than guessing.
+      // /admin/health reports booleans (healthy) and a cooldown timestamp,
+      // never a state string. Read them rather than guessing.
       var until = pick(rec, ["cooldown_until", "hold_until"]);
       if (until) {
         var ts = Date.parse(until);
         if (!isNaN(ts) && ts > Date.now()) { return { label: "held", tone: "warn" }; }
       }
-      var avail = pick(rec, ["available", "is_available"]);
       var healthy = pick(rec, ["healthy", "is_healthy"]);
       var observed = pick(rec, ["observed"]);
-      // Unobserved (cold start) must read unknown, never "up": a healthy:null
-      // or observed:false entry has no measurement behind it, and `available`
-      // true alone must not promote it, or a fresh process shows every route
-      // green with zero evidence.
+      // ONE predicate, two labels (STAGE-5 section 10 item 2). The node's own
+      // label and the `serving` count are both read from this function, so
+      // both read `healthy` and nothing else, and cannot disagree.
+      //
+      // `available` is deliberately not read here, because it is not a second
+      // opinion about health: it is the router's *eligibility* test, and it is
+      // strictly weaker. DeploymentHealth.is_available() returns False only
+      // when healthy is False (no cooldown deadline, or still inside the
+      // window), and returns True during half-open recovery -- that is,
+      // available:true together with healthy:false, the exact pair
+      // test_snapshot_is_read_only has asserted all along. So available:true
+      // never implies a deployment is serving, while available:false is
+      // already covered by healthy === false. OR-ing the two into an "up"
+      // branch (as this function once did) advertised an admission into green
+      // that the gateway never issued; only the order of the branches kept
+      // every half-open route dark.
+      //
+      // Unobserved (cold start) still reads unknown, never "up": observed
+      // false or healthy null has no measurement behind it, and a fresh
+      // process must not show every route green with zero evidence.
       if (observed === false || healthy === null) { return { label: "unknown", tone: "unknown" }; }
-      if (avail === false || healthy === false) { return { label: "down", tone: "bad" }; }
-      if (avail === true || healthy === true) { return { label: "up", tone: "up" }; }
+      if (healthy === false) { return { label: "down", tone: "bad" }; }
+      if (healthy === true) { return { label: "up", tone: "up" }; }
       return { label: "unknown", tone: "unknown" };
     }
     var s = String(raw).toLowerCase();
@@ -284,10 +310,6 @@
     data: null,
     error: null,
     keyRejected: false,
-    // {restart, shutdown, reason} from /admin/gateway/capabilities, which
-    // evaluates all three lifecycle gates server-side. null until the first
-    // poll lands, and null again if that call itself failed.
-    caps: null,
     updatedAt: null,
     filter: "",
     // D-07 draw-time filter. Persisted per operator, and never allowed to gate
@@ -333,16 +355,6 @@
     qsModel: "",
     lastReqTs: null,
     reqFresh: false,
-    // Lifecycle reconnect state. A failed reconnect is remembered so the
-    // banner can say so instead of spinning forever.
-    reconnecting: false,
-    reconnectFailed: false,
-    reconnectBanner: "",
-    reconnectUntil: 0,
-    // RR-9 resonance bookkeeping. Every surface compares against the number it
-    // rendered last poll, so "it moved" is a difference between two real
-    // measurements and never an invented animation.
-    kpiPrev: {},
     reqStatusPrev: {},
     latencyPrev: {},
     p95Over: {},
@@ -353,7 +365,9 @@
     // Node positions for the current render, filled by buildTopoSvg. The
     // detail caret needs them without reading layout.
     topoPoints: {},
-    caretPrev: null
+    caretPrev: null,
+    // P1-1: the last page summary announced, so an unchanged poll stays silent.
+    announced: ""
   };
 
   // Cumulative-success deltas, recomputed once per successful poll.
@@ -375,6 +389,11 @@
   var railEl = document.getElementById("rail");
   var stageEl = document.getElementById("stage");
   var toastEl = document.getElementById("toast");
+  // STAGE-5 §8 A-A7: the map's one live region is the fixed detail strip
+  // (#topo-strip), so a poll does not re-read every panel. #stage is not a
+  // live region in index.html and must never become one; the page-level
+  // announcer (#announcer, P1-1) is the other polite region. No runtime
+  // neutralisation is needed, and none is used: the markup carries the fact.
   var toastTimer = null;
 
   function toast(msg) {
@@ -385,7 +404,79 @@
     toastTimer = window.setTimeout(function () { toastEl.hidden = true; }, 2600);
   }
 
+  /* ---------- C13 ThemeToggle (STAGE-5 §2) ---------- */
+  function readThemeChoice() {
+    try {
+      var v = window.localStorage.getItem(THEME_KEY);
+      if (v === "light" || v === "dark" || v === "system") { return v; }
+    } catch (e) { /* storage blocked: fall back, never throw */ }
+    return "system";
+  }
+
+  function writeThemeChoice(v) {
+    try { window.localStorage.setItem(THEME_KEY, v); } catch (e) { /* blocked */ }
+  }
+
+  // "System" is resolved here rather than left to a media query in the
+  // stylesheet, because the token layer keys off one explicit `data-theme`.
+  // That keeps a single definition of the light palette instead of a second
+  // copy that has to be kept in step with it.
+  function resolvedTheme(choice) {
+    if (choice === "light" || choice === "dark") { return choice; }
+    var light = false;
+    try { light = window.matchMedia("(prefers-color-scheme: light)").matches; } catch (e) { light = false; }
+    return light ? "light" : "dark";
+  }
+
+  function applyTheme(choice) {
+    var chosen = resolvedTheme(choice);
+    document.documentElement.setAttribute("data-theme", chosen);
+    // Native widgets (scrollbars, form controls) follow `color-scheme`, so it
+    // has to agree with the token layer or a light page keeps dark scrollbars.
+    var meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) {
+      meta.setAttribute("content", chosen + " " + (chosen === "light" ? "dark" : "light"));
+    }
+  }
+
+  // A radio group, not a cycling button: the current choice is then part of
+  // the control's own state, so a screen reader announces which of the three
+  // is selected rather than leaving it to a label that changes underfoot.
+  function buildThemeToggle() {
+    var fs = el("fieldset", "theme-toggle");
+    fs.appendChild(el("legend", null, "Theme"));
+    var choices = [
+      { id: "system", label: "System" },
+      { id: "light", label: "Light" },
+      { id: "dark", label: "Dark" }
+    ];
+    var current = readThemeChoice();
+    for (var i = 0; i < choices.length; i++) {
+      var c = choices[i];
+      var inputId = "theme-" + c.id;
+      var lab = el("label", "theme-opt");
+      lab.setAttribute("for", inputId);
+      var input = document.createElement("input");
+      input.type = "radio";
+      input.name = "sabiroute-theme";
+      input.id = inputId;
+      input.value = c.id;
+      input.checked = current === c.id;
+      input.setAttribute("data-a11y-key", "theme:" + c.id);
+      input.addEventListener("change", function () {
+        if (!this.checked) { return; }
+        writeThemeChoice(this.value);
+        applyTheme(this.value);
+      });
+      lab.appendChild(input);
+      lab.appendChild(el("span", null, c.label));
+      fs.appendChild(lab);
+    }
+    return fs;
+  }
+
   function renderRail() {
+    var railFocus = captureFocus();
     clear(railEl);
 
     var brand = el("div", "brand");
@@ -393,7 +484,7 @@
     mark.appendChild(icon("shield", 18));
     var btext = el("div", "brand-text");
     btext.appendChild(el("div", "brand-name", "SabiRoute"));
-    btext.appendChild(el("div", "brand-ver", "CONSOLE · READ-ONLY EXCEPT LIFECYCLE"));
+    btext.appendChild(el("div", "brand-ver", "CONSOLE · READ-ONLY"));
     brand.appendChild(mark);
     brand.appendChild(btext);
     railEl.appendChild(brand);
@@ -402,6 +493,7 @@
     search.appendChild(icon("search", 14));
     var input = document.createElement("input");
     input.type = "search";
+    input.id = "rail-search";
     input.placeholder = "Search routes";
     input.setAttribute("aria-label", "Search routes");
     input.value = state.filter;
@@ -421,6 +513,7 @@
         var v = VIEWS[i];
         if (v.group !== gname) { continue; }
         var a = el("a", "nav-item" + (state.view === v.id ? " is-active" : ""));
+        a.setAttribute("data-a11y-key", "nav:" + v.id);
         a.href = "#" + v.id;
         a.setAttribute("aria-current", state.view === v.id ? "page" : "false");
         var ic = el("span", "ico");
@@ -475,45 +568,10 @@
     actions.appendChild(refresh);
     actions.appendChild(forget);
 
-    // Two quiet text buttons, below the live chip, per spec 5.4.
-    actions.appendChild(lifecycleButton("restart", state.caps));
-    actions.appendChild(lifecycleButton("shutdown", state.caps));
-
-    // The reason is rendered, not just put in a title attribute: a disabled
-    // button takes no pointer events, so a tooltip on it is unreachable.
-    if (state.caps && state.caps.reason &&
-        (state.caps.restart === false || state.caps.shutdown === false)) {
-      var why = el("p", "rail-note", state.caps.reason);
-      why.id = "lifecycle-why";
-      actions.appendChild(why);
-    }
-
+    foot.appendChild(buildThemeToggle());
     foot.appendChild(actions);
     railEl.appendChild(foot);
-  }
-
-  /* One lifecycle button, disabled with a stated reason when the server says
-     the action would be refused. `/admin/gateway/capabilities` evaluates all
-     three gates and returns `reason` naming the caller's own observed source,
-     so a refused operator learns what to add instead of getting a bare 403.
-
-     `caps` is null until the first poll lands, and stays null when that call
-     itself failed. In that case the button stays ENABLED and the server
-     remains the authority: guessing "disabled" would strand an operator whose
-     gate is actually open, which is worse than a 403 they can read. */
-  function lifecycleButton(action, caps) {
-    var btn = el("button", "btn quiet", action === "restart" ? "Restart" : "Shut down");
-    btn.type = "button";
-    if (caps && caps[action] === false) {
-      btn.disabled = true;
-      btn.classList.add("is-gated");
-      // Points at the single reason paragraph renderRail appends after both
-      // buttons, so either control announces the same explanation.
-      btn.setAttribute("aria-describedby", "lifecycle-why");
-    } else {
-      btn.addEventListener("click", function () { confirmLifecycle(action); });
-    }
-    return btn;
+    restoreFocus(railFocus);
   }
 
   function railStat(label, value) {
@@ -589,6 +647,52 @@
 
   // Identity of the route whose node currently holds focus, or null. Read
   // before a rebuild destroys the node so focus can be restored afterwards.
+  // P1-2: capture the focused control (by id, data-a11y-key or data-route) and
+  // its text selection before a full rebuild, then restore it after, so a poll
+  // or re-render does not drop a keyboard user's focus or caret mid-word. One
+  // path for every control, unified with the topology restore.
+  function focusIdentity(el) {
+    if (!el || el.nodeType !== 1) { return null; }
+    if (el.id) { return { kind: "id", key: el.id }; }
+    if (el.getAttribute && el.getAttribute("data-a11y-key")) {
+      return { kind: "key", key: el.getAttribute("data-a11y-key") };
+    }
+    if (el.getAttribute && el.getAttribute("data-route")) {
+      return { kind: "route", key: el.getAttribute("data-route") };
+    }
+    var g = el.closest ? el.closest("g.node") : null;
+    if (g && g.getAttribute("data-route")) { return { kind: "route", key: g.getAttribute("data-route") }; }
+    return null;
+  }
+  function captureFocus() {
+    var a = document.activeElement;
+    var fk = focusIdentity(a);
+    if (!fk) { return null; }
+    var sel = null;
+    try { if (a.selectionStart != null) { sel = { s: a.selectionStart, e: a.selectionEnd }; } } catch (e) { sel = null; }
+    return { fk: fk, sel: sel };
+  }
+  function restoreFocus(snap) {
+    if (!snap || !snap.fk) { return; }
+    var target = null;
+    if (snap.fk.kind === "id") {
+      target = document.getElementById(snap.fk.key);
+    } else if (snap.fk.kind === "key") {
+      target = document.querySelector('[data-a11y-key="' + snap.fk.key + '"]');
+    } else if (snap.fk.kind === "route") {
+      var svg = document.querySelector(".topo-svg");
+      var nodes = svg ? svg.querySelectorAll("g.node") : [];
+      for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i].getAttribute("data-route") === snap.fk.key) { target = nodes[i]; break; }
+      }
+    }
+    if (!target || !target.focus) { return; }
+    try { target.focus(); } catch (e) { return; }
+    if (snap.sel && target.setSelectionRange) {
+      try { target.setSelectionRange(snap.sel.s, snap.sel.e); } catch (e) { /* not a text field */ }
+    }
+  }
+
   function focusedTopoRoute() {
     var a = document.activeElement;
     if (!a || a.nodeType !== 1) { return null; }
@@ -602,12 +706,10 @@
   function renderStage() {
     // R2: the 15s poll (and any rebuild) destroys the focused <g>, dropping
     // keyboard focus to <body>. Capture the route first, restore after.
-    var keepFocus = focusedTopoRoute();
+    var keepFocus = captureFocus();
     clear(stageEl);
     motionReset();
     stageEl.appendChild(buildTopbar());
-    var banner = buildReconnectBanner();
-    if (banner) { stageEl.appendChild(banner); }
     stageEl.appendChild(buildVerdict());
 
     if (state.view === "overview") { renderOverview(); }
@@ -617,7 +719,66 @@
     else { renderTokens(); }
 
     stageEl.appendChild(buildFoot());
-    if (keepFocus) { refocusTopoNode(keepFocus); }
+    applyUnreachable();
+    if (keepFocus) { restoreFocus(keepFocus); }
+  }
+
+  /* ---------- C11 Unreachable (STAGE-5 §7.3) ----------
+     `unreachable` is not zero and not empty: those are readings, and this is
+     the absence of one. So the body is replaced, not blanked -- the head
+     stays, because it is the only thing on the panel that says which reading
+     is missing. One sentence and one Retry, and the Retry is the ordinary
+     poll: a transient failure gets no second code path to the gateway. */
+  function buildUnreachable() {
+    var box = el("div", "unreachable");
+    box.appendChild(el("p", "unreachable-line",
+      "Can't reach the gateway. This panel is unknown, not zero."));
+    // A rejected credential is not a transient failure. Re-sending the same
+    // request would fail the same way and teach the operator nothing, so the
+    // key prompt owns that case and this panel does not offer a retry.
+    if (!state.keyRejected) {
+      var retry = el("button", "ts-btn", "Retry");
+      retry.type = "button";
+      retry.addEventListener("click", function () {
+        retry.disabled = true;
+        retry.textContent = "Retrying...";
+        load();
+      });
+      box.appendChild(retry);
+    }
+    return box;
+  }
+
+  function applyUnreachable() {
+    // Only after a cycle has run. Before the first answer, "nothing has
+    // arrived yet" is not a finding about the gateway, and the first paint
+    // must not accuse it.
+    if (!state.polledOnce) { return; }
+    var panels = stageEl.querySelectorAll('[data-freshness="unreachable"]');
+    for (var i = 0; i < panels.length; i++) {
+      var panel = panels[i];
+      var head = panel.children[0];
+      if (!head || String(head.className).indexOf("panel-head") === -1) { continue; }
+      while (panel.lastChild && panel.lastChild !== head) {
+        panel.removeChild(panel.lastChild);
+      }
+      panel.appendChild(buildUnreachable());
+    }
+  }
+
+  // C12. Same predicate as the map filter -- one definition, two renderings.
+  // "2 need attention" in the topbar beside "Needs attention (3)" in the
+  // filter is exactly the confusion that control exists to prevent.
+  function buildAlertBadge() {
+    // Unreachable: health has never answered this session. A count of unknown
+    // state is not a count, so the badge is absent rather than invented.
+    if (!readDisplay("health")) { return null; }
+    var counts = mapCounts(mergedRoutes());
+    var n = counts.attention;
+    var badge = el("span", "alert-badge", (n === null ? DASH : String(n)) + " need attention");
+    if (n === null) { badge.classList.add("is-unknown"); }
+    else if (n > 0) { badge.classList.add("is-attention"); }
+    return badge;
   }
 
   function buildTopbar() {
@@ -625,10 +786,14 @@
     var left = el("div");
     var view = VIEWS.filter(function (v) { return v.id === state.view; })[0] || VIEWS[0];
     left.appendChild(el("h1", "page-title", view.title));
-    left.appendChild(el("div", "page-sub", view.sub + " · read-only except the two lifecycle actions"));
+    // D-08 / STAGE-5 §11: the slice is read-only, and the topbar says so. The
+    // old copy advertised lifecycle actions the surface must not carry.
+    left.appendChild(el("div", "page-sub", view.sub + " · read-only"));
     bar.appendChild(left);
 
     var right = el("div", "topbar-right");
+    var alert = buildAlertBadge();
+    if (alert) { right.appendChild(alert); }
     var live = el("div", "live" + (state.error ? " is-stale" : ""));
     live.appendChild(el("span", "dot"));
     live.appendChild(el("span", null, state.error ? "Poll failing" : "Live · 15s poll"));
@@ -697,15 +862,27 @@
   }
 
   function renderOverview() {
-    // Spec section 1 order: hero/triad, quick start beside recent requests,
-    // then the map (the map is the summary, the table is the detail).
-    stageEl.appendChild(buildStats());
-    var two = el("div", "home-row two");
-    two.appendChild(buildQuickStart());
-    two.appendChild(buildRecentRequests());
-    stageEl.appendChild(two);
-    stageEl.appendChild(buildUsagePanel());
+    // STAGE-5 §3 order, four regions top to bottom:
+    //   1  C1 StatusLine + C8 AsOf      the answer, in one sentence
+    //   2  C2 topology (hero) + C3 filter + C4 detail strip
+    //   3  C6 recent requests, full width: what actually happened
+    //   4  C5 daily strip (2fr) beside C7 quick start (1fr)
+    // 2 and 3 are adjacent on purpose: the only useful move is from the map
+    // to the request list, and three panels between them was the old defect.
+    stageEl.appendChild(buildStatusLine());
     stageEl.appendChild(buildTopologyPanel());
+    stageEl.appendChild(buildRecentRequests());
+    var foot = el("div", "home-row two");
+    foot.appendChild(buildUsagePanel());
+    foot.appendChild(buildQuickStart());
+    stageEl.appendChild(foot);
+
+    // Not placed by any of §3's four regions. Kept and rendered, in their
+    // previous relative order, below the reading path rather than interrupting
+    // it. The stat triad is gone: §3:232 fixes Region 1 as "A sentence, never
+    // a triad of numerals" and §11 lists "no stat triad" among what the page
+    // must not contain, so the sentence rendered above is the only reading of
+    // these numbers and the grid had nothing left to add to it.
     stageEl.appendChild(buildDeployCards());
     stageEl.appendChild(buildTopRoutesPanel());
     var split = el("div", "split");
@@ -717,72 +894,108 @@
     spawnPipelineDashes(pipe);
   }
 
-  function buildStats() {
-    var grid = el("div", "stat-grid");
-    var m = metricsOf();
-
-    grid.appendChild(statTile("pulse", "Requests", fmt(pickNum(m, ["requests_total", "requests", "total"])),
-      m ? "since process start" : "metrics unavailable", "lime"));
-    grid.appendChild(statTile("shield", "Successful", fmt(pickNum(m, ["requests_successful", "successful", "succeeded"])),
-      "completed without error", "lime"));
-    grid.appendChild(statTile("alert", "Failed", fmt(pickNum(m, ["requests_failed", "failed", "failures"])),
-      "classified failures", "bad"));
-    grid.appendChild(statTile("clock", "Rate limited", fmt(pickNum(m, ["requests_rate_limited", "rate_limited", "limited"])),
-      "rejected by budget policy", "amber"));
-
-    var mean = liveMeanLatency();
-    grid.appendChild(statTile("clockup", "Mean latency",
-      mean === null ? DASH : mean + " ms",
-      mean === null ? "no latency samples" : "across " + toRecords(readLive("latency")).length + " models", ""));
-
-    var deps = toRecords(readLive("health")), up = 0;
-    for (var d = 0; d < deps.length; d++) { if (stateOf(deps[d]).tone === "up") { up++; } }
-    grid.appendChild(statTile("server", "Deployments",
-      deps.length ? up + "/" + deps.length : "0",
-      deps.length ? "reporting up" : "none reporting", deps.length ? "lime" : "amber"));
-
-    return grid;
+  /* ---------- C1 StatusLine + C8 AsOf (STAGE-5 §3 Region 1) ----------
+     One sentence, never a triad of numerals: three large numbers make the
+     reader compose the answer, and none of them can say "nothing has
+     happened", which is the most important thing this page must be able to
+     say. Every figure here is server-derived. The configured count is a count
+     of configured aliases, and the word "configured" is part of the sentence
+     so a bare "{n} routes" can never imply that all of them answer. */
+  function configuredCount() {
+    // Only the health payload names the configured deployments. If it has
+    // never answered, the count is unknown -- never zero, and never a
+    // remembered fourteen.
+    return readDisplay("health") ? deployments().length : null;
   }
 
-  function statTile(icoName, label, value, note, tone) {
-    var t = el("div", "stat" + (tone ? " is-" + tone : ""));
-    var head = el("div", "stat-head");
-    var ic = el("span", "stat-ico");
-    ic.appendChild(icon(icoName, 13));
-    head.appendChild(ic);
-    head.appendChild(el("span", "stat-label", label));
-    t.appendChild(head);
-    var vnode = el("div", "stat-value" + (value === DASH ? " is-unknown" : ""), value);
-    t.appendChild(vnode);
-    t.appendChild(el("div", "stat-note", note));
-    kpiResonate(t, vnode, label, value);
-    return t;
+  function statusRequests() {
+    // Region 1 reads the persisted ledger only. /admin/usage is in-memory and
+    // must not appear on Home (STAGE-5 §3 source rule).
+    if (!state.data.daily) { return null; }
+    var win = usageWindow();
+    var totals = usageTotals(usageBuckets(state.data.daily), win.drawFrom, win.to);
+    // An answered ledger with no row in the window is a real zero, not an
+    // unknown: the endpoint said it has no requests to report for that window.
+    return totals.requests;
   }
 
-  /* RR-9 item 3. A value that changes counts to its new number over 500ms; a
-     change greater than 10% also fires one background tint over 600ms. The
-     tint is a child overlay whose OPACITY animates, so the card still only
-     animates opacity - a transition on background-color would violate the
-     hard constraint even though it looks the same. Nothing fires on the first
-     render, because a first sighting is not a change. */
-  function kpiResonate(tile, vnode, label, value) {
-    var prev = state.kpiPrev[label];
-    state.kpiPrev[label] = value;
-    var cur = parseMetric(value), old = parseMetric(prev);
-    if (!cur || !old || cur.n === old.n) { return; }
-
-    if (old.n !== 0) {
-      var grew = Math.abs(cur.n - old.n) / Math.abs(old.n);
-      if (grew > 0.10) {
-        var flash = el("span", "stat-flash");
-        flash.setAttribute("aria-hidden", "true");
-        tile.appendChild(flash);
-        if (!motionOnce(flash, [{ opacity: 0 }, { opacity: 0.08 }, { opacity: 0 }], 600, "kpiFlash")) {
-          tile.removeChild(flash);
-        }
-      }
+  function statusSentence() {
+    var configured = configuredCount();
+    var count = configured === null ? DASH : String(configured);
+    var head = count + " configured";
+    var counts = mapCounts(mergedRoutes());
+    if (counts.attention !== null && counts.attention > 0) {
+      // The problem leads: anyone scanning one line must not have to read past
+      // a request count to learn that something is wrong.
+      return String(counts.attention) + " of " + count +
+        " configured routes need attention.";
     }
-    countUpTo(vnode, old.n, cur.n, cur.suffix, 500);
+    var n = statusRequests();
+    if (n === null) {
+      // The ledger has not answered, so "no requests" would be a false zero.
+      return head + ". Request count unknown.";
+    }
+    if (n > 0) {
+      return head + ". " + String(n) + " requests in the last " +
+        String(USAGE_WINDOW_DAYS) + " days.";
+    }
+    var verified = mergedRoutes().some(function (rec) { return avgOf(rec) !== null; });
+    if (verified) {
+      return head + ". No requests recorded yet.";
+    }
+    return head + ". No requests recorded yet, and no route has runtime evidence.";
+  }
+
+  function buildStatusLine() {
+    var section = el("section", "statusline");
+    section.setAttribute("aria-label", "Status");
+    var snap = state.snap.health || null;
+    var failed = !!state.failed.health;
+    var fresh = freshnessAt(snap, failed);
+    var sentence;
+    if (!state.polledOnce) {
+      // Nothing has arrived yet. "No requests recorded" would be a claim about
+      // the gateway made before asking it.
+      sentence = (configuredCount() === null ? DASH : String(configuredCount())) +
+        " configured. Waiting for the first reading.";
+    } else if (fresh === "unreachable") {
+      // Sec 7: Region 1 keeps its function as ONE sentence, with no hedging.
+      // It must not borrow the panel body's copy ("This panel is unknown, not
+      // zero") or its Retry control: every panel below already offers one, and
+      // a region sentence that says "this panel" is not a sentence about the
+      // page. The AsOf below still carries the last successful time.
+      sentence = "The gateway is not responding.";
+    } else if (fresh === "stale") {
+      // Stale wraps the last good reading. It never replaces it with a bare
+      // "stale", and it never drops the as-of.
+      sentence = "Last known — " + statusSentence().replace(/\.$/, "") +
+        ", as of " + (snap && snap.asOf ? shortTime(snap.asOf) : DASH) + ".";
+    } else {
+      sentence = statusSentence();
+    }
+    if (sentence) {
+      section.appendChild(el("p", "statusline-sentence", sentence));
+    }
+
+    // C8, from the same snapshot and the same failed flag as the sentence
+    // above, so the two cannot disagree about staleness.
+    var asof = el("span", "as-of");
+    if (snap && snap.asOf) {
+      asof.appendChild(document.createTextNode(fresh === "stale" ? "Last updated " : "As of "));
+      var t = el("time");
+      t.dateTime = snap.asOf;
+      t.textContent = shortTime(snap.asOf);
+      asof.appendChild(t);
+    } else {
+      asof.appendChild(document.createTextNode("As of " + DASH));
+    }
+    section.appendChild(asof);
+
+    // C9: the same always-visible badge the panels carry.
+    var badge = el("span", "stale-badge", "STALE");
+    badge.hidden = fresh !== "stale";
+    section.appendChild(badge);
+    return section;
   }
 
   /* ---------- Obsidian provider topology ----------
@@ -952,11 +1165,51 @@
   // and its visible "as of" head are always derived from the same snapshot.
   // Panels that show static copy take no freshness head at all -- a timestamp
   // on content that was never fetched would be its own false claim.
+  /* A-A6. Every panel is named by its own title. The id must be unique per
+     panel, not per data source: three panels read the "health" source, so
+     "panel-title-health" was emitted three times and aria-labelledby resolved
+     to whichever one the document found first. */
+  var panelSeq = 0;
+  function labelPanel(panel, head, name) {
+    var title = panel.querySelector(".panel-title") ||
+      (head ? head.querySelector(".panel-title") : null);
+    if (!title) { return; }
+    if (!title.id) {
+      panelSeq += 1;
+      title.id = "panel-title-" + (name ? name + "-" : "") + panelSeq;
+    }
+    panel.setAttribute("aria-labelledby", title.id);
+  }
+
   function freshHead(panel, head, name, into) {
     var snap = state.snap[name] || null;
     var failed = !!state.failed[name];
-    panel.setAttribute("data-freshness", freshnessAt(snap, failed));
+    var fresh = freshnessAt(snap, failed);
+    panel.setAttribute("data-freshness", fresh);
     (into || head).appendChild(headFreshness(snap, failed));
+
+    // A-A6. `data-freshness` is invisible to assistive tech, and the STALE
+    // badge only reaches a screen reader that walks into the panel head. So
+    // the panel is named after its own title and, while it is stale,
+    // described with the same claim the badge makes. Entering the region then
+    // says the reading is stale, instead of leaving the operator to infer it
+    // from a badge they may never reach.
+    // The head is passed in unattached — every caller runs freshHead before
+    // panel.appendChild(head) — so querying the panel alone always found
+    // nothing and the labelling below silently never ran. Look in both.
+    labelPanel(panel, head, name);
+    var descId = "panel-stale-" + name;
+    if (fresh === "stale") {
+      var described = panel.querySelector("#" + descId);
+      if (!described) {
+        described = el("span", "visually-hidden", STALE_DESCRIPTION);
+        described.id = descId;
+        panel.appendChild(described);
+      }
+      panel.setAttribute("aria-describedby", descId);
+    } else {
+      panel.removeAttribute("aria-describedby");
+    }
   }
 
   /* ---------- D-07 map filter (STAGE-5 §4) ---------- */
@@ -1258,6 +1511,10 @@
     svg.appendChild(hub);
     svg.appendChild(gEcho);
     svg.appendChild(gCaret);
+    // Deferred to the next frame: getScreenCTM is null until the map is attached.
+    if (window.requestAnimationFrame) {
+      window.requestAnimationFrame(function () { sizeTopoHits(svg); });
+    }
     return svg;
   }
 
@@ -1295,8 +1552,14 @@
         // focusedTopoRoute resolve by data-route, so without it a rebuild on
         // the narrow spine silently dropped focus to <body> (QA, dev-qa).
         "data-route": name,
+        // Same contract as the radial node: the spine is one component with
+        // two layouts, so both layouts must expose selection identically.
+        "aria-pressed": state.sel === name ? "true" : "false",
         "aria-label": topoAriaLabel(name, rec, cls)
       });
+      // A-A11: the drawn spine node stays 34px; this transparent 44x44 rect is
+      // the padded hit area so the target meets >=44px without enlarging it.
+      g.appendChild(svgEl("rect", { x: 17, y: y - 22, width: 44, height: 44, rx: 12, fill: "transparent" }));
       g.appendChild(svgEl("rect", { x: 22, y: y - 17, width: 34, height: 34, rx: 9 }));
       var gl = svgEl("text", { x: 39, y: y + 3.5 });
       gl.textContent = glyphOf(name);
@@ -1394,14 +1657,6 @@
     var done = false;
     function release() { if (!done) { done = true; if (key) { motionRelease(); } } }
     return animateRaw(node, frames, dur, release);
-  }
-
-  // The leading integer of a rendered metric, so "482 ms" and "14/16" count
-  // their number and keep their suffix. Anything else (an em dash, a word) has
-  // no number to count and is left exactly as rendered.
-  function parseMetric(v) {
-    var m = /^(\d+)(.*)$/.exec(String(v));
-    return m ? { n: Number(m[1]), suffix: m[2] } : null;
   }
 
   // Count a stat to its new value. Schedules NO frame at all when motion is
@@ -1554,6 +1809,27 @@
     return g;
   }
 
+  // A-A11: interactive targets are measured in CSS pixels, but SVG geometry is
+  // in user units and this map scales its viewBox to fit. A fixed 44 units is
+  // therefore 22.7 CSS px at 901px and 41.5 at 1440. Convert the other way:
+  // divide 44 by the live screen scale so the target is 44 px at any width.
+  function sizeTopoHits(svg) {
+    if (!svg || !svg.querySelectorAll) { return; }
+    var m = svg.getScreenCTM ? svg.getScreenCTM() : null;
+    var s = m && isFinite(m.a) && m.a > 0 ? m.a : 1;
+    var u = 44 / s;
+    var hits = svg.querySelectorAll(".node-hit");
+    for (var i = 0; i < hits.length; i++) {
+      var cx = parseFloat(hits[i].getAttribute("data-cx"));
+      var cy = parseFloat(hits[i].getAttribute("data-cy"));
+      if (!isFinite(cx) || !isFinite(cy)) { continue; }
+      hits[i].setAttribute("x", (cx - u / 2).toFixed(1));
+      hits[i].setAttribute("y", (cy - u / 2).toFixed(1));
+      hits[i].setAttribute("width", u.toFixed(1));
+      hits[i].setAttribute("height", u.toFixed(1));
+    }
+  }
+
   function buildTopoNode(rec, name, cls, p, line) {
     var selected = state.sel === name;
     var g = svgEl("g", {
@@ -1561,12 +1837,28 @@
       tabindex: "0",
       role: "button",
       "data-route": name,
+      // Selection was carried only by the `sel` class, so a screen reader
+      // heard "button" before and after selecting a route and could never
+      // tell which one was pinned. aria-pressed is the state for a toggle.
+      "aria-pressed": selected ? "true" : "false",
       "aria-label": topoAriaLabel(name, rec, cls)
     });
     // Perspective cue: the lower half reads nearer. The node is never
     // larger than the hub.
     g.style.setProperty("--ns", p.y < TOPO.cy ? "0.94" : "1");
 
+    // A-A11: the drawn node is 44 USER units, and the map scales its viewBox to
+    // fit, so at 901px (scale 0.516) that rect rendered as 22.7 CSS px — half
+    // the target floor, on a node whose click listener is attached to this
+    // group. The hit rect below is re-sized in user units to land on 44 CSS px
+    // whatever the scale; sizeTopoHits() does that once the map is in the
+    // document and again on every resize.
+    g.appendChild(svgEl("rect", {
+      "class": "node-hit",
+      "data-cx": p.x.toFixed(1), "data-cy": p.y.toFixed(1),
+      x: (p.x - 22).toFixed(1), y: (p.y - 22).toFixed(1),
+      width: 44, height: 44, rx: 12, fill: "transparent"
+    }));
     g.appendChild(svgEl("rect", {
       x: (p.x - 22).toFixed(1), y: (p.y - 22).toFixed(1),
       width: 44, height: 44, rx: 12
@@ -1628,7 +1920,7 @@
         "class": "pin-cap", x: p.x.toFixed(1),
         y: (p.y + (p.y > TOPO.cy ? 54 : -30)).toFixed(1)
       });
-      cap.textContent = "SELECTED";
+      cap.textContent = "PINNED";
       g.appendChild(cap);
     }
 
@@ -1642,7 +1934,12 @@
         if (on) { line.classList.add("hot"); } else { line.classList.remove("hot"); }
       }
       if (!state.sel) {
-        state.hover = on ? name : "";
+        var next = on ? name : "";
+        // P2-6: only rebuild the strip when the hovered route actually changes,
+        // so re-entering the same node does not restart its animation. Hover
+        // itself never starts the travel/ambient motion (those are poll-driven).
+        if (next === state.hover) { return; }
+        state.hover = next;
         renderTopoStrip();
       }
     }
@@ -1667,6 +1964,10 @@
     var strip = el("div", "topo-strip");
     strip.id = "topo-strip";
     strip.setAttribute("aria-live", "polite");
+    // STAGE-5 §7.1 and §8 A-A7: exactly one polite region per map, and it is
+    // atomic. Without this a screen reader announces only the fragment that
+    // changed ("620 ms"), which is not a sentence.
+    strip.setAttribute("aria-atomic", "true");
     renderIntoStrip(strip, routes);
     return strip;
   }
@@ -1687,7 +1988,7 @@
     if (!name || !rec) {
       strip.appendChild(el("div", "ts-idle",
         routes.length
-          ? "Focus or select a route to read its detail here."
+          ? "No route selected. Tab into the map, or click a node."
           : "No deployments are reporting."));
       return;
     }
@@ -2190,6 +2491,9 @@
     left.appendChild(el("div", "panel-sub", "A first request, in under a minute."));
     head.appendChild(left);
     panel.appendChild(head);
+    // Quick start reads no source, so it never went through freshHead; without
+    // this it was the one panel a screen reader could not name.
+    labelPanel(panel, head, "quickstart");
 
     var origin = window.location.origin;
     var urlRow = el("div", "qs-url");
@@ -2407,13 +2711,29 @@
     return Math.round((now - first) / 86400000);
   }
 
+  // STAGE-5 §5: every column carries a spoken name, and the chart is a single
+  // tab stop. One sentence per column is built here and used twice — as the
+  // column's accessible name and as the echo line's text — so the two cannot
+  // drift apart the way a hand-written caption would.
+  function usageColName(c) {
+    if (!c.inLedger) { return c.day + ": not yet recording"; }
+    var s = c.b ? (num(c.b.succeeded) || 0) : 0;
+    var f = c.b ? (num(c.b.failed) || 0) : 0;
+    var u = c.b ? (num(c.b.unfinished) || 0) : 0;
+    return c.day + ": " + c.total + " requests, " + s + " succeeded, " + f +
+      " failed, " + u + " unfinished";
+  }
+
   function buildUsageChart(byDay, win, firstDay) {
     var W = 720, H = 150, pad = 6;
     var svg = svgEl("svg", {
       viewBox: "0 0 " + W + " " + H,
       role: "group",
+      tabindex: "0",
       "aria-label": "Requests per day, " + USAGE_WINDOW_DAYS +
-        " days, starting " + win.drawFrom
+        " days, starting " + win.drawFrom +
+        ". Press Left and Right arrows to read each day.",
+      "aria-describedby": "usage-focus-echo"
     });
     svg.setAttribute("class", "usage-chart");
 
@@ -2426,6 +2746,13 @@
     pat.appendChild(svgEl("line", { x1: "0", y1: "0", x2: "0", y2: "6",
       stroke: "var(--chart-unfinished)", "stroke-width": "3" }));
     defs.appendChild(pat);
+    // P2-5: a second, texture channel for FAILED so succeeded (solid) vs failed
+    // (horizontal hatch) survive greyscale and colour-vision deficiency; the
+    // unfinished slice keeps its 45-degree hatch above.
+    var fpat = svgEl("pattern", { id: "usage-fail-hatch", width: "6", height: "6", patternUnits: "userSpaceOnUse" });
+    fpat.appendChild(svgEl("rect", { width: "6", height: "6", fill: "var(--chart-failed)" }));
+    fpat.appendChild(svgEl("line", { x1: "0", y1: "0", x2: "6", y2: "0", stroke: "var(--chart-track)", "stroke-width": "2" }));
+    defs.appendChild(fpat);
     svg.appendChild(defs);
 
     var cols = [], cursor = parseDay(win.drawFrom), end = parseDay(win.to), max = 0;
@@ -2434,22 +2761,37 @@
       var b = byDay[key] || null;
       var total = b ? (num(b.requests) || 0) : 0;
       if (total > max) { max = total; }
-      cols.push({ day: key, inLedger: !firstDay || key >= firstDay, b: b });
+      cols.push({ day: key, inLedger: !firstDay || key >= firstDay, b: b,
+        total: total });
       cursor.setDate(cursor.getDate() + 1);
     }
+
+    // P2-5: a data summary that exists in the DOM as the chart's text
+    // alternative, so the chart is readable without seeing the bars.
+    var descParts = [];
+    for (var di = 0; di < cols.length; di++) { descParts.push(usageColName(cols[di])); }
+    var desc = svgEl("desc", {});
+    desc.textContent = "Requests per day. " + descParts.join("; ") + ".";
+    svg.appendChild(desc);
 
     var slot = (W - pad * 2) / Math.max(cols.length, 1);
     var bw = Math.max(3, Math.min(26, slot - 3));
     for (var i = 0; i < cols.length; i++) {
       var c = cols[i], x = pad + i * slot + (slot - bw) / 2;
-      var g = svgEl("g", {});
+      var g = svgEl("g", {
+        "class": "usage-col",
+        id: "usage-col-" + c.day,
+        "data-day": c.day,
+        role: "img",
+        "aria-label": usageColName(c)
+      });
       var title = svgEl("title", {});
       if (!c.inLedger) {
         // Before the ledger existed: a visible gap, never a zero-length
         // column. A zero would claim the gateway was measuring then.
         g.appendChild(svgEl("rect", { x: x, y: pad, width: bw, height: H - pad * 2,
           fill: "none", stroke: "var(--border-soft)", "stroke-dasharray": "2 4" }));
-        title.textContent = c.day + ": not yet recording";
+        title.textContent = usageColName(c);
       } else {
         var s = c.b ? (num(c.b.succeeded) || 0) : 0;
         var f = c.b ? (num(c.b.failed) || 0) : 0;
@@ -2464,7 +2806,7 @@
         }
         if (f > 0) {
           g.appendChild(svgEl("rect", { x: x, y: yF, width: bw, height: yS - yF,
-            fill: "var(--chart-failed)" }));
+            fill: "url(#usage-fail-hatch)" }));
         }
         if (s > 0) {
           g.appendChild(svgEl("rect", { x: x, y: yS, width: bw, height: H - pad - yS,
@@ -2475,13 +2817,57 @@
           g.appendChild(svgEl("rect", { x: x, y: H - pad - 1, width: bw, height: 1,
             fill: "var(--chart-track)" }));
         }
-        title.textContent = c.day + ": " + total + " requests, " + s +
-          " succeeded, " + f + " failed, " + u + " unfinished";
+        title.textContent = usageColName(c);
       }
       g.appendChild(title);
       svg.appendChild(g);
     }
-    return svg;
+
+    // The echo is a fixed line, not a tooltip: it exists in every state so
+    // aria-describedby always resolves, and it is announced on every move.
+    var echo = el("p", "usage-focus");
+    echo.id = "usage-focus-echo";
+    echo.setAttribute("role", "status");
+    echo.setAttribute("aria-live", "polite");
+    echo.setAttribute("aria-atomic", "true");
+
+    var nodes = svg.querySelectorAll(".usage-col");
+    var idx = nodes.length ? nodes.length - 1 : -1;
+
+    function show(n) {
+      if (!nodes.length) { return; }
+      if (idx >= 0 && nodes[idx]) { nodes[idx].classList.remove("is-focused"); }
+      if (n < 0) { n = 0; }
+      if (n > nodes.length - 1) { n = nodes.length - 1; }
+      idx = n;
+      var node = nodes[idx];
+      node.classList.add("is-focused");
+      svg.setAttribute("aria-activedescendant", node.id);
+      echo.textContent = node.getAttribute("aria-label") || "";
+    }
+
+    svg.addEventListener("focus", function () { show(idx); });
+    svg.addEventListener("keydown", function (e) {
+      var k = e.key;
+      if (k !== "ArrowLeft" && k !== "ArrowRight" && k !== "Home" && k !== "End") {
+        return;
+      }
+      // Arrow keys move within the chart, so the page never scrolls sideways
+      // while a keyboard user is reading the columns.
+      e.preventDefault();
+      if (k === "ArrowLeft") { show(idx - 1); }
+      else if (k === "ArrowRight") { show(idx + 1); }
+      else if (k === "Home") { show(0); }
+      else { show(nodes.length - 1); }
+    });
+
+    var block = el("div", "usage-chart-block");
+    block.appendChild(svg);
+    block.appendChild(echo);
+    // Seed the line with the newest day so it never reads as empty before the
+    // chart is focused.
+    show(idx);
+    return block;
   }
 
   function buildUsagePanel() {
@@ -2735,13 +3121,20 @@
     panel.appendChild(t);
 
     // A bounded table without a footer silently implies that only this many
-    // requests happened. The bound follows the parameter the page requested.
+    // requests happened. Two bounds bite here, not one: the server page this
+    // page asked for (echoed back as `limit`) and the six rows the panel draws.
+    // A footer that watched only the server bound stayed silent while hiding
+    // four rows it had already fetched — the same false claim, one level down.
     var recentPayload = readDisplay("recent");
-    var shown = recentPayload ? num(pick(recentPayload, ["limit"])) : null;
-    if (shown !== null && rows.length >= shown) {
+    var pageSize = recentPayload ? num(pick(recentPayload, ["limit"])) : null;
+    if (pageSize !== null && rows.length >= pageSize) {
       panel.appendChild(el("p", "req-foot",
-        "Showing the most recent " + shown +
-        " requests. Older requests are not retained in memory."));
+        "Showing the most recent " + limit + " of the " + pageSize +
+        " fetched. Older requests are not retained in memory."));
+    } else if (rows.length > limit) {
+      panel.appendChild(el("p", "req-foot",
+        "Showing the most recent " + limit + " of " + rows.length +
+        " in the ledger."));
     }
     return panel;
   }
@@ -2869,167 +3262,15 @@
     }
   }
 
-  /* ---------- lifecycle (spec 5) ----------
-     Three server-side gates decide whether this works: admin auth, loopback
-     only, and SABIROUTE_ALLOW_LIFECYCLE=1. The console reads
-     /admin/gateway/capabilities, which evaluates all three server-side, and
-     pre-disables each button the server reports as refused, rendering the
-     server's own reason as visible text (a disabled button takes no pointer
-     events, so a tooltip on it would be unreachable). If capabilities could
-     not be fetched the buttons stay enabled and the gate's 403 is shown
-     verbatim on attempt: the server is always the authority. */
-  var LIFECYCLE_COPY = {
-    restart: {
-      title: "Restart the gateway?",
-      body: "The gateway will stop serving for a few seconds.",
-      confirm: "Restart",
-      banner: "Gateway restarting…"
-    },
-    shutdown: {
-      title: "Shut down the gateway?",
-      body: "The gateway will stop until started again.",
-      confirm: "Shut down",
-      banner: "Gateway shutting down…"
-    }
-  };
-
   function authHeader() {
     var key = readKey();
     return key ? { Authorization: "Bearer " + key } : {};
   }
 
-  function confirmLifecycle(action) {
-    var copy = LIFECYCLE_COPY[action];
-    if (!copy) { return; }
-    var back = el("div", "modal-back");
-    var box = el("div", "modal");
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", "true");
-    box.setAttribute("aria-labelledby", "lifecycle-title");
-
-    var title = el("h3", "modal-title", copy.title);
-    title.id = "lifecycle-title";
-    box.appendChild(title);
-    box.appendChild(el("p", "modal-body", copy.body));
-
-    var row = el("div", "modal-actions");
-    var closed = false;
-    function close() {
-      if (closed) { return; }
-      closed = true;
-      if (back.parentNode) { back.parentNode.removeChild(back); }
-      document.removeEventListener("keydown", onKey);
-    }
-    function onKey(e) { if (e.key === "Escape") { close(); } }
-
-    var cancel = el("button", "btn", "Cancel");
-    cancel.type = "button";
-    cancel.addEventListener("click", close);
-
-    var go = el("button", "btn is-stop", copy.confirm);
-    go.type = "button";
-    go.addEventListener("click", function () { close(); postLifecycle(action); });
-
-    row.appendChild(cancel);
-    row.appendChild(go);
-    box.appendChild(row);
-    back.appendChild(box);
-    back.addEventListener("click", function (e) { if (e.target === back) { close(); } });
-    document.addEventListener("keydown", onKey);
-    document.body.appendChild(back);
-    go.focus();
-  }
-
-  function postLifecycle(action) {
-    fetch("/admin/gateway/" + action, {
-      method: "POST",
-      credentials: "omit",
-      cache: "no-store",
-      headers: authHeader()
-    }).then(function (response) {
-      if (response.status === 403) {
-        return response.json().then(function (body) {
-          toast(body.detail || "Lifecycle is disabled");
-        }, function () { toast("Lifecycle refused (403)"); });
-      }
-      if (!response.ok) {
-        toast("Lifecycle call failed (" + response.status + ")");
-        return;
-      }
-      startReconnect(action);
-    }, function () {
-      toast("Lifecycle call failed: network");
-    });
-  }
-
-  function startReconnect(action) {
-    state.reconnecting = true;
-    state.reconnectFailed = false;
-    state.reconnectBanner = (LIFECYCLE_COPY[action] || {}).banner || "Reconnecting…";
-    state.reconnectUntil = Date.now() + 30000;
-    document.body.classList.add("is-reconnecting");
-    renderStage();
-    pollUntilBack();
-  }
-
-  function stopReconnect(failed) {
-    state.reconnecting = false;
-    state.reconnectFailed = !!failed;
-    document.body.classList.remove("is-reconnecting");
-    renderStage();
-  }
-
-  function pollUntilBack() {
-    if (!state.reconnecting) { return; }
-    fetch(ENDPOINTS.health, {
-      credentials: "omit",
-      cache: "no-store",
-      headers: authHeader()
-    }).then(function (response) {
-      if (response.ok) {
-        stopReconnect(false);
-        load();
-        return;
-      }
-      nextReconnectPoll();
-    }, function () {
-      nextReconnectPoll();
-    });
-  }
-
-  function nextReconnectPoll() {
-    if (Date.now() > state.reconnectUntil) {
-      // A spinner that never resolves is a lie; say it plainly instead.
-      stopReconnect(true);
-      return;
-    }
-    window.setTimeout(pollUntilBack, 1000);
-  }
-
-  function buildReconnectBanner() {
-    if (!state.reconnecting && !state.reconnectFailed) { return null; }
-    var banner = el("div", "banner" + (state.reconnectFailed ? " is-bad" : ""));
-    banner.setAttribute("role", "status");
-    banner.appendChild(el("b", null, state.reconnectFailed
-      ? "Gateway did not come back."
-      : state.reconnectBanner));
-    banner.appendChild(el("span", null, state.reconnectFailed
-      ? " Start it manually."
-      : " Polling /admin/health once a second."));
-    return banner;
-  }
-
   function buildFoot() {
     var foot = el("div", "stage-foot");
     var sentence = el("span");
-    sentence.appendChild(document.createTextNode("Read-only except "));
-    sentence.appendChild(el("b", null, "Restart"));
-    sentence.appendChild(document.createTextNode(" and "));
-    sentence.appendChild(el("b", null, "Shut down"));
-    sentence.appendChild(document.createTextNode(
-      ", which stop the gateway. They are disabled unless "));
-    sentence.appendChild(el("code", null, "SABIROUTE_ALLOW_LIFECYCLE=1"));
-    sentence.appendChild(document.createTextNode("."));
+    sentence.appendChild(document.createTextNode("Read-only."));
     foot.appendChild(sentence);
     foot.appendChild(el("span", null, "SabiRoute decides. LiteLLM executes."));
     return foot;
@@ -3043,6 +3284,33 @@
   }
 
   var loadInFlight = false;
+
+  // P1-1: one page-level polite announcer (#announcer), updated only when the
+  // summary actually changes, so a no-op poll says nothing. The map's detail
+  // strip keeps its own selection announcements (A-A7); this covers page state
+  // (data change, current<->stale, failure/recovery), a disjoint event set, so
+  // the two never announce the same change twice.
+  function pollSummary() {
+    if (state.error) {
+      return state.keyRejected ? "Credential rejected." : "Gateway unreachable.";
+    }
+    var deps = toRecords(readLive("health"));
+    var n = deps.length;
+    var unobserved = 0;
+    for (var i = 0; i < n; i++) { if (stateOf(deps[i]).tone === "unknown") { unobserved++; } }
+    var s = n + (n === 1 ? " deployment reporting." : " deployments reporting.");
+    if (n && unobserved === n) { s += " No route measured yet."; }
+    var anyFailed = false;
+    for (var k in state.failed) { if (state.failed[k]) { anyFailed = true; break; } }
+    if (anyFailed) { s += " Some readings are stale."; }
+    return s;
+  }
+  function announce(text) {
+    if (text === state.announced) { return; }
+    state.announced = text;
+    var box = document.getElementById("announcer");
+    if (box) { box.textContent = text; }
+  }
 
   function load() {
     // One cycle at a time. The interval can fire while a previous cycle is
@@ -3092,7 +3360,9 @@
         } else if (!firstErr) { firstErr = item.error; }
       }
       state.data = data;
-      state.caps = data.caps || null;
+      // From here on, an absent reading is a finding about the gateway rather
+      // than the first paint not having asked yet.
+      state.polledOnce = true;
       state.error = firstErr;
       state.dailyError = dailyErr;
       // Freshness is per endpoint: the snapshots and failure flags were set
@@ -3105,6 +3375,7 @@
       updateRecentFreshness();
       renderRail();
       renderStage();
+      announce(pollSummary());
       if (state.keyRejected) { toast("Credential rejected - cleared"); }
     }).then(function () {
       loadInFlight = false;
@@ -3147,9 +3418,26 @@
     // The map swaps between the ellipse and the narrow spine at 900px. Watch
     // the boundary rather than polling it, so the swap is not deferred to the
     // next 15-second poll.
+    // C13. The inline bootstrap already set `data-theme` before first paint;
+    // this re-applies it so the `color-scheme` meta agrees with the tokens,
+    // and then follows the OS while (and only while) the choice is System.
+    applyTheme(readThemeChoice());
+    if (window.matchMedia) {
+      var schemeQuery = window.matchMedia("(prefers-color-scheme: light)");
+      if (schemeQuery.addEventListener) {
+        schemeQuery.addEventListener("change", function () {
+          if (readThemeChoice() !== "system") { return; }
+          applyTheme("system");
+        });
+      }
+    }
+
     var narrowNow = window.matchMedia(TOPO_NARROW).matches;
     window.addEventListener("resize", function () {
       var narrow = window.matchMedia(TOPO_NARROW).matches;
+      // The ellipse scales with the viewport, so the hit areas must be
+      // re-derived on every resize, not only when the map swaps form.
+      sizeTopoHits(document.querySelector(".topo-svg"));
       if (narrow === narrowNow) { return; }
       narrowNow = narrow;
       renderStage();
