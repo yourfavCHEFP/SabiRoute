@@ -4,32 +4,37 @@ Scope: items 4 and 5 of `PHASE-15-STATUS-2026-12-03.md`. Neither can be closed
 by an agent: one is prohibited by `CLAUDE.md` §9A, the other needs a person
 listening. This is the procedure for each.
 
-## 1. `docs/planning/APPROVALS.md` — owner-only, about 5 minutes
+## 1. `docs/planning/APPROVALS.md` — there is no Phase 15 entry
 
-Agents may not edit it. The work is mechanical.
+Checked against the file on 2026-12-03. It carries three sections —
+SCOPE_v1.md, ADR-001, FS-001 — and **no Phase 15 or console entry**. An earlier
+draft of this document told the owner to "tick the Phase 15 boxes"; that
+instruction was wrong. There is nothing here to tick for Phase 15.
 
-1. Open `docs/planning/APPROVALS.md`.
-2. Find the Phase 15 / console slice entries.
-3. Change the status line from `Proposed` to `Accepted` for each slice you approve.
-4. Tick that slice's checkbox.
-5. Enter the decision date and your initials.
-6. Touch nothing else in the file.
+What the file does show, and what is genuinely unresolved:
 
-Verify (expect no output for the approved slices):
+- All three sections carry `Approved by: owner Date: 2026-12-02`, while every
+  checkbox above those lines is unticked.
+- The file's own procedure says acceptance means changing that document's first
+  status line to `Accepted (YYYY-MM-DD, owner)`. No file under `docs/planning`
+  contains such a line, and `SCOPE_v1.md` has no status line at all — line 3 is
+  a metadata paragraph — so step 2 of the procedure has nowhere to land.
+- The gate reads "Agents may not start a slice until its document is Accepted."
+  Phase 15 was built and merged on 2026-12-03 under that gate.
 
-```
-grep -n "Proposed" docs/planning/APPROVALS.md
-```
+Owner decision — one of:
 
-Record: append one line to item 2 of `PHASE-15-CLOSURE-2026-12-02.md`:
+- **(a)** Treat 2026-12-02 as the real acceptance date and reconcile: tick the
+  boxes, add `Accepted (2026-12-02, owner)` where a status line exists or create
+  one, and commit those documents alone as the file requires; or
+- **(b)** Demote the footers to "approved in principle; formal acceptance not
+  executed" and keep the gate honest about it.
 
-```
-Item 2 closed YYYY-MM-DD: APPROVALS.md slices marked Accepted at <sha>.
-```
+Separately: decide whether Phase 15 should have a retroactive entry. It has
+none today, and nothing in the build waits on one.
 
-Acceptance: every slice the Phase 15 build rests on is `Accepted`, or is
-explicitly listed as deferred with a reason. Do not mark a slice Accepted
-merely to unblock a status line.
+Acceptance: APPROVALS.md and the three documents agree with each other, and
+nothing claims a state the documents themselves do not show.
 
 ## 2. Human screen-reader pass — human-only, about 20 minutes
 

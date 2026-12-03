@@ -60,8 +60,11 @@ Ordered by value, not by section number.
    no horizontal overflow (`scripts/phase15_verdict_measure.mjs`). The
    aesthetic question is still the owner's, but the wrap risk it named does not
    exist.
-4. **`docs/planning/APPROVALS.md`** — owner-only mechanical steps. See
-   `PHASE-15-OWNER-ACTIONS-2026-12-03.md` §1 for the exact procedure.
+4. **`docs/planning/APPROVALS.md`** — checked 2026-12-03: the file has **no
+   Phase 15 entry**, so there is nothing to tick for this phase. See
+   `PHASE-15-OWNER-ACTIONS-2026-12-03.md` §1 for the reconciliation decision it
+   does need (its three existing sections claim approval while every checkbox
+   is unticked).
 5. **Human screen-reader pass** — accepted substitute; stays a recorded gap,
    not a closed item. See `PHASE-15-OWNER-ACTIONS-2026-12-03.md` §2 for a
    twenty-minute VoiceOver protocol that would discharge it.
