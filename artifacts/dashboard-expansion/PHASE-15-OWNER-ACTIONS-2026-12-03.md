@@ -44,7 +44,9 @@ The automated substitute is already accepted, so this is optional. It is the
 only thing that upgrades the claim from "accessibility tree verified" to
 "human-verified".
 
-Protocol (macOS, VoiceOver):
+Protocol (macOS, VoiceOver). The operational form, with the expected
+announcement for each step captured from the real accessibility tree, is
+`SCREEN-READER-SHEET-2026-12-03.md`:
 
 1. Start the fixture server:
    `SABIROUTE_ADMIN_KEY=<key> PYTHONPATH=src ./.venv/bin/python scripts/phase15_browser_verify.py`
