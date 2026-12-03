@@ -84,7 +84,7 @@ model_list:
       long_context: unknown
       tool_use: true
       structured_output: unknown
-      json: unknown
+      json: false
       streaming: true
       low_latency: unknown
       embedding: unknown
@@ -155,7 +155,7 @@ model_list:
       coding: unknown
       reasoning: unknown
       vision: unknown
-      long_context: unknown
+      long_context: true
       tool_use: true
       structured_output: true
       json: true
@@ -179,8 +179,8 @@ model_list:
       chat: true
       coding: unknown
       reasoning: unknown
-      vision: unknown
-      long_context: unknown
+      vision: true
+      long_context: true
       tool_use: true
       structured_output: true
       json: true
@@ -229,7 +229,7 @@ model_list:
       coding: unknown
       reasoning: unknown
       vision: unknown
-      long_context: unknown
+      long_context: true
       tool_use: true
       structured_output: true
       json: true
@@ -253,10 +253,10 @@ model_list:
       coding: unknown
       reasoning: unknown
       vision: unknown
-      long_context: unknown
+      long_context: true
       tool_use: true
-      structured_output: unknown
-      json: unknown
+      structured_output: false
+      json: false
       streaming: true
       low_latency: unknown
       embedding: unknown
@@ -278,7 +278,7 @@ model_list:
       coding: unknown
       reasoning: unknown
       vision: unknown
-      long_context: unknown
+      long_context: true
       tool_use: true
       structured_output: true
       json: true

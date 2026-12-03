@@ -30,6 +30,16 @@ until a request explicitly requires a capability.
 Rows carry the most recent evidence inline; the heading date marks the matrix's
 original creation.
 
+**Superseded for the six reachable aliases (2026-12-03).** The
+`All other capabilities` column below predates the 2026-12-03 probe, which
+measured `streaming`, `json`, `tool_use`, `long_context` and `vision` for
+`sabiroute-groq`, `-cloudflare`, `-openrouter`, `-nvidia`, `-cohere` and
+`-pollinations`. For those six, the dated record in
+`artifacts/phase11-capability-matrix-2026-12-03.md` and the
+*2026-12-03 capability probe* section below are authoritative;
+`tests/test_capability_evidence_contract.py` fails if `config/config.yaml`
+claims a capability that matrix does not list as SUPPORTED.
+
 | Deployment alias | `chat` | All other capabilities | Evidence |
 |---|---|---|---|
 | `sabiroute-openai` | unknown | unknown | No deployment-specific runtime evidence collected |
@@ -172,3 +182,35 @@ is kept internally and is not returned in response headers or the response body.
 
 Only the deployment-specific capabilities listed as true in the evidence matrix
 are enabled. No capability is explicitly unsupported (`false`).
+
+## 2026-12-03 capability probe
+
+Same script, five capabilities, the six reachable aliases. This run supersedes
+the three-capability 2026-11-23 section above for those six aliases: it adds
+`long_context` and `vision`, and it fixes a probe defect that had made
+`openrouter`'s `json` cell read `UNSUPPORTED` (the answer was cut by the token
+budget, not refused). Full record and per-cell latencies:
+`artifacts/phase11-capability-matrix-2026-12-03.md`.
+
+| alias | streaming | json | tool_use | long_context (~12k) | vision |
+|---|---|---|---|---|---|
+| `sabiroute-groq` | SUPPORTED | **false** (400) | SUPPORTED | unknown (429 quota) | not applicable |
+| `sabiroute-cloudflare` | SUPPORTED | SUPPORTED | SUPPORTED | SUPPORTED | not applicable |
+| `sabiroute-openrouter` | SUPPORTED | SUPPORTED | SUPPORTED | SUPPORTED | SUPPORTED |
+| `sabiroute-nvidia` | SUPPORTED | SUPPORTED | SUPPORTED | SUPPORTED | not applicable |
+| `sabiroute-cohere` | SUPPORTED | **false** (400) | SUPPORTED | SUPPORTED | not applicable |
+| `sabiroute-pollinations` | SUPPORTED | SUPPORTED | SUPPORTED | SUPPORTED | not applicable |
+
+`long_context` is a threshold claim: the probe buried `PELICAN-7741` at 60%
+depth in a ~12k-token prompt and required it back. A pass says the context was
+*used at 12k tokens*; it says nothing about the model's true window. `vision`
+was probed only where the configured model is multimodal (gemini-3.8-flash via
+openrouter); elsewhere the cell is `not applicable` rather than a false
+negative. `groq`'s `long_context` stays **unknown**: the provider answered with
+HTTP 429 "Request too large", a quota refusal, and a quota is not a model
+property.
+
+Config flags were set from this evidence only — `json: false` for groq and
+cohere, `json`/`structured_output: false` for cohere, `long_context: true` for
+cloudflare, openrouter, nvidia, cohere and pollinations, `vision: true` for
+openrouter. Everything else stays `unknown`.

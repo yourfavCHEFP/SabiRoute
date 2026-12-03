@@ -10,6 +10,32 @@ Acceptance for Phase 14 is "compare against the unchanged deterministic
 baseline". This tool performs that comparison and labels its evidence. It does
 not tune the baseline, and it refuses to run if the baseline has been retuned.
 
+## Amended acceptance (decision D5, recorded 2026-12-03, before the run)
+
+The original Phase 14 acceptance required a comparison in which two strategies
+could plausibly differ. Against the six reachable aliases the earlier measured
+run could not: `groq` was simultaneously first in configured priority order and
+highest under `deterministic-v1`, so both strategies selected the same
+deployment and the comparison was **degenerate**. It measured agreement that
+the data forced, not routing quality.
+
+The acceptance is amended, and this paragraph is written **before** the run
+that follows it, so it cannot be fitted to the results:
+
+> Phase 14 compares **four** strategies over one identical set of real provider
+> observations: `priority`, `latency`, `cost`, and `measured`. At least two of
+> them must be *capable* of disagreeing by construction — they rank on
+> different quantities (configured order, observed latency, declared price,
+> measured score) — and the published table reports where they actually do
+> disagree. If the strategies still select identically, the record says so and
+> explains why; the data is never tuned to manufacture a difference.
+
+`cost` ranks on `input_cost_per_million_tokens` + `output_cost_per_million_tokens`
+from `config/config.yaml`. Prices there are optional metadata, so when a
+candidate does not declare them the strategy falls back to configured order and
+labels the fallback `cost_undeclared` rather than ranking only the priced half.
+That fallback is itself a finding, and it is reported as one.
+
 ## Relationship to `scripts/benchmark_routing.py`
 
 **`scripts/benchmark.py` supersedes `scripts/benchmark_routing.py` as the
@@ -378,3 +404,35 @@ or `sabiroute-gemini` (both configured ahead of groq, both account-blocked)
 reachable so priority selects a deployment that measured does not. See the
 measured-result sections above. Until then the status is **In progress**, not
 Complete. Do not upgrade it on the strength of the 2026-11-23 runs alone.
+
+## Four-strategy measured run, 2026-12-03
+
+Full record, including every per-alias percentile and the fixture hash:
+`artifacts/phase14-nondegenerate-2026-12-03.md`. Observations are 72 real
+provider calls (6 aliases × 12, 1.5 s apart), replayed through the harness with
+`--requests 7` after a 5-observation warm start.
+
+| strategy | requests | success | fallback | unroutable | mean ms | p50 ms | p95 ms |
+|---|---|---|---|---|---|---|---|
+| priority | 7 | 100.0% | 0.0% | 0.0% | 1089.9 | 991.7 | 1688.9 |
+| measured | 7 | 100.0% | 0.0% | 0.0% | 1089.9 | 991.7 | 1688.9 |
+| latency | 7 | 100.0% | 0.0% | 0.0% | 1089.9 | 991.7 | 1688.9 |
+| cost | 7 | 100.0% | 0.0% | 0.0% | 1089.9 | 991.7 | 1688.9 |
+
+All four select `sabiroute-groq` on every request. That is stated plainly
+because it is the result: on this candidate set `groq` is genuinely first in
+configured order, fastest (1086 ms mean against 2187 ms for the next best) and
+12/12 reliable, so three different quantities agree for three different
+reasons. `cost` does not rank at all — no deployment declares a price — and its
+agreement is labelled `cost_undeclared`, not counted as a result.
+
+The strategies do not agree on the rest of the order. `priority` places
+`openrouter` third and `pollinations` sixth; `latency` and `measured` invert
+that pair, because openrouter is both the slowest (10441 ms) and least reliable
+(9/12) of the six. Two of six positions differ.
+
+What would make the first selection differ is not more engineering: it is a
+declared price per deployment (for `cost`) or a candidate set in which the
+fastest deployment is not also the most reliable. Until one of those exists,
+`measured` beating `priority` is not demonstrated here, and this document does
+not claim it.
