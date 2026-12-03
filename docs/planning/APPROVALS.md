@@ -36,8 +36,8 @@ Approved by: SabiRoute owner  Date: 2026-12-02  Conditions: none
 ## FS-001 (agent-protocol compatibility)
 - [x] Open questions Q1 to Q4 answered or defaults accepted (Claude Code first, then Codex; tools in M2; verify Codex requirements before M3; reject image blocks for now).
 - [x] New routes stay behind flags, default off, until their conformance suites pass.
-- [ ] The discovery report (`docs/planning/prompts/01_fs001_discovery.md`) is finished and the estimates are revised before M1 starts.
+- [x] The discovery report (`docs/planning/prompts/01_fs001_discovery.md`) is finished and the estimates are revised before M1 starts.
 
-  **Open, deliberately.** The prompt exists at `docs/planning/prompts/01_fs001_discovery.md`; its output `docs/planning/discovery/FS-001-discovery.md` does not exist yet. Started 2026-12-03. The condition below is what carries acceptance until it lands, and M1 does not start until it does.
+  **Met 2026-12-03.** Report at `docs/planning/discovery/FS-001-discovery.md`; estimates revised in FS-001's effort line and milestone table, and in SCOPE_v1's A1 and A2 rows. M1 began the same day: `src/sabiroute/protocols/` (internal request form, Anthropic adapter, chat projection, 36 conformance tests).
 
 Approved by: SabiRoute owner  Date: 2026-12-02  Conditions: re-estimate after discovery

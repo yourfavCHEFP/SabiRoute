@@ -3,9 +3,9 @@
 - **Status:** Accepted (2026-12-02, owner) with condition: re-estimate after discovery
 - **Date / owner:** 22 November 2026 / SabiRoute owner
 - **Existing phases:** 01 (gateway request path), 09 (authentication), 10 (budgets), 11 (capability derivation), 14 (benchmarks), 18 (regression tests); setup CLI overlaps feature 9 (config-as-code and setup CLI)
-- **Base commit:** `9f162dede9f1320ec52f6cc654e1269b2e1e7e10`
+- **Base commit:** `2072dbf` (head of `main` at the 2026-12-03 discovery; the original `9f162de` is stale)
 - **Scope source:** `SCOPE_v1.md`, additions A1 (protocol compatibility), A2 (prompt-cache passthrough), A3 (OpenTelemetry export)
-- **Effort:** author's estimate, unverified: milestones M0 to M3 about 9 to 13 ideal days; M5 about 2 to 4; M4 is counted inside feature 9 (8 days). Re-estimate after the discovery task in `prompts/01_fs001_discovery.md`.
+- **Effort:** re-estimated after the 2026-12-03 discovery (`docs/planning/discovery/FS-001-discovery.md` §E), still an estimate, not a measurement: milestones M0 to M3 about 14 to 22 ideal days; M5 about 3 to 5, best split M5a cache passthrough (~1) and M5b OpenTelemetry (~2 to 4); M4 is counted inside feature 9 (8 days).
 
 ## User and task
 
@@ -17,7 +17,7 @@ A developer or small team (D-01) points a coding agent at SabiRoute by setting a
 - Model traffic enters through `POST /v1/chat/completions` only. No `/v1/messages` or `/v1/responses` route exists, and a search found no `/v1/models` route.
 - Clients authenticate with `Authorization: Bearer`, and `src/sabiroute/api/completions.py` rejects credentials supplied in the request body.
 - Streaming is implemented (`LiteLLMStream`, stream options handling). Tool and tool-choice usage is detected for capability eligibility (`capabilities.py`, `request_transform/capability.py`).
-- A `request_transform/` package exists with `canonical.py`, `pipeline.py`, `guard.py`, `compression.py`. The author has not read `canonical.py` and does not know whether it can represent tool calls and system prompts for new protocols.
+- A `request_transform/` package exists with `canonical.py`, `pipeline.py`, `guard.py`, `compression.py`. **Read at the 2026-12-03 discovery:** `canonical.py` is a 68-line byte-canonicaliser over the `messages` list only. It models no request fields, and its callers pass `messages` and nothing else, so system prompts, tool definitions, `tool_choice`, `stream` and `max_tokens` have no representation there. The package also ships dark (`OptimizationPolicy.enabled` defaults `False`), making it a no-op on the request path. [Verified by inspection, `docs/planning/discovery/FS-001-discovery.md` §A]
 - Request body-size and deadline middleware exist (`api/body_limit.py`, `api/deadline.py`).
 - LiteLLM is pinned at 1.110.2 in `uv.lock`.
 
@@ -39,12 +39,12 @@ A developer or small team (D-01) points a coding agent at SabiRoute by setting a
 **Non-goals (first release)**
 - Claiming compatibility with every client or every protocol feature (batches, files API, computer-use tools, audio, embeddings).
 - Image or document content blocks unless the capability layer can verify the selected provider supports them. Unsupported content must be rejected with a protocol-native 400, never silently dropped.
-- Exposing LiteLLM's own proxy routes directly. That would skip SabiRoute's policy.
+- **Forwarding to LiteLLM's own protocol routes, or calling its SDK in-process.** Three shapes exist and only the first is in scope. (1) Translate to chat completions and call `providers/litellm_client.py` as today: one policy path. (2) Forward to the proxy's `[beta] POST /v1/messages`: the proxy re-routes, retries and falls back on its own, duplicating and possibly overriding SabiRoute's decision. (3) Call `litellm.anthropic.messages.acreate` in-process: this bypasses the proxy's routing, cooldowns and fallbacks entirely, and adds an import-time dependency the request path does not have today. Shapes 2 and 3 are rejected. [Discovery report §D]
 - Any novelty claim. This feature is parity work.
 
 ## Design
 
-**Edge adapters.** Each protocol gets a request adapter (protocol request to the internal canonical form), a response adapter (provider result to protocol response) and a stream adapter (provider chunks to protocol events). The pipeline in the middle is unchanged: authentication, rate and budget admission, explicit classification, capability eligibility, passive health, deterministic selection, one LiteLLM attempt with bounded fallback, settlement and telemetry.
+**Edge adapters.** Each protocol gets a request adapter (protocol request to the internal request form), a response adapter (provider result to protocol response) and a stream adapter (provider chunks to protocol events). The internal request form is built as part of M1 rather than assumed to already exist: `src/sabiroute/protocols/internal.py` defines it (system prompt, messages, content blocks, tools, tool choice, stream flag, cache markers), `protocols/anthropic_messages.py` parses into it and `protocols/projection.py` emits an OpenAI chat-completions body that re-enters the existing pipeline. The pipeline in the middle is unchanged: authentication, rate and budget admission, explicit classification, capability eligibility, passive health, deterministic selection, one LiteLLM attempt with bounded fallback, settlement and telemetry.
 
 **Capability derivation.** Tools, tool choice, streaming and any vision or document content are translated into the same capability requirements the chat path already derives, so unsupported combinations are excluded from candidates with an explainable reason.
 
@@ -79,12 +79,12 @@ A developer or small team (D-01) points a coding agent at SabiRoute by setting a
 
 | ID | Milestone | Ideal days (estimate) | Done when |
 |---|---|---|---|
-| M0 | `GET /v1/models` | 1 | Lists only the virtual models the key may use; no provider secrets or hidden deployments |
-| M1 | Anthropic Messages, non-streaming, text and system prompts | 2-3 | A stub-upstream conformance suite passes; policies identical to chat path |
-| M2 | Anthropic streaming and tool use | 3-4 | Event ordering, tool ids and argument fragments correct; mid-stream error event |
-| M3 | OpenAI Responses (text, streaming, function tools) | 3-5 | Conformance suite passes against a stub upstream |
+| M0 | `GET /v1/models` | 2-3 | Lists only the virtual models the key may use; no provider secrets or hidden deployments. **Open:** `ApiKeyRecord` carries no model allowlist, so "may use" needs a definition — a new field, or project quota plus capability derivation — before this is a one-day job. |
+| M1 | Anthropic Messages, non-streaming, text and system prompts | 3-5 | A stub-upstream conformance suite passes; policies identical to chat path |
+| M2 | Anthropic streaming and tool use | 4-6 | Event ordering, tool ids and argument fragments correct; mid-stream error event |
+| M3 | OpenAI Responses (text, streaming, function tools) | 5-8 | Conformance suite passes against a stub upstream |
 | M4 | Setup CLI | 2-4 (inside feature 9) | Dry run prints valid config; write mode backs up and never writes secrets |
-| M5 | Prompt-cache passthrough and OpenTelemetry export | 2-4 | Cache fields populated; no sensitive attribute in any span |
+| M5 | Prompt-cache passthrough and OpenTelemetry export | 3-5 | Cache fields populated; no sensitive attribute in any span |
 
 ## Acceptance tests
 
@@ -113,7 +113,7 @@ Requires the Phase 01 path, Phase 09 keys, Phase 10 budgets and Phase 11 capabil
 |---|---|---|
 | Q1 | Which clients to certify first | Claude Code, then Codex |
 | Q2 | Are tool calls included in the first Anthropic milestone | No: M1 text only, tools in M2 |
-| Q3 | Does the pinned Codex version require the Responses protocol for custom providers | Verify before M3; do not assume |
+| Q3 | Does the pinned Codex version require the Responses protocol for custom providers | Verify before M3; do not assume. As of the 2026-12-03 discovery the repository holds no evidence either way — no client version, config or test — so this must be settled against current Codex documentation. |
 | Q4 | Image or document blocks | Reject with a protocol-native 400 until capability evidence exists |
 
 ## Approval

@@ -173,9 +173,9 @@ None of this can host a *real* client binary — that stays the opt-in marker's 
 
 ---
 
-## Proposed document corrections (not applied)
+## Document corrections — applied 2026-12-03
 
-The prompt asks for these to be proposed, not made. In precedence order:
+The prompt asked for these to be proposed, not made. The owner accepted them the same day and they were applied, so this section is kept as the rationale for each change rather than as a to-do list.
 
 1. **`FS-001_agent_protocol_compatibility.md:20`** — "The author has not read `canonical.py` and does not know whether it can represent tool calls and system prompts for new protocols." Replace with the §A finding: `canonical.py` is a 68-line byte-canonicaliser over the `messages` list only; it models no request fields, and the transform package is disabled at HEAD.
 2. **`FS-001` — Design, "Edge adapters … to the internal canonical form".** This premise is unsupported at HEAD. Either add "establish the internal request model" as explicit M1 scope, or restate the adapters as translating directly to the chat path. This is the highest-impact correction in FS-001.
@@ -183,5 +183,5 @@ The prompt asks for these to be proposed, not made. In precedence order:
 4. **`FS-001` — Design, "Exposing LiteLLM's own proxy routes directly"** — sharpen this non-goal. As written it fogs the actual decision (§D). Propose naming the three shapes and rejecting 2 and 3 explicitly, so the next implementer does not rediscover this.
 5. **`FS-001:82` (M0 done-when)** — "only the virtual models the key may use" has no referent; `ApiKeyRecord` has no allowlist. Propose either a new field or a written definition, before M0 is scheduled at 1 day.
 6. **`FS-001:6`** — base commit `9f162de` is stale (`main` is `2072dbf`).
-7. **`FS-001:8` and line 37** — path: the discovery prompt is `docs/planning/prompts/01_fs001_discovery.md`, not `prompts/01_fs001_discovery.md`. (The same wrong path was in `APPROVALS.md` and has been corrected there as part of the status-line reconciliation.)
+7. **`FS-001:8`** — path: the discovery prompt is `docs/planning/prompts/01_fs001_discovery.md`, not `prompts/01_fs001_discovery.md`. (The same wrong path was in `APPROVALS.md` and has been corrected there as part of the status-line reconciliation.)
 8. **`FS-001` Q3** — record that local evidence cannot answer it. It currently reads "Verify before M3; do not assume", which is right, but does not say the repository contains no proof.
