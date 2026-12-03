@@ -143,6 +143,31 @@ def test_the_map_filter_reuses_the_state_vocabulary():
     assert "never measured" in js
 
 
+def test_serving_is_one_predicate_and_never_reads_available():
+    """STAGE-5 §10 item 2: one predicate, two labels, and they may not disagree.
+
+    The map node's label and the ``serving`` count are both read out of
+    ``stateOf()``, so a single predicate inside it is what keeps them in
+    agreement. ``available`` must not appear there: it is the router's
+    *eligibility* test and is strictly weaker than health. A deployment that
+    has tripped its gate and whose cooldown has expired reports
+    ``available: True`` with ``healthy: False`` (the pair pinned by
+    ``test_snapshot_is_read_only``), so ``available`` true says only "may be
+    tried", never "is serving". An earlier revision OR-ed the two into the
+    "up" branch, which advertised an admission into green that the gateway
+    never issued.
+    """
+    js = read("dashboard.js")
+    _, body = _strip_function(js, "stateOf")
+    assert body, "stateOf() is missing or its braces do not balance"
+    assert '"available"' not in body, (
+        "stateOf() reads `available`; §10 item 2 allows exactly one predicate"
+    )
+    assert '"is_available"' not in body
+    assert "healthy === true" in body
+    assert "healthy === false" in body
+
+
 def _strip_function(js: str, name: str) -> tuple[str, str]:
     """Split ``function name(...) {...}`` into (everything else, the function).
 

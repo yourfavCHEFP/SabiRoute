@@ -253,23 +253,38 @@
   function stateOf(rec) {
     var raw = pick(rec, ["state", "status", "health", "deployment_state"]);
     if (raw === null) {
-      // /admin/health reports booleans (healthy, available) and a cooldown
-      // timestamp, never a state string. Read them rather than guessing.
+      // /admin/health reports booleans (healthy) and a cooldown timestamp,
+      // never a state string. Read them rather than guessing.
       var until = pick(rec, ["cooldown_until", "hold_until"]);
       if (until) {
         var ts = Date.parse(until);
         if (!isNaN(ts) && ts > Date.now()) { return { label: "held", tone: "warn" }; }
       }
-      var avail = pick(rec, ["available", "is_available"]);
       var healthy = pick(rec, ["healthy", "is_healthy"]);
       var observed = pick(rec, ["observed"]);
-      // Unobserved (cold start) must read unknown, never "up": a healthy:null
-      // or observed:false entry has no measurement behind it, and `available`
-      // true alone must not promote it, or a fresh process shows every route
-      // green with zero evidence.
+      // ONE predicate, two labels (STAGE-5 section 10 item 2). The node's own
+      // label and the `serving` count are both read from this function, so
+      // both read `healthy` and nothing else, and cannot disagree.
+      //
+      // `available` is deliberately not read here, because it is not a second
+      // opinion about health: it is the router's *eligibility* test, and it is
+      // strictly weaker. DeploymentHealth.is_available() returns False only
+      // when healthy is False (no cooldown deadline, or still inside the
+      // window), and returns True during half-open recovery -- that is,
+      // available:true together with healthy:false, the exact pair
+      // test_snapshot_is_read_only has asserted all along. So available:true
+      // never implies a deployment is serving, while available:false is
+      // already covered by healthy === false. OR-ing the two into an "up"
+      // branch (as this function once did) advertised an admission into green
+      // that the gateway never issued; only the order of the branches kept
+      // every half-open route dark.
+      //
+      // Unobserved (cold start) still reads unknown, never "up": observed
+      // false or healthy null has no measurement behind it, and a fresh
+      // process must not show every route green with zero evidence.
       if (observed === false || healthy === null) { return { label: "unknown", tone: "unknown" }; }
-      if (avail === false || healthy === false) { return { label: "down", tone: "bad" }; }
-      if (avail === true || healthy === true) { return { label: "up", tone: "up" }; }
+      if (healthy === false) { return { label: "down", tone: "bad" }; }
+      if (healthy === true) { return { label: "up", tone: "up" }; }
       return { label: "unknown", tone: "unknown" };
     }
     var s = String(raw).toLowerCase();

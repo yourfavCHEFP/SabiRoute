@@ -101,7 +101,7 @@ Source: `STAGE-5-CONFORMANCE-AUDIT-2026-12-01.md` plus the 2026-12-02 batch.
 | 7 | Detail strip / unreachable | DONE (static) | `aria-atomic`, PINNED caption (`98cf064`); C11 panel (commit `feat(console): render unreachable panels as unknown, not zero`) |
 | 8 | Accessibility | PARTIAL | landed: **A-A7** (`#stage` drops `aria-live` at init, so the fixed detail strip is the map's one announcer), **A-A9** (reduced-transparency and more-contrast recomposite composite fills through `color-mix`, keeping the hue channel), **A-A10** (≤380px reflow collapses both grids to one column and lets the spine fill the width), **A-A11 partial** (44px floor on `.nav-item` and `.btn`; 44px padded hit area on the 34px spine node). **A-A11 is not closed:** the map-filter radios and usage-window controls are uncovered, and the static test pins selectors, not an inventory. Also open: A-A1, A-A2, A-A3, A-A4, A-A5, A-A6, A-A8, A-A12, A-A13 |
 | 9 | API contract | DONE | — |
-| 10 | Open items | PARTIAL | **item 1 stated:** `POLL_MS = 15000`, `STALE_AFTER_MS = POLL_MS * 2` (30 s) — pinned by contract. **item 3 verified:** the empty ledger says "The ledger begins with the first request.", distinguishes an empty *window* from an empty *ledger*, states whether the left edge has started, and keeps unavailable / 422 / empty as three separate messages — pinned by contract. **Still open:** the truncation contract (needs a decision), and `serving=healthy` vs `available` (**owner's call**, §10 item 2: one predicate, two labels, may never disagree) |
+| 10 | Open items | PARTIAL | **item 1 stated:** `POLL_MS = 15000`, `STALE_AFTER_MS = POLL_MS * 2` (30 s) — pinned by contract. **item 3 verified:** the empty ledger says "The ledger begins with the first request.", distinguishes an empty *window* from an empty *ledger*, states whether the left edge has started, and keeps unavailable / 422 / empty as three separate messages — pinned by contract. **item 2 decided and implemented** (`serving=healthy`): `stateOf()` now returns `up` only on `healthy === true` and no longer reads `available` at all, so the node label and the `serving` count are one predicate and cannot disagree. `available` is strictly weaker: `is_available()` is False only when `healthy` is False, and it is True during half-open recovery — `available: true` with `healthy: false`, the pair `test_snapshot_is_read_only` has always asserted — so availability can never stand in for health. **Still open:** the truncation contract (needs a decision) |
 
 ---
 
@@ -261,9 +261,13 @@ live-verified):**
 
 **Build work still open:**
 
-2. **Stat-triad removal** [V — owner's call]. §3 argues for the sentence
-   instead of a triad, and the triad now sits below Region 4 rather than in the
-   reading path. Nothing is deleted; the call is whether it should go.
+2. **Stat-triad removal** [D — spec-mandated, dispatch to `dev-build@factory`].
+   This was tracked as an owner's call on the reading that §3 only argues for
+   the sentence. §3 does more than argue: `STAGE-5-UI-SPEC-2026-11-30.md:661`
+   lists **"No greeting hero, no slogan, no stat triad."** under what the page
+   must not contain, and `:232` fixes Region 1 as "A sentence, never a triad of
+   numerals." The triad currently renders below Region 4; it is ordered out, and
+   the sentence replacing it is the remaining work.
 3. **A-A1, A-A2, A-A3, A-A4, A-A6, A-A8, A-A13** [U]. Not attempted. (A-A5 is
    closed above.)
 4. **§2 component conformance** [V]. The inventory exists. C1 and C8 are now
@@ -272,9 +276,17 @@ live-verified):**
    introduces.
 5. **§10 truncation contract** [V]. The left-edge contract is stated; the
    "response says truncated" footer is not decided.
-6. **§10 `serving=healthy` vs `available`** [V]. Owner's call. One predicate
-   with two labels must never disagree. Recommended: `healthy`, because
-   `available` can be true while a deployment is recovering from cooldown.
+6. **§10 `serving=healthy` vs `available`** [CLOSED — decided `healthy`,
+   implemented]. One predicate with two labels must never disagree, and
+   `available` is not a second reading of health: it is the router's
+   *eligibility* test. `DeploymentHealth.is_available()` returns False only when
+   `healthy` is False, and returns True during half-open recovery, i.e.
+   `available: true` with `healthy: false`. So `available: true` never implies a
+   deployment is serving, while `available: false` is already covered by
+   `healthy === false` — the read was pure surplus, and OR-ing it into the "up"
+   branch advertised an admission into green the gateway never issued. Shipped in
+   `stateOf()`; pinned by `test_serving_is_one_predicate_and_never_reads_available`
+   (mutation-checked: reintroducing the `available` read fails it).
 
 **Housekeeping:**
 
