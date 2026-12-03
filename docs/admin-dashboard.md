@@ -246,7 +246,9 @@ refresh that must mark panels stale in text. See
 three defects the static tests could not see: a panel-naming path that never
 executed, duplicate panel ids that pointed `aria-labelledby` at the wrong
 title, and route selection carrying no `aria-pressed`. All three are fixed.
-This is **not** a human screen-reader pass; that remains open.
+This is **not** a human screen-reader pass; the owner accepted this substitute
+on 2026-12-03, so the item closed at that stated scope rather than by a person
+listening.
 
 **Visual judgement still open.** This revision has now been rendered in
 headless Chrome for the accessibility-tree run, but nobody has judged it

@@ -87,18 +87,21 @@ fires on either bound and names whichever one hid a row.
 
 ---
 
-## Still open
+## Open items and dispositions
 
-1. **A human screen-reader pass — not done, and not done by this pass.**
-   Keyboard, focus and DOM evidence is not NVDA or VoiceOver, and no person has
-   listened to this page. This remains the item blocking "Complete" under
-   CLAUDE.md §11. The substitutable half — the accessibility tree a screen
-   reader actually reads — is now verified mechanically against the running
-   console; see `PHASE-15-A11Y-TREE-2026-12-03.md`. That run found and closed
-   three defects the static tests could not see: an unnamed-panel path that was
-   dead code, duplicate panel ids that pointed `aria-labelledby` at the wrong
-   title, and route selection with no `aria-pressed`. It does not replace a
-   person at a screen reader.
+1. **Closed by owner acceptance, 2026-12-03 — a human screen-reader pass was
+   not performed.**
+   Keyboard, focus, DOM and accessibility-tree evidence is not NVDA or
+   VoiceOver, and no person has listened to this page. The substitute does not
+   discharge that limitation; the owner accepted it. The substitutable half —
+   the accessibility tree a screen reader actually reads — is verified
+   mechanically against the running console: `PHASE-15-A11Y-TREE-2026-12-03.md`,
+   14/14 checks, three defects found and fixed. The owner accepted that stated
+   substitute on 2026-12-03 (session reply: "Accept substitute"), which is the
+   closing condition this record named. Phase 15 therefore stands at
+   **Complete** on implementation + tests + runtime accessibility-tree evidence
+   + documentation, with the human-listening gap recorded rather than claimed
+   away.
 2. `docs/planning/APPROVALS.md` still reads `Proposed`. Owner-only.
 3. Nothing is pushed. A push needs fresh owner authorization.
 4. `SCORECARD-2026-12-02.md` has an uncommitted 49-phase expansion in the
