@@ -234,6 +234,15 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     app.include_router(completions_router)
     app.include_router(admin_router)
     app.include_router(chat_router)
+    from sabiroute.protocols.messages import (
+        messages_protocol_enabled,
+    )
+    from sabiroute.protocols.messages import (
+        router as messages_router,
+    )
+
+    if messages_protocol_enabled():
+        app.include_router(messages_router)
     app.include_router(shutdown_router)
 
     web_dir = _web_dir()
