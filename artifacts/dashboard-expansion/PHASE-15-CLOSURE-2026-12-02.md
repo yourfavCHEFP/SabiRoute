@@ -89,12 +89,16 @@ fires on either bound and names whichever one hid a row.
 
 ## Still open
 
-1. **A real screen-reader pass — not done, and not done by this pass.**
-   Keyboard, focus and DOM evidence is not NVDA or VoiceOver. No browser probe
-   exists in this tree (Playwright's Python package is absent), and VoiceOver
-   cannot be driven headlessly with machine-readable speech. This remains the
-   only item blocking "Complete" under CLAUDE.md §11. Closing it needs a person
-   at a screen reader, or the owner authorising a stated substitute.
+1. **A human screen-reader pass — not done, and not done by this pass.**
+   Keyboard, focus and DOM evidence is not NVDA or VoiceOver, and no person has
+   listened to this page. This remains the item blocking "Complete" under
+   CLAUDE.md §11. The substitutable half — the accessibility tree a screen
+   reader actually reads — is now verified mechanically against the running
+   console; see `PHASE-15-A11Y-TREE-2026-12-03.md`. That run found and closed
+   three defects the static tests could not see: an unnamed-panel path that was
+   dead code, duplicate panel ids that pointed `aria-labelledby` at the wrong
+   title, and route selection with no `aria-pressed`. It does not replace a
+   person at a screen reader.
 2. `docs/planning/APPROVALS.md` still reads `Proposed`. Owner-only.
 3. Nothing is pushed. A push needs fresh owner authorization.
 4. `SCORECARD-2026-12-02.md` has an uncommitted 49-phase expansion in the
@@ -105,3 +109,9 @@ fires on either bound and names whichever one hid a row.
 `pytest tests/ -q` → 1626 passed, 15 skipped (Redis/PostgreSQL env-gated).
 `ruff check src tests scripts config` → clean. `mypy src` → clean, 66 files.
 `git diff --check` → clean.
+
+## Follow-up, 2026-12-03
+
+`PHASE-15-A11Y-TREE-2026-12-03.md` records the automated accessibility-tree
+run: 14/14 checks, three defects found and fixed, and a precise statement of
+what the run does not prove.

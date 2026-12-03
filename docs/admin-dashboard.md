@@ -235,8 +235,22 @@ reachability vocabulary became `UP`/`DEGRADED`/`HELD`/`DOWN`, sparklines and
 meters were deleted, and the visual system was replaced with the flat,
 dark-first one above.
 
-**Not yet done, and not claimed:** this revision has not been opened in a
-browser. Its DOM behaviour is asserted by executing `dashboard.js` itself in
+**2026-12-03 — Console v2, accessibility tree.** Opened in headless Chrome
+(158.0.8127.89) against `scripts/phase15_browser_verify.py` and inspected
+through the DevTools accessibility tree, not by matching strings. Harness:
+`scripts/phase15_a11y_tree_verify.mjs` — Node and the installed Chrome only, no
+Playwright and no new dependency — asserts roles, names, descriptions, live
+regions, IDREF integrity and ARIA state across 14 checks, including a blocked
+refresh that must mark panels stale in text. See
+`artifacts/dashboard-expansion/PHASE-15-A11Y-TREE-2026-12-03.md`. The run found
+three defects the static tests could not see: a panel-naming path that never
+executed, duplicate panel ids that pointed `aria-labelledby` at the wrong
+title, and route selection carrying no `aria-pressed`. All three are fixed.
+This is **not** a human screen-reader pass; that remains open.
+
+**Visual judgement still open.** This revision has now been rendered in
+headless Chrome for the accessibility-tree run, but nobody has judged it
+visually. Its DOM behaviour is asserted by executing `dashboard.js` itself in
 Node against a stub DOM (not by matching strings in it), and its stylesheet is
 asserted structurally. Two visual judgements therefore remain open and belong to
 the owner: whether the orbit field reads as an instrument panel rather than

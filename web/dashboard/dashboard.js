@@ -1165,6 +1165,22 @@
   // and its visible "as of" head are always derived from the same snapshot.
   // Panels that show static copy take no freshness head at all -- a timestamp
   // on content that was never fetched would be its own false claim.
+  /* A-A6. Every panel is named by its own title. The id must be unique per
+     panel, not per data source: three panels read the "health" source, so
+     "panel-title-health" was emitted three times and aria-labelledby resolved
+     to whichever one the document found first. */
+  var panelSeq = 0;
+  function labelPanel(panel, head, name) {
+    var title = panel.querySelector(".panel-title") ||
+      (head ? head.querySelector(".panel-title") : null);
+    if (!title) { return; }
+    if (!title.id) {
+      panelSeq += 1;
+      title.id = "panel-title-" + (name ? name + "-" : "") + panelSeq;
+    }
+    panel.setAttribute("aria-labelledby", title.id);
+  }
+
   function freshHead(panel, head, name, into) {
     var snap = state.snap[name] || null;
     var failed = !!state.failed[name];
@@ -1178,11 +1194,10 @@
     // described with the same claim the badge makes. Entering the region then
     // says the reading is stale, instead of leaving the operator to infer it
     // from a badge they may never reach.
-    var title = panel.querySelector(".panel-title");
-    if (title) {
-      if (!title.id) { title.id = "panel-title-" + name; }
-      panel.setAttribute("aria-labelledby", title.id);
-    }
+    // The head is passed in unattached — every caller runs freshHead before
+    // panel.appendChild(head) — so querying the panel alone always found
+    // nothing and the labelling below silently never ran. Look in both.
+    labelPanel(panel, head, name);
     var descId = "panel-stale-" + name;
     if (fresh === "stale") {
       var described = panel.querySelector("#" + descId);
@@ -1537,6 +1552,9 @@
         // focusedTopoRoute resolve by data-route, so without it a rebuild on
         // the narrow spine silently dropped focus to <body> (QA, dev-qa).
         "data-route": name,
+        // Same contract as the radial node: the spine is one component with
+        // two layouts, so both layouts must expose selection identically.
+        "aria-pressed": state.sel === name ? "true" : "false",
         "aria-label": topoAriaLabel(name, rec, cls)
       });
       // A-A11: the drawn spine node stays 34px; this transparent 44x44 rect is
@@ -1819,6 +1837,10 @@
       tabindex: "0",
       role: "button",
       "data-route": name,
+      // Selection was carried only by the `sel` class, so a screen reader
+      // heard "button" before and after selecting a route and could never
+      // tell which one was pinned. aria-pressed is the state for a toggle.
+      "aria-pressed": selected ? "true" : "false",
       "aria-label": topoAriaLabel(name, rec, cls)
     });
     // Perspective cue: the lower half reads nearer. The node is never
@@ -2469,6 +2491,9 @@
     left.appendChild(el("div", "panel-sub", "A first request, in under a minute."));
     head.appendChild(left);
     panel.appendChild(head);
+    // Quick start reads no source, so it never went through freshHead; without
+    // this it was the one panel a screen reader could not name.
+    labelPanel(panel, head, "quickstart");
 
     var origin = window.location.origin;
     var urlRow = el("div", "qs-url");

@@ -1429,8 +1429,22 @@ def test_a_a6_a_stale_panel_says_so_in_its_accessible_description():
     _, body = _strip_function(script, "freshHead")
     assert body, "freshHead is missing"
     assert "data-freshness" in body, "the panel stopped publishing its freshness"
-    assert "aria-labelledby" in body, (
+    assert "labelPanel(panel, head, name)" in body, (
+        "freshHead no longer names the panel it is describing"
+    )
+    _, labeller = _strip_function(script, "labelPanel")
+    assert labeller, "labelPanel is missing"
+    assert "aria-labelledby" in labeller, (
         "the panel has no accessible name for a description to attach to"
+    )
+    assert "panelSeq" in labeller, (
+        "the panel id is derived from the data source alone, so the three panels "
+        "reading 'health' emit the same id and aria-labelledby resolves to the "
+        "wrong title"
+    )
+    assert 'labelPanel(panel, head, "quickstart")' in script, (
+        "Quick start reads no source, so it never passes through freshHead and "
+        "is the one panel a screen reader cannot name"
     )
     assert "aria-describedby" in body, (
         "a stale panel carries no accessible description"
