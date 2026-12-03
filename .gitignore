@@ -50,3 +50,6 @@ brag-output/
 # Local diagnostic output, not project content
 claude-full-inventory.txt
 SabiRoute_review_*.zip
+
+# Monitor runtime output: written by tools/monitor/server.py, not source
+tools/monitor/*.log

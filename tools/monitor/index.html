@@ -3,11 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SabiRoute · Replay Monitor</title>
+<title>SabiRoute · Build Monitor</title>
 <style>
   :root{
     --bg:#08090a; --panel:#101113; --panel2:#0d0e10; --line:#1c1e21;
-    --ink:#f3f4f6; --dim:#7c828c; --faint:#4b5158;
+    /* --faint carries the same value as --dim: at #4b5158 it measured 2.41:1 on cards,
+       2.21:1 on the icon chip and 2.35:1 on panels, failing AA everywhere it is used as
+       text. De-emphasis now comes from size and weight, not contrast. Do not darken it. */
+    --ink:#f3f4f6; --dim:#7c828c; --dim2:#9aa0a8; --faint:#7c828c;
     --ok:#6ee7b7; --warn:#fbbf24; --err:#f87171; --acc:#5eead4;
   }
   *{box-sizing:border-box}
@@ -24,26 +27,46 @@
   }
   .wrap{position:relative; z-index:1; max-width:1320px; margin:0 auto; padding:34px 34px 26px; min-height:100%}
   header{display:flex; align-items:flex-start; gap:20px; padding-bottom:22px; border-bottom:1px solid var(--line)}
-  .eyebrow{font-size:11px; letter-spacing:.22em; color:var(--dim); text-transform:uppercase; margin-bottom:10px}
   h1{margin:0; font-size:34px; font-weight:600; letter-spacing:-.02em; line-height:1.1}
   .right{margin-left:auto; text-align:right; font-size:12px; color:var(--dim); white-space:nowrap}
   .livedot{display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--err); margin-right:7px; vertical-align:middle; transition:background .3s}
-  .livedot.on{background:var(--ok); box-shadow:0 0 10px rgba(110,231,183,.7)}
+  .livedot.on{background:var(--ok)}
   .grid{display:grid; grid-template-columns:1fr 360px; gap:22px; padding-top:22px; align-items:start}
   .panel{background:var(--panel); border:1px solid var(--line); border-radius:14px; overflow:hidden}
   .panel .hd{padding:16px 20px 14px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:12px}
-  .panel .hd h2{margin:0; font-size:11px; letter-spacing:.18em; text-transform:uppercase; color:var(--dim); font-weight:600}
+  .panel .hd h2{margin:0; font-size:12px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim2); font-weight:600}
   .panel .hd .tail{margin-left:auto; font-size:12px; color:var(--dim); font-variant-numeric:tabular-nums}
   .bar{height:4px; background:#16181b}
   .bar i{display:block; height:100%; background:linear-gradient(90deg,#34d399,#22d3ee); transition:width .6s cubic-bezier(.2,.8,.2,1)}
   .rows{padding:6px 0}
   .row{display:grid; grid-template-columns:26px 54px 1fr auto; gap:14px; align-items:center; padding:9px 20px}
+  /* Phase rows carry a fifth column: the verified-signal percentage. */
+  .row.ph{grid-template-columns:26px 54px 1fr auto 46px}
   .row:hover{background:rgba(255,255,255,.018)}
   .ic{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700}
   .ic.ok{background:rgba(110,231,183,.13); color:var(--ok); box-shadow:inset 0 0 0 1px rgba(110,231,183,.35)}
   .ic.df{background:rgba(251,191,36,.13); color:var(--warn); box-shadow:inset 0 0 0 1px rgba(251,191,36,.35)}
   .ic.pd{background:rgba(255,255,255,.04); color:var(--faint); box-shadow:inset 0 0 0 1px var(--line)}
   .ic.er{background:rgba(248,113,113,.13); color:var(--err); box-shadow:inset 0 0 0 1px rgba(248,113,113,.35)}
+  /* Phase progress ring. --p is the percentage the server recomputed this tick;
+     it is the only animated part, so a change reads as a fill, not a redraw.
+     The number is a verified-signal checklist result, NOT measured completion.
+     Declared after the .ic.status rules so it wins on equal specificity. */
+  @property --p{syntax:'<number>'; inherits:false; initial-value:0}
+  .ic.rg{
+    position:relative; box-shadow:none;
+    background:conic-gradient(var(--rc) calc(var(--p)*1%), rgba(255,255,255,.08) 0);
+    transition:--p .6s cubic-bezier(.2,.8,.2,1);
+  }
+  .ic.rg::after{content:''; position:absolute; inset:2.5px; border-radius:50%; background:var(--panel)}
+  .ic.rg>span{position:relative; z-index:1}
+  .ic.rg.ok{--rc:var(--ok)}
+  .ic.rg.df{--rc:var(--warn)}
+  .ic.rg.er{--rc:var(--err)}
+  .ic.rg.pd{--rc:var(--faint)}
+  .pct{font:11.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace; font-variant-numeric:tabular-nums;
+       text-align:right; color:var(--dim2); white-space:nowrap}
+  .pct.nil{color:var(--faint)}
   .n{font:11.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--faint); font-variant-numeric:tabular-nums}
   .t{min-width:0}
   .t .s{font-size:13.5px; color:#dfe3e8; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
@@ -54,8 +77,12 @@
   .badge.pd{color:var(--faint); box-shadow:inset 0 0 0 1px var(--line)}
   .badge.er{color:var(--err); background:rgba(248,113,113,.10); box-shadow:inset 0 0 0 1px rgba(248,113,113,.28)}
   .side{display:flex; flex-direction:column; gap:16px}
+  .left{display:flex; flex-direction:column; gap:22px; min-width:0}
+  .grouphd{padding:14px 20px 6px; font-size:10px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim2); font-weight:600}
+  .rows.scroll{max-height:460px; overflow:auto}
+  .phasefoot{padding:10px 20px 13px; border-top:1px solid var(--line); font-size:11px; color:var(--faint)}
   .card{background:var(--panel2); border:1px solid var(--line); border-radius:14px; padding:16px 18px}
-  .card h3{margin:0 0 12px; font-size:11px; letter-spacing:.18em; text-transform:uppercase; color:var(--dim); font-weight:600}
+  .card h3{margin:0 0 12px; font-size:12px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim2); font-weight:600}
   .kv{display:flex; justify-content:space-between; align-items:baseline; padding:6px 0; font-size:13px}
   .kv+.kv{border-top:1px solid rgba(255,255,255,.035)}
   .kv .k{color:var(--dim)}
@@ -69,6 +96,11 @@
   .stopline{margin-top:12px; padding:10px 12px; border-radius:9px; background:rgba(248,113,113,.08); box-shadow:inset 0 0 0 1px rgba(248,113,113,.25); font-size:12px; color:#fca5a5; word-break:break-word}
   footer{display:flex; gap:22px; flex-wrap:wrap; color:var(--faint); font-size:11px; padding-top:26px}
   .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  /* The ring and bars convey the same value without motion. */
+  @media (prefers-reduced-motion:reduce){
+    .ic.rg{transition:none}
+    .bar i{transition:none}
+  }
 </style>
 </head>
 <body>
@@ -76,8 +108,7 @@
 <div class="wrap">
   <header>
     <div>
-      <div class="eyebrow">SabiRoute &nbsp;·&nbsp; Replay to main</div>
-      <h1 id="title">Replay onto origin/main</h1>
+      <h1 id="title">SabiRoute · build monitor</h1>
     </div>
     <div class="right">
       <div><span id="dot" class="livedot"></span><span id="conn">connecting</span> &nbsp;·&nbsp; <span id="clock" class="mono">—</span></div>
@@ -86,13 +117,25 @@
   </header>
 
   <div class="grid">
+    <div class="left">
     <div class="panel">
       <div class="hd">
-        <h2>Pipeline</h2>
+        <h2>Replay pipeline</h2>
         <div class="tail"><span id="stageCount">0 / 43</span> &nbsp;·&nbsp; <span id="stageState">starting</span></div>
       </div>
       <div class="bar"><i id="bar" style="width:0%"></i></div>
       <div class="rows" id="rows"></div>
+    </div>
+
+    <div class="panel">
+      <div class="hd">
+        <h2>Phases 00-48</h2>
+        <div class="tail"><span id="phaseSummary">loading</span></div>
+      </div>
+      <div class="bar"><i id="phaseBar" style="width:0%"></i></div>
+      <div class="rows scroll" id="phaseRows"></div>
+      <div class="phasefoot" id="phaseAsOf"></div>
+    </div>
     </div>
 
     <div class="side">
@@ -194,6 +237,7 @@ function render(s){
     }
   }
   $('rows').innerHTML = rows.join('');
+  renderPhases(s.phases);
 
   // seats
   const seats = (s.seats || []).map(x => {
@@ -209,6 +253,69 @@ function render(s){
   const t = new Date();
   $('clock').textContent = t.toLocaleTimeString();
   $('gen').textContent = t.toLocaleString();
+}
+
+const PHASE_CLASS = s => {
+  const v = String(s || '').toLowerCase();
+  if (v === 'complete') return 'ok';
+  if (v === 'blocked') return 'er';
+  if (v === 'in progress' || v === 'implemented') return 'df';
+  return 'pd';
+};
+const PHASE_MARK = c => c === 'ok' ? '✓' : c === 'er' ? '!' : c === 'df' ? '◐' : '·';
+
+function renderPhases(p){
+  if (!p || !p.items || !p.items.length){
+    $('phaseRows').innerHTML = '<div class="row"><div class="t"><div class="s" style="color:var(--faint)">phase data unavailable</div></div></div>';
+    $('phaseSummary').textContent = 'unavailable';
+    $('phaseAsOf').textContent = '';
+    return;
+  }
+  const rows = [];
+  let group = null;
+  p.items.forEach(i => {
+    if (i.group !== group){
+      group = i.group;
+      rows.push('<div class="grouphd">' + (group === '00-20' ? 'Existing roadmap 00-20' : 'Proposed 21-48') + '</div>');
+    }
+    const cls = PHASE_CLASS(i.status);
+    const pr = i.progress || {};
+    const pct = (pr.percent === null || pr.percent === undefined) ? null : pr.percent;
+    const mark = PHASE_MARK(cls);
+    const sig = (pr.done || 0) + '/' + (pr.total || 0);
+    const sigDetail = (pr.items || []).map(x => (x.ok === true ? '✓ ' : x.ok === false ? '✗ ' : '… ') + x.label).join(', ');
+    const icon = pct === null
+      ? '<div class="ic ' + cls + '" title="no proven checklist for this phase">' + mark + '</div>'
+      : '<div class="ic rg ' + cls + '" style="--p:' + pct + '" title="' + esc(sig + ' verified signals — ' + sigDetail) + '"><span>' + mark + '</span></div>';
+    const pctCell = pct === null
+      ? '<div class="pct nil" title="no defensible checklist: showing no number rather than a made-up one">—</div>'
+      : '<div class="pct" title="' + esc(sig + ' checklist signals verified') + '">' + pct + '%</div>';
+    rows.push(
+      '<div class="row ph">' + icon +
+      '<div class="n">' + esc(i.id) + '</div>' +
+      '<div class="t"><div class="s">' + esc(i.name) + '</div>' +
+      '<div class="d">' + esc(i.detail || '') + '</div></div>' +
+      '<div class="badge ' + cls + '">' + esc(i.status) + '</div>' +
+      pctCell + '</div>'
+    );
+  });
+  $('phaseRows').innerHTML = rows.join('');
+  const c = p.counts || {};
+  const done = c.Complete || 0;
+  const scored = typeof p.scored_phases === 'number' ? p.scored_phases : 0;
+  $('phaseSummary').textContent = done + ' complete / ' + p.total + ' · ' + scored + ' scored';
+  $('phaseBar').style.width = Math.min(100, p.total ? done / p.total * 100 : 0) + '%';
+  const t = p.tests || {};
+  const tc = t.counts || {};
+  const tTxt = (t.available && t.counts)
+    ? ' · suite ' + (tc.passed || 0) + ' passed'
+      + (tc.failed ? ', ' + tc.failed + ' FAILED' : '')
+      + (tc.skipped ? ', ' + tc.skipped + ' skipped' : '')
+    : ' · suite run pending';
+  $('phaseAsOf').textContent = 'as of ' + (p.as_of || '—') + ' · ' + (p.source || 'unknown source') +
+    ' · % = ' + (p.label || 'verified-signal checklist, not measured completion') +
+    (p.checks_total ? ' (' + p.checks_done + '/' + p.checks_total + ' signals across ' + scored + ' phases)' : '') +
+    tTxt;
 }
 
 function connect(){
