@@ -35,25 +35,23 @@ the seven corrections and the D9 ruling in the approval ticket.
   `DEGRADED` (`healthy: false`), `UP`. Cooldown is tested first, so a
   deployment that is both unavailable and cooling reads `HELD`. Rows sort by
   state severity — DOWN, HELD, DEGRADED, UP — then by name.
-- **The clock touches one text node per held route.** The one-second tick
-  rewrites the HOLD cells it collected at render time. It never re-renders, so
-  the filter, the scroll position and the section observer are untouched.
-  `tests/test_phase15_console_routing_table.py` proves this by row identity:
-  the row objects are the same objects after the tick, and the countdown text
-  has advanced.
+- **There is no live countdown.** The HOLD cell is computed once per poll from
+  `cooldown_until` and refreshed on the next 15-second poll; the bundle has a
+  single `setInterval`, the poll itself. There is no one-second tick and no
+  in-place text rewrite, so the earlier revision's row-identity claim described
+  a mechanism that is not shipped.
 - **No sparklines, no tiles, no bars.** The admin endpoints report cumulative
   counters, not a time series, so a sparkline would describe a polling window
   while looking like traffic. The ribbon is a row of figures; the one trend
   available (state severity) is carried by sort order.
-- **The orbit field.** A canvas in the content column draws four tilted
-  elliptical rings of nodes with a fixed seeded geometry and a
-  `--lime` accent count derived from the up ratio. It is one decorative layer,
-  `aria-hidden="true"`, `pointer-events: none`, capped at 14% opacity and faded
-  toward the table inside the canvas. It animates at 30fps, pauses on a hidden
-  tab, caps device pixel ratio at 2, and **starts no animation loop at all**
-  under `prefers-reduced-motion: reduce` (one frame at t = 0) or in **light
-  mode** — the field is a dark-mode object and the light palette would turn it
-  into a dark smudge.
+- **No decorative canvas is shipped.** An earlier revision of this section
+  described an "orbit field" drawn on a canvas. The merged bundle contains no
+  canvas element and no `orbit` identifier at all (checked 2026-12-03 against
+  `web/dashboard/dashboard.js` on `main`), and the console renders without one.
+  The content column's weight comes from the verdict and the routing table. If
+  a decorative layer is ever added it must be `aria-hidden`,
+  `pointer-events: none`, and must not animate under
+  `prefers-reduced-motion: reduce`.
 - **Nothing animates that is not specified to.** Transitions are
   `cubic-bezier(0.32, 0.72, 0, 1)` at 120–180ms, and
   `prefers-reduced-motion: reduce` sets `none` rather than a shorter duration.
@@ -134,23 +132,20 @@ can read data.
 
 ## Reading the numbers
 
-Two conventions matter, because the admin endpoints report **cumulative**
+One convention matters, because the admin endpoints report **cumulative**
 counters, not time series:
 
-- **The tile figure is cumulative.** "Requests" is every request since the
-  process started, not since the page opened.
-- **The sparkline is the polling window.** Each poll plots the delta since the
-  previous poll, so a sparkline shows the shape of recent traffic and starts
-  over on reload. The page says so beneath the summary strip. A counter reset
-  clamps to zero rather than plotting a negative spike. The plot is anchored at
-  zero, so a flat no-traffic line and a flat busy line do not look identical.
+- **Every figure is cumulative.** "Requests since start" is every request since
+  the process started, not since the page opened. There are no per-poll deltas
+  and no trend plot: a sparkline over a cumulative counter describes a polling
+  window while looking like traffic, which is why Console v2 has none.
 
-The page polls every 15 seconds and **pauses while the tab is hidden**. A
-successful poll updates "Updated <time>". If nothing succeeds for 45 seconds the
-live indicator reads **Stale** — the last figures stay on screen but are never
-presented as current. A `403` or `5xx` raises a banner and keeps the last
-figures. Cooldown times tick down once a second locally and read "recovering"
-when they expire.
+The page polls every 15 seconds (`POLL_MS` in `dashboard.js`) and **pauses while
+the tab is hidden**. A failed refresh raises a banner and keeps the last
+figures. Panels are marked **Stale** when their last reading is no longer
+current; the figures stay on screen, are never presented as current, and the
+stale state is also exposed as a description to assistive technology. Cooldown
+times tick down once a second locally in the HOLD cells.
 
 ## What it will not do
 
@@ -181,34 +176,36 @@ recorded as a known limitation, not a property of this page.
 
 ## Verification
 
-Behaviour is covered by four suites, **53 tests** in total:
+Behaviour is covered by four files, **86 tests**, all passing on 2026-12-03:
 
-- `tests/test_phase15_dashboard_serving.py` — serving, content types, the
-  mount not shadowing the API, and proof that admin authentication is
+- `tests/test_phase15_dashboard_serving.py` (11 tests) — serving, content types,
+  the mount not shadowing the API, and proof that admin authentication is
   unchanged (missing key, wrong key, and a valid *client* key all get `401`;
   the correct admin key gets `200`).
-- `tests/test_phase15_dashboard_static.py` — no embedded secret, session
-  storage only, read-only requests, endpoint references, safe DOM rendering,
-  and a `node --check` syntax gate.
-- `tests/test_phase15_console_quality.py` — the page is self-contained (no
-  `http`/`https`/CDN reference), the accessible skeleton holds (`scope="col"`,
-  `aria-live`, `role="alert"`, a bound label, a password field), and the
-  stated-preference media queries are present. Under D1 it asserts the stricter
-  property: no `backdrop-filter` exists outside a `prefers-*` block, so a blur
-  in the default path fails rather than being required.
-- `tests/test_phase15_console_routing_table.py` — the merged table. Most of it
-  runs `dashboard.js` in a stubbed DOM and inspects the rendered cells: one row
-  per healthy deployment, a latency-only deployment in the second tbody with
-  `NO HEALTH` and em dashes, one row carrying both health counters and observed
-  latency in the specified order, the four reachability labels including
-  cooldown-before-unavailable precedence, severity-then-name ordering, REL%
-  thresholds, the weighted gateway mean, the filter across both tbodies, the
-  stated empty case, the `/` focus guard, and the in-place countdown proved by
-  row identity. The rest pins the structure and the design rules: two
-  eight-column tbodies in one table, the four `stat-*` ids on the ribbon
-  figures, no tiles, no sparklines, no shadow or gradient or blur, one
-  decorative layer, dark as the base surface, a single transition curve, and no
-  column ever dropped.
+- `tests/test_phase15_dashboard_static.py` (60 tests) — no embedded secret,
+  session storage only, read-only requests, endpoint references, safe DOM
+  rendering, a `node --check` syntax gate, and the structural stylesheet and
+  DOM contracts carried over from STAGE-5 §5–§8 (focus ring, colour literals,
+  target sizes, the sized map-node hit rect).
+- `tests/test_phase15_console_routing_table.py` (14 tests) — drives the shipped
+  bundle in headless Chrome through `scripts/phase15_console_table_probe.mjs`,
+  which serves the real static files and answers the admin endpoints from
+  in-page fixtures. It asserts the eight columns, one row per deployment, the
+  four states (`up`/`down`/`held`/`unknown`), cooldown-before-unavailable
+  precedence, the latency join, em dashes for unmeasured values,
+  severity-then-name ordering, HOLD seconds, the empty ledger, and the search
+  filter.
+- `tests/test_phase15_a11y_states.py` (1 test) — runs
+  `scripts/phase15_a11y_states_verify.mjs` over the empty ledger, a single
+  failing provider, the narrow spine at 900px, and `aria-pressed` selection:
+  10/10 checks.
+
+**One suite an earlier revision named still does not exist:
+`tests/test_phase15_console_quality.py`.** Its claimed properties — a
+self-contained page, the accessible skeleton, and the stated-preference media
+queries — are not covered by any test in this repository. The routing-table
+suite also did not exist before 2026-12-03; it does now, and its assertions are
+against the shipped DOM, not the earlier revision's description of it.
 
 `dashboard.js` is plain JavaScript and passes `node --check`. CI currently runs
 `node --check web/app.js` for the SabiChat bundle; extending that step to the
@@ -254,9 +251,9 @@ listening.
 headless Chrome for the accessibility-tree run, but nobody has judged it
 visually. Its DOM behaviour is asserted by executing `dashboard.js` itself in
 Node against a stub DOM (not by matching strings in it), and its stylesheet is
-asserted structurally. Two visual judgements therefore remain open and belong to
-the owner: whether the orbit field reads as an instrument panel rather than
-noise at the shipped opacity, and whether the corrected 20px verdict floor
-still fits the 728px content column at 1024px wide without wrapping. The
-arithmetic behind that second one is the spec's measurement, not a rendered
-one.
+asserted structurally. One visual judgement therefore remains open and belongs to the owner: whether
+the corrected 20px verdict floor still fits the 728px content column at 1024px
+wide without wrapping. The arithmetic behind that is the spec's measurement,
+not a rendered one. The second question this section used to carry — whether
+the orbit field reads as an instrument panel — is moot, because no orbit field
+is shipped.
