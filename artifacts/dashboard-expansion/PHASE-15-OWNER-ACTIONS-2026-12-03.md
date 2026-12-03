@@ -30,6 +30,8 @@ Owner decision — one of:
 - **(b)** Demote the footers to "approved in principle; formal acceptance not
   executed" and keep the gate honest about it.
 
+Paste-ready text for (a) is in `APPROVALS-DRAFT-2026-12-03.md`.
+
 Separately: decide whether Phase 15 should have a retroactive entry. It has
 none today, and nothing in the build waits on one.
 
