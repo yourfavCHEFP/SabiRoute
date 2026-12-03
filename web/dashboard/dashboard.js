@@ -17,6 +17,10 @@
 
   // D-07: a three-state draw-time filter, never a topology-mode selector.
   var FILTER_KEY = "sabiroute.mapFilter";
+  // C13. The same key the inline bootstrap in index.html reads before first
+  // paint. "system" is stored explicitly so a deliberate return to System is
+  // distinguishable from never having chosen, which the bootstrap treats alike.
+  var THEME_KEY = "sabiroute.theme";
   var MAP_FILTERS = [
     { id: "all", label: "All routes" },
     { id: "serving", label: "Serving now" },
@@ -33,6 +37,13 @@
   var SNAPSHOT_MAX_AGE_HEADER = "X-Snapshot-Max-Age";
   var USAGE_WINDOW_DAYS = 14;
   var USAGE_FETCH_DAYS = USAGE_WINDOW_DAYS * 2;
+
+  // A-A6. The words a screen reader gets when it enters a stale panel. The
+  // visible badge says "STALE"; this says the same thing as a sentence, so a
+  // non-visual reader is told the reading is stale rather than being left to
+  // infer it from a badge they may never reach.
+  var STALE_DESCRIPTION =
+    "Stale. This panel is showing the last reading it received, not a current one.";
 
   var ENDPOINTS = {
     health: "/admin/health",
@@ -344,10 +355,6 @@
     qsModel: "",
     lastReqTs: null,
     reqFresh: false,
-    // RR-9 resonance bookkeeping. Every surface compares against the number it
-    // rendered last poll, so "it moved" is a difference between two real
-    // measurements and never an invented animation.
-    kpiPrev: {},
     reqStatusPrev: {},
     latencyPrev: {},
     p95Over: {},
@@ -395,6 +402,77 @@
     toastEl.hidden = false;
     if (toastTimer) { window.clearTimeout(toastTimer); }
     toastTimer = window.setTimeout(function () { toastEl.hidden = true; }, 2600);
+  }
+
+  /* ---------- C13 ThemeToggle (STAGE-5 §2) ---------- */
+  function readThemeChoice() {
+    try {
+      var v = window.localStorage.getItem(THEME_KEY);
+      if (v === "light" || v === "dark" || v === "system") { return v; }
+    } catch (e) { /* storage blocked: fall back, never throw */ }
+    return "system";
+  }
+
+  function writeThemeChoice(v) {
+    try { window.localStorage.setItem(THEME_KEY, v); } catch (e) { /* blocked */ }
+  }
+
+  // "System" is resolved here rather than left to a media query in the
+  // stylesheet, because the token layer keys off one explicit `data-theme`.
+  // That keeps a single definition of the light palette instead of a second
+  // copy that has to be kept in step with it.
+  function resolvedTheme(choice) {
+    if (choice === "light" || choice === "dark") { return choice; }
+    var light = false;
+    try { light = window.matchMedia("(prefers-color-scheme: light)").matches; } catch (e) { light = false; }
+    return light ? "light" : "dark";
+  }
+
+  function applyTheme(choice) {
+    var chosen = resolvedTheme(choice);
+    document.documentElement.setAttribute("data-theme", chosen);
+    // Native widgets (scrollbars, form controls) follow `color-scheme`, so it
+    // has to agree with the token layer or a light page keeps dark scrollbars.
+    var meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) {
+      meta.setAttribute("content", chosen + " " + (chosen === "light" ? "dark" : "light"));
+    }
+  }
+
+  // A radio group, not a cycling button: the current choice is then part of
+  // the control's own state, so a screen reader announces which of the three
+  // is selected rather than leaving it to a label that changes underfoot.
+  function buildThemeToggle() {
+    var fs = el("fieldset", "theme-toggle");
+    fs.appendChild(el("legend", null, "Theme"));
+    var choices = [
+      { id: "system", label: "System" },
+      { id: "light", label: "Light" },
+      { id: "dark", label: "Dark" }
+    ];
+    var current = readThemeChoice();
+    for (var i = 0; i < choices.length; i++) {
+      var c = choices[i];
+      var inputId = "theme-" + c.id;
+      var lab = el("label", "theme-opt");
+      lab.setAttribute("for", inputId);
+      var input = document.createElement("input");
+      input.type = "radio";
+      input.name = "sabiroute-theme";
+      input.id = inputId;
+      input.value = c.id;
+      input.checked = current === c.id;
+      input.setAttribute("data-a11y-key", "theme:" + c.id);
+      input.addEventListener("change", function () {
+        if (!this.checked) { return; }
+        writeThemeChoice(this.value);
+        applyTheme(this.value);
+      });
+      lab.appendChild(input);
+      lab.appendChild(el("span", null, c.label));
+      fs.appendChild(lab);
+    }
+    return fs;
   }
 
   function renderRail() {
@@ -490,6 +568,7 @@
     actions.appendChild(refresh);
     actions.appendChild(forget);
 
+    foot.appendChild(buildThemeToggle());
     foot.appendChild(actions);
     railEl.appendChild(foot);
     restoreFocus(railFocus);
@@ -800,10 +879,10 @@
 
     // Not placed by any of §3's four regions. Kept and rendered, in their
     // previous relative order, below the reading path rather than interrupting
-    // it. The stat triad is the notable case: §3 argues for the sentence
-    // instead of a triad, but deleting it is a decision this row does not
-    // hold, so it stays and the tension stays recorded in the scorecard.
-    stageEl.appendChild(buildStats());
+    // it. The stat triad is gone: §3:232 fixes Region 1 as "A sentence, never
+    // a triad of numerals" and §11 lists "no stat triad" among what the page
+    // must not contain, so the sentence rendered above is the only reading of
+    // these numbers and the grid had nothing left to add to it.
     stageEl.appendChild(buildDeployCards());
     stageEl.appendChild(buildTopRoutesPanel());
     var split = el("div", "split");
@@ -917,74 +996,6 @@
     badge.hidden = fresh !== "stale";
     section.appendChild(badge);
     return section;
-  }
-
-  function buildStats() {
-    var grid = el("div", "stat-grid");
-    var m = metricsOf();
-
-    grid.appendChild(statTile("pulse", "Requests", fmt(pickNum(m, ["requests_total", "requests", "total"])),
-      m ? "since process start" : "metrics unavailable", "lime"));
-    grid.appendChild(statTile("shield", "Successful", fmt(pickNum(m, ["requests_successful", "successful", "succeeded"])),
-      "completed without error", "lime"));
-    grid.appendChild(statTile("alert", "Failed", fmt(pickNum(m, ["requests_failed", "failed", "failures"])),
-      "classified failures", "bad"));
-    grid.appendChild(statTile("clock", "Rate limited", fmt(pickNum(m, ["requests_rate_limited", "rate_limited", "limited"])),
-      "rejected by budget policy", "amber"));
-
-    var mean = liveMeanLatency();
-    grid.appendChild(statTile("clockup", "Mean latency",
-      mean === null ? DASH : mean + " ms",
-      mean === null ? "no latency samples" : "across " + toRecords(readLive("latency")).length + " models", ""));
-
-    var deps = toRecords(readLive("health")), up = 0;
-    for (var d = 0; d < deps.length; d++) { if (stateOf(deps[d]).tone === "up") { up++; } }
-    grid.appendChild(statTile("server", "Deployments",
-      deps.length ? up + "/" + deps.length : "0",
-      deps.length ? "reporting up" : "none reporting", deps.length ? "lime" : "amber"));
-
-    return grid;
-  }
-
-  function statTile(icoName, label, value, note, tone) {
-    var t = el("div", "stat" + (tone ? " is-" + tone : ""));
-    var head = el("div", "stat-head");
-    var ic = el("span", "stat-ico");
-    ic.appendChild(icon(icoName, 13));
-    head.appendChild(ic);
-    head.appendChild(el("span", "stat-label", label));
-    t.appendChild(head);
-    var vnode = el("div", "stat-value" + (value === DASH ? " is-unknown" : ""), value);
-    t.appendChild(vnode);
-    t.appendChild(el("div", "stat-note", note));
-    kpiResonate(t, vnode, label, value);
-    return t;
-  }
-
-  /* RR-9 item 3. A value that changes counts to its new number over 500ms; a
-     change greater than 10% also fires one background tint over 600ms. The
-     tint is a child overlay whose OPACITY animates, so the card still only
-     animates opacity - a transition on background-color would violate the
-     hard constraint even though it looks the same. Nothing fires on the first
-     render, because a first sighting is not a change. */
-  function kpiResonate(tile, vnode, label, value) {
-    var prev = state.kpiPrev[label];
-    state.kpiPrev[label] = value;
-    var cur = parseMetric(value), old = parseMetric(prev);
-    if (!cur || !old || cur.n === old.n) { return; }
-
-    if (old.n !== 0) {
-      var grew = Math.abs(cur.n - old.n) / Math.abs(old.n);
-      if (grew > 0.10) {
-        var flash = el("span", "stat-flash");
-        flash.setAttribute("aria-hidden", "true");
-        tile.appendChild(flash);
-        if (!motionOnce(flash, [{ opacity: 0 }, { opacity: 0.08 }, { opacity: 0 }], 600, "kpiFlash")) {
-          tile.removeChild(flash);
-        }
-      }
-    }
-    countUpTo(vnode, old.n, cur.n, cur.suffix, 500);
   }
 
   /* ---------- Obsidian provider topology ----------
@@ -1157,8 +1168,33 @@
   function freshHead(panel, head, name, into) {
     var snap = state.snap[name] || null;
     var failed = !!state.failed[name];
-    panel.setAttribute("data-freshness", freshnessAt(snap, failed));
+    var fresh = freshnessAt(snap, failed);
+    panel.setAttribute("data-freshness", fresh);
     (into || head).appendChild(headFreshness(snap, failed));
+
+    // A-A6. `data-freshness` is invisible to assistive tech, and the STALE
+    // badge only reaches a screen reader that walks into the panel head. So
+    // the panel is named after its own title and, while it is stale,
+    // described with the same claim the badge makes. Entering the region then
+    // says the reading is stale, instead of leaving the operator to infer it
+    // from a badge they may never reach.
+    var title = panel.querySelector(".panel-title");
+    if (title) {
+      if (!title.id) { title.id = "panel-title-" + name; }
+      panel.setAttribute("aria-labelledby", title.id);
+    }
+    var descId = "panel-stale-" + name;
+    if (fresh === "stale") {
+      var described = panel.querySelector("#" + descId);
+      if (!described) {
+        described = el("span", "visually-hidden", STALE_DESCRIPTION);
+        described.id = descId;
+        panel.appendChild(described);
+      }
+      panel.setAttribute("aria-describedby", descId);
+    } else {
+      panel.removeAttribute("aria-describedby");
+    }
   }
 
   /* ---------- D-07 map filter (STAGE-5 §4) ---------- */
@@ -1603,14 +1639,6 @@
     var done = false;
     function release() { if (!done) { done = true; if (key) { motionRelease(); } } }
     return animateRaw(node, frames, dur, release);
-  }
-
-  // The leading integer of a rendered metric, so "482 ms" and "14/16" count
-  // their number and keep their suffix. Anything else (an em dash, a word) has
-  // no number to count and is left exactly as rendered.
-  function parseMetric(v) {
-    var m = /^(\d+)(.*)$/.exec(String(v));
-    return m ? { n: Number(m[1]), suffix: m[2] } : null;
   }
 
   // Count a stat to its new value. Schedules NO frame at all when motion is
@@ -3068,13 +3096,20 @@
     panel.appendChild(t);
 
     // A bounded table without a footer silently implies that only this many
-    // requests happened. The bound follows the parameter the page requested.
+    // requests happened. Two bounds bite here, not one: the server page this
+    // page asked for (echoed back as `limit`) and the six rows the panel draws.
+    // A footer that watched only the server bound stayed silent while hiding
+    // four rows it had already fetched — the same false claim, one level down.
     var recentPayload = readDisplay("recent");
-    var shown = recentPayload ? num(pick(recentPayload, ["limit"])) : null;
-    if (shown !== null && rows.length >= shown) {
+    var pageSize = recentPayload ? num(pick(recentPayload, ["limit"])) : null;
+    if (pageSize !== null && rows.length >= pageSize) {
       panel.appendChild(el("p", "req-foot",
-        "Showing the most recent " + shown +
-        " requests. Older requests are not retained in memory."));
+        "Showing the most recent " + limit + " of the " + pageSize +
+        " fetched. Older requests are not retained in memory."));
+    } else if (rows.length > limit) {
+      panel.appendChild(el("p", "req-foot",
+        "Showing the most recent " + limit + " of " + rows.length +
+        " in the ledger."));
     }
     return panel;
   }
@@ -3358,6 +3393,20 @@
     // The map swaps between the ellipse and the narrow spine at 900px. Watch
     // the boundary rather than polling it, so the swap is not deferred to the
     // next 15-second poll.
+    // C13. The inline bootstrap already set `data-theme` before first paint;
+    // this re-applies it so the `color-scheme` meta agrees with the tokens,
+    // and then follows the OS while (and only while) the choice is System.
+    applyTheme(readThemeChoice());
+    if (window.matchMedia) {
+      var schemeQuery = window.matchMedia("(prefers-color-scheme: light)");
+      if (schemeQuery.addEventListener) {
+        schemeQuery.addEventListener("change", function () {
+          if (readThemeChoice() !== "system") { return; }
+          applyTheme("system");
+        });
+      }
+    }
+
     var narrowNow = window.matchMedia(TOPO_NARROW).matches;
     window.addEventListener("resize", function () {
       var narrow = window.matchMedia(TOPO_NARROW).matches;

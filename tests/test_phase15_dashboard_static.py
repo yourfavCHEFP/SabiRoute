@@ -73,13 +73,16 @@ def test_dashboard_keeps_the_credential_in_session_storage_only():
     assert "document.cookie" not in js
     assert "sessionStorage.setItem(STORE_KEY" in js
     assert "sessionStorage.getItem(STORE_KEY" in js
-    # localStorage is permitted only for the filter key. The lines name the
-    # identifier; the constant's value is asserted separately.
+    # localStorage is permitted for exactly two non-secret preferences: the
+    # D-07 map filter and the C13 theme choice. The lines name the identifier;
+    # the constants' values are asserted separately.
     assert '"sabiroute.mapFilter"' in js
+    assert '"sabiroute.theme"' in js
     assert "localStorage" in js
+    allowed = ("FILTER_KEY", "THEME_KEY")
     for line in js.splitlines():
         if "localStorage" in line:
-            assert "FILTER_KEY" in line, line
+            assert any(name in line for name in allowed), line
 
 
 def test_dashboard_ships_the_d07_filter_and_the_daily_strip():
@@ -269,15 +272,24 @@ def test_dashboard_js_passes_node_check():
 def test_dashboard_respects_stated_preferences_and_tab_visibility():
     """The console answers the operator's environment, not a house default.
 
-    The base surface is dark and a light override is derived from the media
-    query, so either direction proves the page honours the stated scheme. The
-    other two are separate promises an operator cannot see being broken: a
-    console that animates against a reduced-motion request, or keeps polling
-    from a tab nobody is watching, is a defect that reads as normal operation.
+    The base surface is dark and a light override is derived from the stated
+    scheme, so either direction proves the page honours it. Since C13 the
+    scheme is resolved once by the inline bootstrap instead of by a media query
+    in the stylesheet: the token layer keys off one explicit `data-theme`, so
+    "System" and an explicit Light/Dark choice can never disagree. The other
+    two are separate promises an operator cannot see being broken: a console
+    that animates against a reduced-motion request, or keeps polling from a tab
+    nobody is watching, is a defect that reads as normal operation.
     """
     css = read("dashboard.css")
     script = read("dashboard.js")
-    assert "@media (prefers-color-scheme:" in css
+    html = read("index.html")
+    assert 'matchMedia("(prefers-color-scheme: light)")' in html, (
+        "nothing consults the stated scheme, so System would not follow the OS"
+    )
+    assert ':root[data-theme="light"]' in css, (
+        "the light palette is unreachable from the resolved scheme"
+    )
     assert "@media (prefers-reduced-motion: reduce)" in css
     assert "visibilityState" in script
 
@@ -466,16 +478,18 @@ def test_the_active_nav_row_keeps_its_sub_label_readable():
 
 
 def _strip_root_scopes(css: str) -> str:
-    """Remove every ``:root { ... }`` block, i.e. the token scopes.
+    """Remove every token scope, i.e. ``:root`` and its attribute variants.
 
-    Brace-counted rather than matched line by line: the light-scheme override is
-    a ``:root`` nested inside an ``@media``, and a naive regex stops at the first
-    ``}`` it meets.
+    Brace-counted rather than matched line by line: a token scope can be nested
+    inside an ``@media``, and a naive regex stops at the first ``}`` it meets.
+    The selector set covers ``:root``, ``:root[data-theme="light"]`` and
+    ``:root:not(...)`` — all of them declare tokens, so all of them are scopes
+    a colour literal is allowed to appear in.
     """
     out: list[str] = []
     i = 0
     while True:
-        m = re.search(r"(?m)^\s*:root\s*\{", css[i:])
+        m = re.search(r'(?m)^\s*:root(?::[^{]*|\[[^\]]*\])?\s*\{', css[i:])
         if not m:
             out.append(css[i:])
             return "".join(out)
@@ -689,8 +703,10 @@ def test_stale_keeps_the_reading_it_marks_stale():
         "retained reading could be reported as present reachability"
     )
 
-    # The verdict line and the stat grid carry no as-of mark of their own.
-    for fn in ("buildVerdict", "buildStats"):
+    # The verdict line carries no as-of mark of its own. (The stat grid that
+    # sat beside it is gone under §3:232 / §11, so there is nothing else on the
+    # page to check here.)
+    for fn in ("buildVerdict",):
         _, body = _strip_function(script, fn)
         assert body, f"{fn} is missing"
         assert "readLive(" in body, (
@@ -1080,21 +1096,27 @@ def test_an_empty_ledger_reads_as_empty_not_as_a_failure():
     assert "payload.empty" in panel, "emptiness is inferred from absence of days"
 
 
-def test_region_one_is_a_sentence_above_the_stat_grid():
-    """STAGE-5 section 3, Region 1.
+def test_region_one_is_a_sentence_and_never_a_stat_triad():
+    """STAGE-5 §3:232 and §11.
 
-    The sentence comes first and the numerals second. If the grid renders
-    above the sentence the page leads with a triad of numerals, which section 3
-    rejects in the same words it orders Region 1.
+    Region 1 is "A sentence, never a triad of numerals", and §11 lists "No
+    greeting hero, no slogan, no stat triad" under what the page must not
+    contain — prefaced as "decisions rather than gaps". So the triad is not a
+    residual design question: the sentence is the only reading of these
+    numbers. A grid of large numerals beside it makes the user do the reading
+    and cannot say "nothing has happened", which is the one thing Region 1
+    exists to be able to say.
     """
     script = read("dashboard.js")
     _, overview = _strip_function(script, "renderOverview")
     assert overview, "renderOverview is missing"
-    status_at = overview.find("buildStatusLine()")
-    grid_at = overview.find("buildStats()")
-    assert status_at != -1, "Region 1 never renders, so C1 is unbuilt"
-    assert grid_at != -1, "the stat grid is no longer rendered from the overview"
-    assert status_at < grid_at, "Region 1 renders below the stat grid instead of above it"
+    assert "buildStatusLine()" in overview, "Region 1 never renders, so C1 is unbuilt"
+    assert "buildStats()" not in overview, (
+        "the stat triad renders again; §3:232 and §11 both order it out"
+    )
+    assert "buildStats" not in script, (
+        "the triad builder outlived its removal, so it can be re-wired silently"
+    )
 
 
 def test_the_status_sentence_is_one_sentence_saying_configured():
@@ -1207,20 +1229,29 @@ def test_status_line_pairs_its_sentence_with_its_own_as_of():
     )
 
 
-def test_the_status_line_does_not_delete_the_verdict_or_the_stat_grid():
-    """STAGE-5 Region 1 is additive for this row.
+def test_the_verdict_survives_while_the_ordered_out_triad_does_not():
+    """STAGE-5 Region 1, after the §3:232 / §11 ruling.
 
-    The verdict bar and the stat grid are UI the spec does not order removed.
-    Whether the triad should go is an owner decision, so this row keeps both and
-    reports the tension rather than resolving it in code.
+    This pins both halves of one distinction, because dropping either would
+    read as the same removal. §11 forbids "no greeting hero, no slogan, no stat
+    triad"; it says nothing about the verdict bar, which reports this cycle's
+    reachability rather than a row of numerals. So the verdict stays and the
+    triad goes — and the triad's stylesheet block goes with it, or a later
+    re-wire would render an unstyled grid that no test would notice.
     """
     script = read("dashboard.js")
     _, verdict = _strip_function(script, "buildVerdict")
-    _, stats = _strip_function(script, "buildStats")
     _, overview = _strip_function(script, "renderOverview")
-    assert verdict, "buildVerdict was deleted, which this row does not authorize"
-    assert stats, "buildStats was deleted, which this row does not authorize"
-    assert "buildStats()" in overview, "the stat grid is no longer rendered"
+    assert verdict, "buildVerdict was deleted; §11 does not order the verdict removed"
+    assert "stageEl.appendChild(buildVerdict())" in script, (
+        "the verdict no longer renders; only the triad was ordered out"
+    )
+    assert "buildStats" not in script, (
+        "the stat triad survives; §3:232 and §11 both order it out"
+    )
+    assert "stat-grid" not in read("dashboard.css"), (
+        "the triad's stylesheet block outlived the triad, so a re-wire would be silent"
+    )
     assert "buildStatusLine()" in overview, "Region 1 is not rendered"
 
 
@@ -1251,9 +1282,11 @@ def test_home_follows_the_spec_region_order():
 
     Order is asserted on renderOverview's call sequence: every panel returns
     the same `section.panel`, so class names cannot tell them apart. §3 names
-    four regions and does not place the stat triad, the deploy cards, top
-    routes, errors, tokens or the pipeline, so those must sit after Region 4
-    rather than between regions.
+    four regions and does not place the deploy cards, top routes, errors,
+    tokens or the pipeline, so those must sit after Region 4 rather than
+    between regions. The stat triad is a stricter case than any of those:
+    §3:232 and §11 order it out of the page entirely, so it may not appear
+    below Region 4 either.
     """
     script = read("dashboard.js")
     _, overview = _strip_function(script, "renderOverview")
@@ -1281,13 +1314,268 @@ def test_home_follows_the_spec_region_order():
     assert at("buildQuickStart") > region4, "quick start precedes the daily strip"
 
     for name in (
-        "buildStats",
         "buildDeployCards",
         "buildTopRoutesPanel",
         "buildErrorsPanel",
         "buildTokensPanel",
     ):
         assert at(name) > region4, name + " interrupts the spec's four regions"
+
+    assert "buildStats()" not in overview, (
+        "the stat triad renders again; §3:232 and §11 order it out entirely, "
+        "not merely below Region 4"
+    )
+
+
+# ---------------------------------------------------------------------------
+# STAGE-5 §8. The seven checks that closed on this pass, each asserting the
+# mechanism rather than the intention. A selector that names a colour, a label
+# that would render empty, or a media query no declaration answers would all
+# satisfy a weaker test and still fail the operator.
+# ---------------------------------------------------------------------------
+
+
+def test_a_a2_every_focus_ring_uses_the_focus_token_not_a_state_colour():
+    """A-A2: one focus treatment, in both themes, using `--focus-ring`.
+
+    `.btn`, the map nodes, the hub and the spine rows each drew their ring in
+    `--lime`. Lime is the *healthy* state colour on this page, so a focused
+    node and a healthy node were the same signal: the ring said "this route is
+    up" when it meant "the keyboard is here". Every focus ring now takes the
+    focus token, so it cannot drift to a hue that fails 3:1 against the
+    surface it sits on.
+    """
+    css = read("dashboard.css")
+    rings = [
+        line for line in css.splitlines()
+        if "focus-visible" in line and ("outline" in line or "stroke" in line)
+    ]
+    assert rings, "no focus-visible rule draws a visible ring"
+    for rule in rings:
+        assert "--focus-ring" in rule, f"a focus ring names no focus token: {rule!r}"
+        assert "--lime" not in rule, f"a focus ring still uses the healthy colour: {rule!r}"
+
+    # The floor for every element no component overrides.
+    assert "outline: 2px solid var(--focus-ring)" in css
+    assert "outline-offset: 2px" in css
+
+
+def test_a_a1_escape_clears_the_selection_the_hover_and_the_filter():
+    """A-A1: `Esc` returns from map selection, and it clears all three.
+
+    A selection only a mouse can dismiss is a keyboard trap in everything but
+    name. Clearing the selection while leaving the filter set would leave the
+    map showing a filtered subset that `Esc` appears to have dismissed.
+    """
+    script = read("dashboard.js")
+    assert 'e.key !== "Escape"' in script, "there is no Esc handler"
+    after = script.split('e.key !== "Escape"', 1)[1][:400]
+    for cleared in ('state.sel = ""', 'state.hover = ""', 'state.filter = ""'):
+        assert cleared in after, f"Esc no longer clears {cleared}"
+    assert "renderStage()" in after, (
+        "Esc does not re-render, so the map keeps the state it was told to drop"
+    )
+
+
+def test_a_a3_a_map_node_is_named_by_route_state_and_one_metric():
+    """A-A3: the node name is route + state + one metric.
+
+    "SABIROUTE" alone is not a name a screen reader can act on, and a state
+    without a number leaves the operator unable to rank two routes in the same
+    state. An unmeasured route must also say so, rather than round to a metric
+    it does not have.
+    """
+    script = read("dashboard.js")
+    _, body = _strip_function(script, "topoAriaLabel")
+    assert body, "topoAriaLabel is missing, so the map's nodes are unnamed"
+    assert "stateWord(cls)" in body, "the name does not state the route's state"
+    assert "milliseconds average" in body, "the name carries no latency metric"
+    assert "no latency sample" in body, (
+        "an unmeasured route is named as though it had a sample"
+    )
+
+
+def test_a_a4_four_states_read_as_four_shapes_and_the_hatch_carries_unfinished():
+    """A-A4: every state survives a full-greyscale screenshot.
+
+    Colour is the second channel, never the only one. The four map marks are
+    four different drawn shapes; `unfinished` is a 45-degree hatch; STALE is
+    the word, not a hue.
+    """
+    css = read("dashboard.css")
+    for shape in (".mk-fill", ".mk-hollow", ".mk-arc", ".mk-bar"):
+        assert shape in css, f"{shape} is one state's shape channel and is missing"
+
+    script = read("dashboard.js")
+    for kind in ('swatch("up"', 'swatch("held"', 'swatch("down"', 'swatch("unknown"'):
+        assert kind in script, f"the legend does not show {kind}; the shape has no key"
+    assert 'id: "usage-hatch"' in script and "rotate(45)" in script, (
+        "unfinished is colour-only again; its 45-degree hatch is gone"
+    )
+    assert 'el("span", "stale-badge", "STALE")' in script, (
+        "STALE stopped being DOM text"
+    )
+
+
+def test_a_a6_a_stale_panel_says_so_in_its_accessible_description():
+    """A-A6: reading a stale panel tells you it is stale.
+
+    `data-freshness` is invisible to assistive tech, so on its own it made the
+    staleness a fact only the stylesheet knew. The panel is now named by its
+    own title and, while stale, described by a sentence — not by the badge
+    word alone, and never by a second visible claim.
+    """
+    script = read("dashboard.js")
+    _, body = _strip_function(script, "freshHead")
+    assert body, "freshHead is missing"
+    assert "data-freshness" in body, "the panel stopped publishing its freshness"
+    assert "aria-labelledby" in body, (
+        "the panel has no accessible name for a description to attach to"
+    )
+    assert "aria-describedby" in body, (
+        "a stale panel carries no accessible description"
+    )
+    assert "STALE_DESCRIPTION" in body, (
+        "the description is not the stale sentence"
+    )
+    assert "visually-hidden" in body, (
+        "the stale sentence is visible, so it duplicates the badge on screen"
+    )
+    assert '"stale"' in body, "the description is applied unconditionally"
+    assert "last reading it received" in script, (
+        "the stale sentence lost the words that make it a sentence"
+    )
+
+
+def test_a_a8_reduced_motion_removes_the_motion_rather_than_slowing_it():
+    """A-A8: under `prefers-reduced-motion: reduce`, nothing animates.
+
+    The universal 1ms cap is what makes the guarantee hold for an animation
+    nobody remembered to list; the per-layer rules are what stop a pulse from
+    being drawn at all. SMIL ignores CSS, so the script layers have to refuse
+    to build rather than rely on a hidden element.
+    """
+    css = read("dashboard.css")
+    parts = css.split("@media (prefers-reduced-motion: reduce)")
+    assert len(parts) >= 4, (
+        "the reduced-motion blocks are the only source of this guarantee; "
+        f"found {len(parts) - 1} of them"
+    )
+    joined = "".join(parts[1:])
+    assert "animation-duration: 1ms !important" in joined, (
+        "no universal cap, so one unlisted animation could outrun these blocks"
+    )
+    assert "transition-duration: 1ms !important" in joined
+    assert ".pulse { display: none; }" in joined, (
+        "the pulse layer is slowed instead of removed, so it can strand mid-cycle"
+    )
+    assert ".pkt { display: none; }" in joined, (
+        "the packet layer is slowed instead of removed"
+    )
+
+    script = read("dashboard.js")
+    assert script.count("prefers-reduced-motion") >= 2, (
+        "SMIL ignores CSS, so each SMIL layer must also refuse to build under "
+        "reduce instead of being hidden after it starts"
+    )
+
+
+def test_a_a13_left_edge_unknown_and_token_coverage_are_stated_in_words():
+    """A-A13: honesty is accessibility.
+
+    The left edge of the window, an unmeasured route and the reach of the
+    token figures are all claims about what the console does not know. Each is
+    said in text, so it is available to a reader who cannot see the position
+    of a bar or hover a tooltip.
+    """
+    script = read("dashboard.js")
+    assert "not zero" in script, "an unreachable panel is no longer distinguished from zero"
+    assert "The ledger begins with the first request." in script, (
+        "the empty ledger stopped saying where it begins"
+    )
+    assert "tokens unknown" in script, (
+        "token coverage is carried by the chart alone, not by words"
+    )
+
+
+def test_c13_theme_toggle_is_three_way_and_resolves_before_first_paint():
+    """STAGE-5 §2 C13: System / Light / Dark, client-side only.
+
+    Three things have to hold at once. The choice is persisted and read back;
+    it is resolved before the first paint, so the page never renders the wrong
+    theme and then corrects on every load; and every storage call is guarded,
+    because a private window throws on access and that is the normal case, not
+    an edge case.
+    """
+    html = read("index.html")
+    read_at = html.find("sabiroute.theme")
+    css_at = html.find("dashboard.css")
+    assert read_at != -1, "the stored theme choice is never read"
+    assert css_at != -1, "index.html no longer links the stylesheet"
+    assert read_at < css_at, (
+        "the theme script runs at or after the stylesheet, so the page paints "
+        "the wrong theme first and corrects on every load"
+    )
+    assert "<script>" in html[:css_at], (
+        "the bootstrap must be a literal inline script in the head, not a "
+        "deferred module: deferring it reintroduces the flash"
+    )
+    assert "try { stored = localStorage.getItem" in html, (
+        "the storage read is unguarded, so a private window would throw"
+    )
+    assert 'setAttribute("data-theme"' in html
+
+    script = read("dashboard.js")
+    assert 'THEME_KEY = "sabiroute.theme"' in script, (
+        "the toggle writes a key the bootstrap does not read, so the control "
+        "would appear to work and be forgotten on reload"
+    )
+    assert "function buildThemeToggle" in script, "C13 is unbuilt"
+    assert "buildThemeToggle()" in script, "C13 is built but never rendered"
+    assert 'input.type = "radio"' in script, (
+        "the three-way control is not a radio group, so which of the three is "
+        "selected is left to a label that changes underfoot"
+    )
+    for choice in ('{ id: "system"', '{ id: "light"', '{ id: "dark"'):
+        assert choice in script, f"the control is not three-way: {choice} missing"
+    assert "try { window.localStorage.setItem(THEME_KEY" in script, (
+        "the storage write is unguarded"
+    )
+
+    css = read("dashboard.css")
+    assert ':root[data-theme="light"]' in css, (
+        "the light palette is not scoped to the choice, so Light-only would "
+        "have no effect"
+    )
+    assert "prefers-color-scheme" not in css, (
+        "the stylesheet still guesses the scheme, so System and an explicit "
+        "choice are two sources of truth for the same token"
+    )
+
+
+def test_the_recent_requests_footer_states_the_bound_that_is_actually_hiding_rows():
+    """STAGE-5 §10 truncation contract: a bounded table says so.
+
+    Two bounds bite here, and the footer has to name whichever one hid a row:
+    the server page this page requested (echoed back as `limit`) and the six
+    rows the panel draws. Watching only the server bound left the footer silent
+    while it hid four rows it had already fetched — the same false claim one
+    level down.
+    """
+    script = read("dashboard.js")
+    _, body = _strip_function(script, "buildRecentRequests")
+    assert body, "buildRecentRequests is missing"
+    assert "req-foot" in body, "the bounded table carries no footer"
+    assert "rows.length >= pageSize" in body, (
+        "the footer stopped watching the server page bound"
+    )
+    assert "rows.length > limit" in body, (
+        "the footer does not fire when the display cap hides fetched rows, so "
+        "it is silent while showing 6 of 10"
+    )
+    assert "Older requests are not retained in memory." in body, (
+        "the server-bound footer lost the reason the older rows are missing"
+    )
 
     css = read("dashboard.css")
     assert "grid-template-columns: 2fr 1fr" in css, (

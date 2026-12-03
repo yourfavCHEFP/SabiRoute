@@ -129,42 +129,45 @@
   --grain-alpha: 0.035;
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    --canvas: #FAFAF9;
-    --canvas-2: #F4F4F2;
-    --panel: #FFFFFF;
-    --panel-2: #F7F7F5;
-    --panel-3: #EFEFEC;
-    --row-alt: #F4F4F2;
+/* STAGE-5 §2 C13. One definition, two entry points. The inline bootstrap in
+   index.html resolves the stored choice before the first paint and always
+   writes an explicit `data-theme`, so the stylesheet never has to guess from
+   the OS and the light palette cannot drift out of sync with a second copy of
+   itself. Dark is the `:root` default, so only light needs an override. */
+:root[data-theme="light"] {
+  --canvas: #FAFAF9;
+  --canvas-2: #F4F4F2;
+  --panel: #FFFFFF;
+  --panel-2: #F7F7F5;
+  --panel-3: #EFEFEC;
+  --row-alt: #F4F4F2;
 
-    --text: #121210;
-    --text-2: #55554E;
-    --text-3: #6E6E66;
+  --text: #121210;
+  --text-2: #55554E;
+  --text-3: #6E6E66;
 
-    --lime: #4C7A0B;
-    --lime-muted: #3F6609;
-    --lime-dim: rgba(76, 122, 11, 0.10);
-    --cyan: #0E7C8C;
-    --violet: #6C4FC4;
-    --amber: #8A6100;
-    --bad: #B42318;
+  --lime: #4C7A0B;
+  --lime-muted: #3F6609;
+  --lime-dim: rgba(76, 122, 11, 0.10);
+  --cyan: #0E7C8C;
+  --violet: #6C4FC4;
+  --amber: #8A6100;
+  --bad: #B42318;
 
-    --rule: #E6E6E0;
-    --border: #D8D8D2;
-    --border-soft: #E9E9E3;
-    --grain-alpha: 0.02;
+  --rule: #E6E6E0;
+  --border: #D8D8D2;
+  --border-soft: #E9E9E3;
+  --grain-alpha: 0.02;
 
-    --chart-track: #E4E4DE;
-    --chart-succeeded: var(--lime);
-    --chart-failed: var(--bad);
-    --chart-unfinished: var(--amber);
-    --state-stale-stroke: var(--amber);
+  --chart-track: #E4E4DE;
+  --chart-succeeded: var(--lime);
+  --chart-failed: var(--bad);
+  --chart-unfinished: var(--amber);
+  --state-stale-stroke: var(--amber);
 
-    --chart-axis: #74767F;
-    --chart-grid: #F0F0F3;
-    --focus-ring: #1C4FD8;
-  }
+  --chart-axis: #74767F;
+  --chart-grid: #F0F0F3;
+  --focus-ring: #1C4FD8;
 }
 
 /* ---------- reset ---------- */
@@ -411,6 +414,49 @@ html.is-hidden *::after {
   font-weight: 560;
   font-variant-numeric: tabular-nums;
 }
+/* ---------- C13 ThemeToggle ----------
+   A radio group, not a cycling button: the current choice is then part of the
+   control's own state, so a screen reader announces which of the three is
+   selected instead of leaving it to be inferred from a label that changes
+   under the pointer. Targets are 44px for A-A11; the ring is the focus token
+   for A-A2. Client-side only, so it stays operable under D-08: it changes this
+   tab's presentation and mutates nothing. */
+.theme-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border: 0;
+  margin: 0 0 10px;
+  padding: 0;
+  min-inline-size: 0;
+}
+.theme-toggle legend {
+  padding: 0 0 6px;
+  font-size: 9px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.theme-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+.theme-opt:hover { border-color: var(--lime); color: var(--text); }
+/* The input is the focus target, so the ring has to be drawn on the label it
+   sits inside — otherwise the ring is a 12px box around an invisible dot. */
+.theme-opt:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.theme-opt:has(input:checked) { border-color: var(--lime); color: var(--text); }
+.theme-opt input { margin: 0; accent-color: var(--lime); }
+
 .rail-actions { display: flex; gap: 8px; margin-top: 2px; }
 .btn {
   flex: 1;
@@ -426,7 +472,7 @@ html.is-hidden *::after {
   transition: border-color 140ms var(--ease), color 140ms var(--ease), background 140ms var(--ease);
 }
 .btn:hover { border-color: var(--lime); color: var(--text); }
-.btn:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* A lifecycle button refuses its action server-side; render that refusal
    instead of leaving a live button that answers with a bare 403. */
 .btn:disabled, .btn.is-gated {
@@ -584,58 +630,6 @@ html.is-hidden *::after {
   display: inline-block;
 }
 
-/* ---------- stat grid ---------- */
-.stat-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
-  gap: 10px;
-  margin-bottom: 18px;
-}
-.stat {
-  padding: 13px 15px;
-  border-radius: var(--r-md);
-  background: var(--panel);
-  border: 1px solid var(--border);
-  position: relative;
-  overflow: hidden;
-  transition: border-color 160ms var(--ease), transform 160ms var(--ease);
-}
-.stat:hover { border-color: var(--border); transform: translateY(-1px); }
-.stat-head {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 9px;
-}
-.stat-ico { color: var(--text-3); display: grid; place-items: center; }
-.stat-label {
-  font-size: 9.5px;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
-  color: var(--text-3);
-}
-.stat-value {
-  font-size: 25px;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
-  color: var(--text);
-}
-.stat-value.is-unknown { color: var(--text-3); }
-/* RR-9 item 3: the >10% change tint. A child overlay whose OPACITY animates -
-   the card itself never transitions background-color, so the surface stays
-   inside the transform/opacity constraint while reading as a background
-   flash. */
-.stat-flash {
-  position: absolute; inset: 0;
-  background: var(--lime); opacity: 0;
-  pointer-events: none;
-}
-.stat-note { font-size: 10px; color: var(--text-3); margin-top: 6px; }
-.stat.is-lime .stat-ico { color: var(--lime); }
-.stat.is-bad .stat-ico { color: var(--bad); }
-.stat.is-amber .stat-ico { color: var(--amber); }
-
 /* ---------- panels ---------- */
 .panel {
   background: var(--panel);
@@ -698,10 +692,10 @@ html.is-hidden *::after {
   pointer-events: none;
   mix-blend-mode: screen;
 }
-@media (prefers-color-scheme: light) {
-  .topology { background: radial-gradient(ellipse 60% 70% at 50% 45%, var(--panel), transparent 72%), var(--canvas-2); }
-  .topology canvas.ambient { opacity: 0.16; mix-blend-mode: multiply; }
+:root[data-theme="light"] .topology {
+  background: radial-gradient(ellipse 60% 70% at 50% 45%, var(--panel), transparent 72%), var(--canvas-2);
 }
+:root[data-theme="light"] .topology canvas.ambient { opacity: 0.16; mix-blend-mode: multiply; }
 .topology-empty {
   position: absolute;
   inset: 0;
@@ -883,7 +877,6 @@ td.unknown { color: var(--text-3); }
 @media (prefers-reduced-motion: reduce) {
   .edge-glow { animation: none; }
   .live .dot { animation: none; }
-  .stat:hover { transform: none; }
   .topology canvas.ambient { display: none; }
   * { transition-duration: 1ms !important; animation-duration: 1ms !important; }
 }
@@ -990,7 +983,7 @@ td.unknown { color: var(--text-3); }
 .node:hover rect { stroke: var(--lime-node-hover); }
 .node.held:hover rect { stroke: var(--amber-node-hover); }
 .node:focus { outline: none; }
-.node:focus-visible rect { stroke: var(--lime); stroke-width: 2; }
+.node:focus-visible rect { stroke: var(--focus-ring); stroke-width: 2; }
 
 .hub-ring { fill: none; stroke: var(--border-2); stroke-width: 1; }
 .hub-ring.o { stroke-dasharray: 2 5; stroke: var(--lime-faint); }
@@ -1342,7 +1335,7 @@ td.unknown { color: var(--text-3); }
 }
 
 .hub-hit:focus { outline: none; }
-.hub-hit:focus-visible .hub-core { stroke: var(--lime); stroke-width: 2; }
+.hub-hit:focus-visible .hub-core { stroke: var(--focus-ring); stroke-width: 2; }
 
 /* Narrow screens: a vertical spine, same component, fixed pixel sizes. */
 .topo-spine { max-width: 420px; }
@@ -1351,7 +1344,7 @@ td.unknown { color: var(--text-3); }
 .spine-row rect { fill: var(--panel-2); stroke: var(--border-2); }
 .spine-row.down rect { fill: var(--ink-01); }
 .spine-row:focus { outline: none; }
-.spine-row:focus-visible rect { stroke: var(--lime); stroke-width: 2; }
+.spine-row:focus-visible rect { stroke: var(--focus-ring); stroke-width: 2; }
 
 /* The fixed detail strip: one surface for hover, focus and selection. */
 .topo-strip {
