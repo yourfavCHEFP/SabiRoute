@@ -118,3 +118,7 @@ fires on either bound and names whichever one hid a row.
 `PHASE-15-A11Y-TREE-2026-12-03.md` records the automated accessibility-tree
 run: 14/14 checks, three defects found and fixed, and a precise statement of
 what the run does not prove.
+
+`PHASE-15-STATUS-2026-12-03.md` reconciles the Phase 15 record after PR #31
+merged as `2072dbf`, marks which scorecard lines are superseded, and lists the
+four items that remain genuinely open.
