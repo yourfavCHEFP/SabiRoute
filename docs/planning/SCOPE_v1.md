@@ -2,6 +2,8 @@
 
 Prepared 22 November 2026. Base commit `9f162dede9f1320ec52f6cc654e1269b2e1e7e10` (head of `main` on 2026-11-20, verified by cloning the repository). Companion documents: `ADR-001_memory_trust_boundary.md` and `FS-001_agent_protocol_compatibility.md`. Effort figures are ideal builder-days from the planning catalog unless marked as my estimate.
 
+**Status:** Accepted (2026-12-02, owner)
+
 ## Goal and proof rule
 
 The goal of this build is to beat OmniRoute and OpenRouter for the target user. That is a goal to prove, not a claim to make. A "better than" statement is allowed only when backed by a dated, reproducible measurement from the Phase 14 benchmark harness, with the commit, config, fixtures and limitations published.

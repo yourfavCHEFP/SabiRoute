@@ -1,6 +1,6 @@
 # FS-001: Agent-protocol compatibility kit
 
-- **Status:** Proposed (see `APPROVALS.md`)
+- **Status:** Accepted (2026-12-02, owner) with condition: re-estimate after discovery
 - **Date / owner:** 22 November 2026 / SabiRoute owner
 - **Existing phases:** 01 (gateway request path), 09 (authentication), 10 (budgets), 11 (capability derivation), 14 (benchmarks), 18 (regression tests); setup CLI overlaps feature 9 (config-as-code and setup CLI)
 - **Base commit:** `9f162dede9f1320ec52f6cc654e1269b2e1e7e10`
@@ -118,4 +118,4 @@ Requires the Phase 01 path, Phase 09 keys, Phase 10 budgets and Phase 11 capabil
 
 ## Approval
 
-Approved by: ______ Date: ______ Conditions: ______
+Approved by: SabiRoute owner  Date: 2026-12-02  Conditions: re-estimate after discovery
