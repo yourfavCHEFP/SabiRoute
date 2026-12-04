@@ -215,13 +215,13 @@ body::before {
     var(--violet) 58%,
     var(--amber) 82%,
     var(--bad) 100%);
-  background-size: 220% 100%;
-  animation: edge-drift 26s linear infinite;
+  /* The gradient used to drift along the bar on a 26s infinite loop. A
+     continuously moving element at the very top of the page demands attention
+     it has not earned and encodes nothing: it is the shape of motion, not
+     motion that means something. The strip stays as a static, readable rule.
+     The colours carry no state either, so nothing is lost by holding still. */
+  background-size: 100% 100%;
   opacity: 0.9;
-}
-@keyframes edge-drift {
-  from { background-position: 0% 0; }
-  to   { background-position: 220% 0; }
 }
 
 /* RR-8/RR-9 hidden tab: a background tab does no animation work. The JS also
@@ -233,12 +233,10 @@ html.is-hidden *::after {
   animation-play-state: paused !important;
 }
 
-/* RR-8 ambient layer 2: faster (9s) and fainter, non-directional, encodes
-   nothing. The "amb-fast" prefix keeps it separable from the causal layer
-   (pulse-travel / spoke-glow) so QA can prove stopping traffic stops the
-   causal motion while the atmosphere continues. */
+/* RR-8 ambient layer 2: fainter, non-directional, encodes nothing. With the
+   drift gone it is now simply a second, dimmer static rule, kept because the
+   markup and the motion audit both refer to it by name. */
 .edge-glow.amb-fast {
-  animation-duration: 9s;
   opacity: 0.35;
 }
 
@@ -1618,8 +1616,12 @@ td.unknown { color: var(--text-3); }
 .pl-node.hot::after {
   content: ""; position: absolute; inset: -6px -8px;
   border-radius: 8px;
-  background: radial-gradient(closest-side, var(--lime), transparent 72%);
-  opacity: 0.1;
+  /* A saturated radial wash reading as a halo is decoration, not information:
+     the node already says it is hot with its own colour and label. What is
+     wanted here is lift, so the surface itself is what is tinted, drawn from
+     the neutral panel rather than from the accent. */
+  background: radial-gradient(closest-side, var(--panel-2), transparent 72%);
+  opacity: 0.55;
   pointer-events: none;
   animation: plBreath 4.6s ease-in-out infinite;
 }
@@ -1637,8 +1639,10 @@ td.unknown { color: var(--text-3); }
   50% { opacity: 0.18; }
 }
 @keyframes plTick {
+  /* No chromatic halo. A zero-offset accent glow reads as a lens flare rather
+     than an elevation, so the beat is carried by opacity alone. */
   0%, 100% { opacity: 0.55; }
-  50% { opacity: 1; box-shadow: 0 0 5px var(--lime); }
+  50% { opacity: 1; }
 }
 
 /* Freeze the strip for a reader who asked for less motion. The strip still
