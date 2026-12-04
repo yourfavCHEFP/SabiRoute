@@ -147,6 +147,26 @@ current; the figures stay on screen, are never presented as current, and the
 stale state is also exposed as a description to assistive technology. Cooldown
 times tick down once a second locally in the HOLD cells.
 
+## Keys view (FS-003)
+
+The **Keys** view lists every client API key the gateway knows about, read from
+`GET /admin/api-keys`: key id, project, name, the model allowlist, the
+configured rate limit, the configured budget, revoked state and creation time.
+
+Two readings are deliberate:
+
+- **`unrestricted`** in the Models column means the key's allowlist is `NULL`.
+  That is every key issued before FS-003 and every key issued without an
+  allowlist. It is not the same as "no models" and must never be rendered as
+  one; an explicit empty allowlist is refused at issuance instead.
+- **`none`** in the Rate limit or Budget column means no policy is configured.
+  A missing ceiling reads as absent, never as zero.
+
+The view is read-only like every other. Issuing a restricted key, changing a
+limit and revoking are `POST`/`PUT` calls on the admin router; the console
+prints what to call rather than calling it. No key hash and no plaintext are
+ever returned by the list endpoint, so none can be displayed.
+
 ## What it will not do
 
 - No `POST`, `PUT`, `PATCH`, or `DELETE`. Nothing in the UI mutates gateway

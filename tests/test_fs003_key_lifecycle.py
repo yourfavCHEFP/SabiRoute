@@ -138,7 +138,7 @@ def test_admin_can_issue_a_restricted_key(gateway) -> None:
     assert response.json()["api_key"]
 
     listing = test_client.get("/admin/api-keys", headers=_admin()).json()
-    assert listing["data"][0]["allowed_models"] == ["primary"]
+    assert listing["items"][0]["allowed_models"] == ["primary"]
 
 
 def test_issuance_rejects_an_unknown_allowlist_name(gateway) -> None:
@@ -171,8 +171,9 @@ def test_admin_key_listing_never_leaks_a_secret_or_hash(gateway) -> None:
     assert response.status_code == 200
     assert response.headers["X-Snapshot-Max-Age"]
     body = response.json()
-    assert body["total"] == 1
-    record = body["data"][0]
+    assert body["count"] == 1
+    record = body["items"][0]
+    # Assert on the literal field names, not just substrings.
     assert "key_hash" not in record
     assert "api_key" not in record
     assert "sr_live_" not in response.text
@@ -184,10 +185,10 @@ def test_admin_key_listing_paginates(gateway) -> None:
         issue_api_key(state.key_store, project_id="p", name=f"k{index}")
 
     page = test_client.get("/admin/api-keys?limit=2&offset=1", headers=_admin()).json()
-    assert page["total"] == 5
+    assert page["count"] == 5
     assert page["limit"] == 2
     assert page["offset"] == 1
-    assert len(page["data"]) == 2
+    assert len(page["items"]) == 2
 
 
 def test_admin_key_listing_rejects_a_bad_page(gateway) -> None:
@@ -224,5 +225,131 @@ def test_an_unrestricted_key_reads_as_null_not_as_empty(gateway) -> None:
     """NULL must read as unrestricted, not as an empty allowlist."""
     test_client, state = gateway
     issue_api_key(state.key_store, project_id="p", name="legacy")
-    record = test_client.get("/admin/api-keys", headers=_admin()).json()["data"][0]
+    record = test_client.get("/admin/api-keys", headers=_admin()).json()["items"][0]
     assert record["allowed_models"] is None
+
+
+def test_v1_models_refuses_an_admin_key_as_the_wrong_credential_class(gateway) -> None:
+    """An admin secret is not a client credential; a 401 would mislead."""
+    test_client, _ = gateway
+    response = test_client.get("/v1/models", headers=_admin())
+    assert response.status_code == 403
+    assert response.json()["detail"]["error"]["type"] == "wrong_credential_type"
+
+
+def test_pagination_walks_every_key_once_in_a_stable_order(gateway) -> None:
+    """5 keys at limit=2 is 3 pages, and no key appears twice or goes missing."""
+    test_client, state = gateway
+    for index in range(5):
+        issue_api_key(state.key_store, project_id="p", name=f"k{index}")
+
+    seen: list[str] = []
+    for offset in range(0, 6, 2):
+        page = test_client.get(
+            f"/admin/api-keys?limit=2&offset={offset}", headers=_admin()
+        ).json()
+        seen.extend(item["key_id"] for item in page["items"])
+
+    assert len(seen) == 5
+    assert len(set(seen)) == 5
+
+
+def test_the_inventory_carries_budget_and_rate_limit_state(gateway) -> None:
+    """FS-003 goal 6: the console reads per-key budget usage and limits here."""
+    test_client, state = gateway
+    issue_api_key(state.key_store, project_id="p", name="k")
+
+    record = test_client.get("/admin/api-keys", headers=_admin()).json()["items"][0]
+    # No policy configured reads as null, never as a zero ceiling.
+    assert record["rate_limit"] is None
+    assert record["budget"] is None
+    assert isinstance(record["budget_usage"], dict)
+
+
+def test_startup_rejects_a_persisted_allowlist_naming_an_unknown_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A key narrowed to a misspelt model fails startup, naming key and model."""
+    from sabiroute.gateway import AllowlistStartupError
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setenv("GROQ_API_KEY", "test")
+    store = InMemoryApiKeyStore()
+    issue_api_key(
+        store, project_id="p", name="typo-key", allowed_models=("no-such-model",)
+    )
+
+    with pytest.raises(AllowlistStartupError) as raised:
+        build_gateway_state(config=make_config(), client=StubLiteLLMClient(), key_store=store)
+
+    message = str(raised.value)
+    assert "no-such-model" in message
+    assert "typo-key" in message
+
+
+def test_startup_accepts_a_persisted_allowlist_of_real_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setenv("GROQ_API_KEY", "test")
+    store = InMemoryApiKeyStore()
+    issue_api_key(store, project_id="p", name="ok", allowed_models=("primary",))
+
+    # Must not raise.
+    build_gateway_state(config=make_config(), client=StubLiteLLMClient(), key_store=store)
+
+
+# --- PostgreSQL migration behaviour (opt-in, like the other real-PG tests) ---
+
+import os  # noqa: E402
+
+PG_URL_ENV = "SABIROUTE_TEST_PG_URL"
+requires_pg = pytest.mark.skipif(
+    not os.environ.get(PG_URL_ENV), reason=f"{PG_URL_ENV} is not set"
+)
+
+
+@requires_pg
+def test_a_pre_existing_row_keeps_null_and_stays_unrestricted() -> None:
+    """The schema change is additive: an old key is neither narrowed nor widened.
+
+    A row written before the column existed must read back as ``None`` (all
+    models), not as an empty allowlist that would lock the key out, and it must
+    still authenticate.
+    """
+    import hashlib
+    import uuid
+
+    from sqlalchemy import text
+
+    from sabiroute.security.keys import authenticate_api_key
+    from sabiroute.security.store import PostgresApiKeyStore, ensure_schema
+
+    store = PostgresApiKeyStore(os.environ[PG_URL_ENV])
+    engine = store._engine
+    ensure_schema(engine)
+
+    # A real-format credential: the id is 24 hex chars and the secret 43.
+    key_id = uuid.uuid4().hex[:24]
+    plaintext = f"sr_live_{key_id}_" + "p" * 43
+    digest = hashlib.sha256(plaintext.encode("utf-8")).hexdigest()
+    # Insert without naming the new column: exactly what a pre-FS-003 row is.
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO sabiroute_api_keys "
+                "(key_id, key_hash, project_id, name, created_at, metadata_json) "
+                "VALUES (:key_id, :key_hash, 'p', 'legacy-row', now(), '{}')"
+            ),
+            {"key_id": key_id, "key_hash": digest},
+        )
+
+    record = store.get(key_id)
+    assert record is not None
+    assert record.allowed_models is None
+
+    # Still authenticates, and still means "every model".
+    assert authenticate_api_key(store, plaintext) is not None
+    rows, _total = store.list_keys(limit=200, offset=0)
+    stored = next(row for row in rows if row.key_id == key_id)
+    assert stored.allowed_models is None

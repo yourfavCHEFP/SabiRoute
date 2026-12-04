@@ -1044,15 +1044,22 @@ async def list_client_api_keys(
                 }
             },
         )
+    store = _key_store(request)
     records, total = await _run_store(
-        _state(request), _key_store(request).list_keys, limit=limit, offset=offset
+        _state(request), store.list_keys, limit=limit, offset=offset
     )
-    declare_freshness(response, COUNTER_MAX_AGE_SECONDS)
-    return {
-        "object": "list",
-        "data": [
+    items = []
+    for record in records:
+        rate_limit = await _run_store(
+            _state(request), store.get_rate_limit, record.key_id
+        )
+        budget = await _run_store(_state(request), store.get_budget, record.key_id)
+        usage = await _run_store(
+            _state(request), store.get_budget_usage, record.key_id, datetime.now(UTC)
+        )
+        items.append(
             {
-                "id": record.key_id,
+                "key_id": record.key_id,
                 "project_id": record.project_id,
                 "name": record.name,
                 "created_at": record.created_at,
@@ -1063,13 +1070,40 @@ async def list_client_api_keys(
                     if record.allowed_models is not None
                     else None
                 ),
+                # FS-003 goal 6: the console's Keys view reads budget usage and
+                # rate-limit state from here. Absent policy reads as null, not
+                # as a zero ceiling.
+                "rate_limit": (
+                    None
+                    if rate_limit is None
+                    else {
+                        "requests_per_minute": rate_limit.requests_per_minute,
+                        "burst_capacity": rate_limit.burst_capacity,
+                    }
+                ),
+                "budget": (
+                    None
+                    if budget is None
+                    else {
+                        "daily_tokens": budget.daily_tokens,
+                        "monthly_tokens": budget.monthly_tokens,
+                        "daily_cost_usd": (
+                            str(budget.daily_cost_usd)
+                            if budget.daily_cost_usd is not None
+                            else None
+                        ),
+                        "monthly_cost_usd": (
+                            str(budget.monthly_cost_usd)
+                            if budget.monthly_cost_usd is not None
+                            else None
+                        ),
+                    }
+                ),
+                "budget_usage": usage,
             }
-            for record in records
-        ],
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-    }
+        )
+    declare_freshness(response, COUNTER_MAX_AGE_SECONDS)
+    return {"items": items, "count": total, "limit": limit, "offset": offset}
 
 
 @router.post("/api-keys", status_code=201)

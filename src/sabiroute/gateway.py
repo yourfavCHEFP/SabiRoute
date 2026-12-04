@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from redis import Redis as SyncRedis
 from redis.asyncio import Redis
@@ -142,6 +143,57 @@ class GatewayState:
     # config enables it, so an unconfigured gateway builds no receivers and
     # performs no outbound I/O.
     webhooks: WebhookDispatcher = field(default_factory=disabled_dispatcher)
+
+
+class AllowlistStartupError(RuntimeError):
+    """A persisted key allowlist names a model nothing can resolve.
+
+    FS-003 makes this a startup error, not a runtime 404: an operator who
+    narrows a key to a misspelt model should learn at boot, not from a client
+    a week later. The message names the key, the model and the config file.
+    """
+
+
+def _resolvable_names(registry: Any, policies: Any, combos: Any) -> set[str]:
+    names = {deployment.name for deployment in registry.list_deployments()}
+    if combos is not None:
+        names.update(combo.name for combo in combos.list())
+    names.update(policy.name for policy in policies.list())
+    return names
+
+
+def validate_key_allowlists(
+    key_store: Any, *, resolvable: set[str], config_path: str
+) -> None:
+    """Cross-check every stored allowlist against the resolved model set.
+
+    Only runs where a store can be listed cheaply; a KeyError-free no-op when
+    the store exposes no ``list_keys``. Unknown names raise before the server
+    accepts traffic. A stale entry is never silently pruned: the operator is
+    told, because a pruned allowlist would silently widen a key.
+    """
+    list_keys = getattr(key_store, "list_keys", None)
+    if list_keys is None:
+        return
+    offset = 0
+    page = 200
+    while True:
+        records, total = list_keys(limit=page, offset=offset)
+        for record in records:
+            allowed = getattr(record, "allowed_models", None)
+            if allowed is None:
+                continue
+            unknown = sorted(name for name in allowed if name not in resolvable)
+            if unknown:
+                raise AllowlistStartupError(
+                    f"API key {record.key_id!r} ({record.name!r}) allows "
+                    f"{unknown}, which {config_path} does not define. "
+                    f"Known names: {sorted(resolvable)}"
+                )
+        offset += page
+        if offset >= total or not records:
+            return
+
 
 
 def build_gateway_state(
@@ -301,6 +353,18 @@ def build_gateway_state(
         check_shared_inference_schema(key_store._engine)
     if chat_store is not None and hasattr(chat_store, "_engine"):
         check_sabichat_schema(chat_store._engine)
+
+    if key_store is not None:
+        try:
+            validate_key_allowlists(
+                key_store,
+                resolvable=_resolvable_names(registry, policies, combos),
+                config_path=os.environ.get("SABIROUTE_CONFIG_PATH", "config.yaml"),
+            )
+        except AllowlistStartupError:
+            # An allowlist naming an unknown model is a configuration fault:
+            # fail startup rather than serve a key whose grants are unknown.
+            raise
 
     return GatewayState(
         config=config,

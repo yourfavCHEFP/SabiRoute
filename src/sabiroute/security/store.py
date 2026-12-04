@@ -934,7 +934,7 @@ class PostgresApiKeyStore:
             rows = (
                 connection.execute(
                     select(_API_KEYS)
-                    .order_by(_API_KEYS.c.created_at.desc(), _API_KEYS.c.key_id)
+                    .order_by(_API_KEYS.c.created_at, _API_KEYS.c.key_id)
                     .limit(limit)
                     .offset(offset)
                 )

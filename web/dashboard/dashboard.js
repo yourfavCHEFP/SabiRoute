@@ -2847,6 +2847,21 @@
      sends none, so the operator is given the exact command instead. */
   function renderKeys() { stageEl.appendChild(buildKeysPanel()); }
 
+  // The configured ceilings, or "none" per axis. Never renders a missing
+  // ceiling as zero: "0 tokens allowed" would read as a broken key.
+  function budgetSummary(budget) {
+    var parts = [];
+    if (budget.daily_tokens !== null && budget.daily_tokens !== undefined) {
+      parts.push(fmt(budget.daily_tokens) + " tok/day");
+    }
+    if (budget.monthly_tokens !== null && budget.monthly_tokens !== undefined) {
+      parts.push(fmt(budget.monthly_tokens) + " tok/mo");
+    }
+    if (budget.daily_cost_usd) { parts.push("$" + budget.daily_cost_usd + "/day"); }
+    if (budget.monthly_cost_usd) { parts.push("$" + budget.monthly_cost_usd + "/mo"); }
+    return parts.length ? parts.join(", ") : "none";
+  }
+
   function buildKeysPanel() {
     var panel = el("section", "panel");
     tierHead(
@@ -2860,14 +2875,14 @@
         "The key store did not answer. Grants are unknown, not unrestricted.");
       return panel;
     }
-    var rows = Array.isArray(data.data) ? data.data : [];
+    var rows = Array.isArray(data.items) ? data.items : [];
     if (!rows.length) {
       tierEmpty(panel, "No keys issued",
         "An empty inventory means no client can authenticate, not that access is open.");
       return panel;
     }
     var strip = el("div", "count-strip");
-    [["Keys", data.total], ["Showing", rows.length]].forEach(function (pair) {
+    [["Keys", data.count], ["Showing", rows.length]].forEach(function (pair) {
       var cell = el("div", "count");
       cell.appendChild(el("span", "count-k", pair[0]));
       cell.appendChild(el("span", "count-v num",
@@ -2877,15 +2892,15 @@
     panel.appendChild(strip);
 
     var t = el("table", "data"), thead = el("thead"), htr = el("tr");
-    ["Key", "Project", "Name", "Models", "State", "Created"].forEach(function (title, index) {
-      htr.appendChild(el("th", index === 5 ? "num" : null, title));
+    ["Key", "Project", "Name", "Models", "Rate limit", "Budget", "State", "Created"].forEach(function (title, index) {
+      htr.appendChild(el("th", index === 7 ? "num" : null, title));
     });
     thead.appendChild(htr);
     t.appendChild(thead);
     var tbody = el("tbody");
     rows.forEach(function (row) {
       var tr = el("tr");
-      tr.appendChild(el("td", null, String(row.id || DASH)));
+      tr.appendChild(el("td", null, String(row.key_id || DASH)));
       tr.appendChild(el("td", null, String(row.project_id || DASH)));
       tr.appendChild(el("td", null, String(row.name || DASH)));
       // null is the honest reading for a key with no allowlist: it means
@@ -2894,6 +2909,14 @@
         row.allowed_models === null || row.allowed_models === undefined
           ? "unrestricted"
           : row.allowed_models.join(", ")));
+      // A limit or budget that is not configured reads as "none", which is a
+      // different claim from a ceiling of zero.
+      tr.appendChild(el("td", null, row.rate_limit
+        ? String(row.rate_limit.requests_per_minute) + "/min"
+        : "none"));
+      tr.appendChild(el("td", null, row.budget
+        ? budgetSummary(row.budget)
+        : "none"));
       tr.appendChild(el("td", null, row.revoked_at ? "revoked" : "active"));
       tr.appendChild(el("td", "num", row.created_at ? when(row.created_at) : DASH));
       tbody.appendChild(tr);

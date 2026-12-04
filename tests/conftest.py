@@ -59,8 +59,9 @@ class InMemoryApiKeyStore:
         self, *, limit: int, offset: int
     ) -> tuple[list[ApiKeyRecord], int]:
         with self._lock:
+            # Same stable order as PostgresApiKeyStore.list_keys.
             ordered = sorted(
-                self.records.values(), key=lambda r: (r.created_at, r.key_id), reverse=True
+                self.records.values(), key=lambda r: (r.created_at, r.key_id)
             )
             return ordered[offset : offset + limit], len(ordered)
 
