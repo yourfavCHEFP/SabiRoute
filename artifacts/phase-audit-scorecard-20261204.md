@@ -2,7 +2,8 @@
 
 Recorded 2026-12-04 on trunk `origin/main` @ `968e0ab` with the promotion patch from
 PR #35 (`feat/phase-status-promotion`) applied. **Revised the same day at trunk `ef1c5b5`
-after PRs #36, #37, #38 and #39 merged**; the revisions are listed in §6 and flagged in the
+after PRs #36, #37, #38 and #39 merged**, then **again at trunk `7ae6b0a` after PRs #41,
+#42 and #43 merged**; the revisions are listed in §6 and flagged in the
 affected rows. Supersedes
 `artifacts/phase-audit-scorecard-20261127.md`, which was measured on the now-abandoned
 `feat/sabiroute-routing-foundation` at `80bb83c` — 212 commits behind, and missing
@@ -43,7 +44,7 @@ Implemented is not Complete.
 | 10 | Complete | Budget and rate-limit admission/rejection; `Retry-After` asserted on 429 only | no real billing period exercised | maintain |
 | 11 | Implemented | Capability matrix for 6 reachable aliases, 72 calls, `artifacts/phase11-capability-matrix-2026-12-03.md`; contract test fails on a false claim | breadth: 8 of 14 aliases stay unknown, so their other capabilities are UNVERIFIED | none to write; completes when Phase 02 breadth lands |
 | 12 | Complete | `deterministic-v1` on measured signals, persisted to Redis, hydrated on restart, live-verified | none | maintain |
-| 13 | In progress | 13.1 committed; 13.2 closed by its exclusion rule; a real dataset now exists (4 logical requests, schema 1.1, 3 train / 1 eval) and an adequacy gate rejects it at all five floors (exit 3) | volume: 150 training and 50 evaluation requests required, 4 present; `training_authorized` false | grow the dataset via the 13.2 campaign, then authorization (§3) |
+| 13 | In progress | 13.1 committed; 13.2 closed by its exclusion rule; an observation campaign now gives 249 logical requests, schema 1.1, 200 train / 49 eval, 6 deployments, 2 outcomes (PR #41); the adequacy gate is written and tested but **not on trunk** (PR #42) | with the gate applied: evaluation 49/50 and minority-outcome attempts 5/15 fail; `training_authorized` false | merge PR #42, then more served traffic to clear the two failed floors, then authorization (§3) |
 | 14 | Implemented | Four strategies over one measured set of 72 calls; all 14 deployments now declare input and output prices, so `cost` ranks instead of reporting `cost_undeclared` (`artifacts/phase14-prices-declared-2026-12-04.md`, merged in PR #39) | first selection still matches for `priority`, `measured` and `latency`: groq is first in order, fastest and 12/12 reliable. `cost` now diverges by construction (200/200 attempts to the free alias, no fallback) | §3 |
 | 15 | Complete (owner-owned) | Browser-verified dashboard, 53 tests, accessibility-tree pass | excluded from this audit by owner instruction | owner |
 | 16 | Complete | Loopback bind, tailnet-only serve, `AllowFunnel` empty, node tagged, ACL narrowed to one source; posture check 5/5 PASS exit 0 run by owner | only permitted peer is offline 129 days | bring a client online when access is actually wanted |
@@ -105,16 +106,15 @@ Recommended: leave it Implemented and honest. It closes the day Phase 02 breadth
 
 13.1 and 13.2 are done. What is left is the only genuine engineering gap in 00–20:
 
-1. **A dataset.** A dataset now exists but is far too small: four logical requests in the
-   kept Postgres volume, schema 1.1 throughout, no missing snapshots, split 3 train / 1 eval,
-   all four successes (`artifacts/phase13-dataset-capture-verified-2026-12-04.md`, PR #36).
-   An adequacy gate was added on 2026-12-04 (`SampleAdequacyPolicy`, five floors: 150
-   training requests, 50 evaluation requests, 2 distinct outcomes, 15 minority-outcome
-   attempts, 3 selected deployments) and its live run on those four rows exits 3 with all
-   five floors failing
-   (`artifacts/phase13-sample-adequacy-gate-2026-12-04.md`). The observation-campaign design
-   from 13.2 (`artifacts/phase13-2-observation-campaign-2026-12-03.md`) is the way to grow
-   it.
+1. **A dataset.** The dataset is now real and near the floors: 297 logical requests in the
+   kept Postgres volume, schema 1.1 throughout, no missing snapshots, split 238 train /
+   59 eval, 6 deployments, 2 distinct outcomes
+   (`artifacts/phase13-observation-campaign-2026-12-04.md`, PR #41, merged `f6209f8`).
+   `SampleAdequacyPolicy` **is on `main`** as of `7ae6b0a` (PR #42, 8 tests). The live gate
+   run on those 297 rows exits 3 with **four of five floors passing** and one failing:
+   training 238/150, evaluation 59/50, distinct outcomes 2/2, deployments 6/3 all pass;
+   **minority-outcome attempts are 5/15**. Ten more genuine failures would clear it, and
+   that is served traffic, not a code change.
 2. **Outcome capture.** Recording whether a route decision was good needs real served
    traffic and a feedback path. This is roadmap Phase 42 (§5), which is not built and
    depends on 35 → 34 → 33 → 26/23.
@@ -238,3 +238,63 @@ row is whether a specification exists, which is what makes a row startable.
   rebased onto `ef1c5b5` it is **1770 passed / 15 skipped**, against the W1 figure of
   1636 / 15 quoted at the top. The growth is the capability-evidence contract test and the
   routing-strategy tests.
+
+### Updated 2026-12-04, after PRs #41, #42 and #43 merged (trunk `7ae6b0a`)
+
+- **The adequacy gate was never on trunk, and that was a real defect, not a bookkeeping
+  slip.** The first revision of this scorecard credited `SampleAdequacyPolicy` to PR #36
+  and reported it rejecting four rows at all five floors. PR #36 merged at 10:59Z, but the
+  commit that adds the gate (`c7b3961`) was pushed to that branch afterwards;
+  `git merge-base --is-ancestor c7b3961 origin/main` returns false. Every downstream claim
+  built on it — including the row 13 text and §3 of this file — described machinery that
+  did not exist on `main`. Caught by grepping trunk for the symbol before quoting it.
+  Reopened as PR #42, which merged the gate with its 8 tests.
+- **The dataset grew from 4 rows to 297.** A 240-request campaign plus a 48-request top-up
+  ran against six live aliases: 283 success, 5 failure. Split 238 train / 59 eval, six
+  deployments, schema 1.1 and verified temporal provenance on every row, zero missing
+  feature snapshots. The readiness screen returns `READY_FOR_HUMAN_REVIEW` with no
+  blockers. PR #41.
+- **The remaining Phase 13 gap is one number.** With the gate applied, four of five floors
+  pass and `minority_outcome_attempts` sits at 5 against a floor of 15. The five observed
+  failures also cluster inside one four-minute upstream stall, so 5 overstates their
+  diversity: this needs more served traffic, not more harness.
+- **What the campaign does not prove.** The traffic is self-generated, so it evidences the
+  capture path, the labelling and the volume, not that outcomes resemble real usage.
+  Alias pinning made 247 of 249 candidate sets size 1, so the dataset cannot compare
+  routing strategies. Both limits are recorded in the campaign artifact rather than
+  smoothed over here.
+- **No monitor reads this file.** Nothing in the repo parses the scorecard: `web/dashboard`
+  renders runtime metrics from the gateway's `/admin/*` endpoints, and `REPORTS-PROVENANCE.md`
+  tracks a different report (`reports/my_scorecard.md`). This file is the tracker, and
+  its accuracy depends on somebody re-running the gates, as above.
+
+---
+
+## 7. What can actually be settled, and by whom
+
+Distinguishes what a desk run closes today from what only the owner can close.
+
+### Settleable by engineering, today
+
+| # | Action | Closes | Cost |
+|---|---|---|---|
+| 1 | Run more served traffic until `minority_outcome_attempts` reaches 15 | Phase 13 adequacy (the last floor) | At the observed ~1.7% failure rate, roughly 500-900 more requests; ~45-75 min of campaign at 2.5 s spacing |
+| 2 | Re-run the full suite on `7ae6b0a` and record the count | Phase 00/18 evidence currency (the 1770 figure predates three merges and the gate's 8 tests) | ~5 min |
+| 3 | Confirm hosted CI is green on `7ae6b0a` | Phase 19's claim currently rests on a 2026-11-23 run at `117082f` | ~1 min |
+| 4 | Re-run the capability probe for `streaming`/`json`/`tool_use` on the six reachable aliases if any config changed | Phase 11 breadth for those six | Needs the gateway and keys, not money |
+
+### Owner-only, and not closed by any amount of desk work
+
+| # | Action | Closes |
+|---|---|---|
+| 1 | Fund or key the eight blocked aliases | Phase 02; Phase 11 breadth with it |
+| 2 | Rotate the `openai` and `huggingface` credentials | Phase 17's last open follow-up |
+| 3 | Commission the external penetration test | Phase 17 completeness |
+| 4 | Amend Phase 14's criterion, or fund an alias cheaper than groq | Phase 14's second leg |
+| 5 | Apply the hosted-CI PostgreSQL pin to `.github/**` | Phase 18 CI policy (protected path) |
+| 6 | Phase 20 public-exposure review | Phase 20's public bind |
+| 7 | `training_authorized: true`, after the floors pass | Phase 13.3 |
+
+Honest reading: rows 1-3 above are the only Phase 00-20 work that moves status today
+without owner input, and only row 1 can change a phase's verdict. The other three refresh
+evidence, which this file has already been caught getting wrong once.
