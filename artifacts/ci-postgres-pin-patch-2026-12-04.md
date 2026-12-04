@@ -1,9 +1,15 @@
 # Phase 18: the hosted-CI PostgreSQL pin, prepared
 
 Date: 2026-12-04
-Status: **prepared, not applied.** `.github/**` is a protected path in `CLAUDE.md`
-(owner-only), so this file holds the exact change for the owner to commit.
-Owner decision: approved 2026-12-04 ("I approve your six recommendations").
+Status: **applied and merged**, PR #50 (`4d79644`). Owner decision: approved
+2026-12-04 and applied at the owner's instruction the same day. One value changed
+from the patch below: the database is `sabiroute_test`, not `sabiroute`, because
+the first CI run failed honestly - the R3 real-service controls refuse a database
+name that does not advertise itself as disposable (`_DISPOSABLE_DB` in
+`tests/test_r3_real_service_controls.py`). The guard was not weakened.
+
+`main` @ `4d79644`, run `47433144043`: **1832 passed, 2 skipped** - against
+`1813 passed, 15 skipped` before the pin.
 
 ## The gap
 
