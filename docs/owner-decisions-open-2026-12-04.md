@@ -1,0 +1,91 @@
+# Owner decisions still open (as of 2026-12-04)
+
+Four decisions are waiting on the owner. Each has a **trigger** - the point at
+which it must be taken - so none of them blocks 00-20 from being engineering-complete.
+A daily reminder on this machine points here (see the last section).
+
+Decided and closed on 2026-12-04: the Phase 20 exposure review (declined, tailnet-only)
+and the CI PostgreSQL pin (approved, patch prepared). Everything else in 00-20 is done.
+
+---
+
+## 1. Fund or key the eight blocked aliases
+
+**Unblocks:** Phase 02 (6 of 14 reachable), Phase 11 breadth, and Phase 14's cheap-alias exit.
+
+**Trigger:** when breadth is worth money, or when Phase 14's criterion question is taken up.
+
+**Do this first, cheaply:** re-run `scripts/probe_capabilities.py`. On 2026-12-04 six of
+fourteen were reachable with no config change since 2026-11-23, which means some of the
+eight "blocked" aliases are quota resets (429) rather than dead keys. Paying for eight
+accounts to discover three were transient is the avoidable version of this decision.
+
+**Then:** key the signup-only providers before the paid ones. Seen on 2026-12-04:
+openai 429, gemini 503, together 401, deepinfra 402, kimi 429, minimax 402,
+huggingface 402, cerebras 402.
+
+---
+
+## 2. Rotate the `openai` and `huggingface` credentials
+
+**Unblocks:** Phase 17's last security follow-up. The leaked values are still valid,
+which is the entire argument for doing it.
+
+**Trigger:** now - this is the one of the four that ages badly.
+
+**Do it in one window:** `.env`, GitHub Actions secrets and the LiteLLM config all
+consume the same value. Rotate, update all three, restart, then confirm a live call
+succeeds. Rotating without updating the consumers gives 401s mid-flight, which is why
+this needs a single sitting rather than a spare moment.
+
+---
+
+## 3. Commission the external penetration test
+
+**Unblocks:** Phase 17's completeness claim.
+
+**Trigger:** before any public bind, not before the current tailnet-only posture.
+The Phase 20 review on 2026-12-04 declined public exposure precisely so this could stay
+deferred without leaving a hole.
+
+**When the posture changes** - a public listener, a wider ACL, a tunnel, or a third-party
+callback - this and the credential rotation must both be closed *first*.
+
+---
+
+## 4. `training_authorized: true`
+
+**Unblocks:** Phase 13.3, and with it the Phase 13 phase status.
+
+**Recommendation on the record: hold it.** The adequacy gate now passes (six of six
+checks, no blockers), but a passing gate means a human review is warranted - the gate's
+own wording - and the dataset behind it is:
+
+- self-generated traffic from an observation campaign, not organic usage
+- alias-pinned, so 247 of 249 candidate sets had exactly one member and the data cannot
+  compare routing strategies
+- carrying five minority outcomes that all came from one four-minute upstream incident
+
+Training on that teaches a model the harness rather than its users. To clear it honestly,
+one of these must happen: real usage accumulates (the only source of organic labels), or
+the dataset is explicitly re-scoped for pipeline validation and any model it produces is
+never promoted.
+
+**Cheap middle path:** authorise a **dry-run export marked SYNTHETIC** to prove the
+training pipeline end to end, with no model committed and no promotion path. That closes
+the engineering question without pretending the data is representative.
+
+---
+
+## The daily reminder
+
+A per-user launchd agent was installed on 2026-12-04:
+
+- plist: `~/Library/LaunchAgents/dev.sabiroute.owner-decisions.plist`
+- fires daily at **09:00** local, shows a macOS notification listing the four items
+- inspect: `launchctl print gui/$(id -u)/dev.sabiroute.owner-decisions`
+- run it now: `launchctl kickstart -k gui/$(id -u)/dev.sabiroute.owner-decisions`
+- remove it: `launchctl bootout gui/$(id -u)/dev.sabiroute.owner-decisions`
+
+It carries no network access and reads no repository state; it exists so these four do
+not get lost, and it is safe to remove the moment they are closed.

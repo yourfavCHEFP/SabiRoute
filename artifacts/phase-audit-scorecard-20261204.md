@@ -49,9 +49,9 @@ Implemented is not Complete.
 | 15 | Complete (owner-owned) | Browser-verified dashboard, 53 tests, accessibility-tree pass | excluded from this audit by owner instruction | owner |
 | 16 | Complete | Loopback bind, tailnet-only serve, `AllowFunnel` empty, node tagged, ACL narrowed to one source; posture check 5/5 PASS exit 0 run by owner | only permitted peer is offline 129 days | bring a client online when access is actually wanted |
 | 17 | Complete | F-01..F-13 closed, F-10/F-11/F-12 re-read by the desk; scans recorded | credential rotation for `openai`/`huggingface`; external pen test | owner: rotate, then commission the test |
-| 18 | Complete | Compose e2e with PG + Redis; 101 new regression tests, 1642 passed / 1 skipped | hosted-CI PostgreSQL pin written but unapplied (`.github/**`, protected) | owner applies the pin |
+| 18 | Complete | Compose e2e with PG + Redis; 101 new regression tests; suite on `7ae6b0a` is **1813 passed / 15 skipped** and CI is green there | hosted-CI PostgreSQL pin is **prepared and approved but unapplied** - exact three-hunk change in `artifacts/ci-postgres-pin-patch-2026-12-04.md`, because `.github/**` is protected | owner commits the pin; until then 15 environment-gated tests never run in CI |
 | 19 | Complete | Hosted Actions green on `main` @ `117082f`, run 45214417046, all five checks | none | maintain |
-| 20 | Complete | Local Compose e2e: five services, migrations `0001`–`0006`, one 200 completion in the usage ledger | public exposure unreviewed | owner's Phase 20 review before any public bind |
+| 20 | Complete | Local Compose e2e: five services, migrations `0001`–`0006`, one 200 completion in the usage ledger; **exposure reviewed 2026-12-04 and declined** - `tailscale serve` is tailnet-only, gateway on loopback, one ACL source (`artifacts/phase20-public-exposure-review-2026-12-04.md`) | none for the current posture; re-review required if the posture changes | redo the review before any public bind, tunnel or wider ACL |
 
 ---
 
@@ -150,9 +150,9 @@ then ask for authorization. Asking for authorization first produces no artifact.
 | 3 | Commission the external penetration test | Phase 17 completeness |
 | 4 | ~~Declare per-deployment prices~~ **done 2026-12-04**; or accept the amended 14 criterion instead | Phase 14 (`cost` leg closed; the criterion question remains the cheap exit) |
 | 5 | Fund or key the eight blocked aliases | Phase 02 and 11 breadth |
-| 6 | Authorise training, but only after a dataset exists | Phase 13.3 |
-| 7 | Apply the hosted-CI PostgreSQL pin to `.github/**` | Phase 18 CI policy |
-| 8 | Phase 20 public-exposure review before any public bind | Phase 20 |
+| 6 | Authorise training, but only after a dataset exists - **decided 2026-12-04: hold false**; the gate now passes but the traffic is self-generated | Phase 13.3 |
+| 7 | Apply the hosted-CI PostgreSQL pin to `.github/**` - **approved 2026-12-04, patch prepared** in `artifacts/ci-postgres-pin-patch-2026-12-04.md` | Phase 18 CI policy |
+| 8 | Phase 20 public-exposure review - **done 2026-12-04, declined public bind**, tailnet-only (`artifacts/phase20-public-exposure-review-2026-12-04.md`) | Phase 20 |
 | 9 | Approve a starting slice for the roadmap (§5) | Phases 21–48 |
 
 ---
@@ -300,8 +300,8 @@ Distinguishes what a desk run closes today from what only the owner can close.
 | 3 | Commission the external penetration test | Phase 17 completeness |
 | 4 | Amend Phase 14's criterion, or fund an alias cheaper than groq | Phase 14's second leg |
 | 5 | Apply the hosted-CI PostgreSQL pin to `.github/**` | Phase 18 CI policy (protected path) |
-| 6 | Phase 20 public-exposure review | Phase 20's public bind |
-| 7 | `training_authorized: true`, after the floors pass | Phase 13.3 |
+| 6 | ~~Phase 20 public-exposure review~~ **done 2026-12-04: reviewed and declined** | Phase 20's public bind |
+| 7 | `training_authorized: true` - held, not flipped, despite the gate passing | Phase 13.3 |
 
 Honest reading: rows 1-3 above are the only Phase 00-20 work that moves status today
 without owner input, and only row 1 can change a phase's verdict. The other three refresh
