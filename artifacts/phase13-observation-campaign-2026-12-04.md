@@ -80,21 +80,44 @@ explicitly evidenced, not guessed from a dropped socket.
 - temporal provenance: 249/249 verified, 0 unknown
 - feature snapshots: 249 present, 0 missing; schema 1.1 on all 249
 
+## The adequacy gate, and where it actually lives
+
+This is the part that mattered most, and it was not what the 2026-12-04 scorecard
+said. `SampleAdequacyPolicy` is **not on `main`**: the commit that adds it
+(`c7b3961`) was pushed to the PR #36 branch after PR #36 merged, so
+`git merge-base --is-ancestor c7b3961 origin/main` is false and
+`git grep SampleAdequacyPolicy origin/main` finds nothing. Trunk therefore
+reports `configured: false` not because nobody wrote a threshold but because the
+threshold never landed. It is reopened as PR #42 (8 tests pass).
+
+A first 48-request top-up ran after the campaign (all 48 succeeded) to clear the
+evaluation floor, which the campaign alone missed by one row. Live gate result on
+297 rows, `--fail-on-inadequate`, exit 3:
+
+| floor | observed | required | passed |
+|---|---|---|---|
+| training logical requests | 238 | 150 | yes |
+| evaluation logical requests | 59 | 50 | yes |
+| distinct outcomes | 2 | 2 | yes |
+| selected deployments | 6 | 3 | yes |
+| minority-outcome attempts | 5 | 15 | **no** |
+
+So four of five floors pass and exactly one fails, for an honest reason: only 5
+attempts failed. Clearing 15 minority-outcome attempts requires 10 more real
+failures, and those cannot be manufactured without also manufacturing the labels
+the dataset is supposed to carry. That is the precise remaining Phase 13 gap.
+
 ## The honest limits of this result
 
 1. **Self-generated traffic.** See above. Volume and structure were produced on
    purpose; the natural failure rate of real usage is not measured here.
-2. **Minority outcomes are thin and clustered.** 5 failures in 249 rows is
-   ~2.0%. There is still **no configured adequacy threshold**: the audit reports
-   `minimum_sample_threshold_applied: false` and
-   `sample_adequacy_threshold_configured: false`, and
-   `artifacts/phase13-dataset-capture-verified-2026-12-04.md` Finding 4 records
-   exactly that as an open gap. So no gate was cleared here - volume, outcome
-   variation and deployment breadth are now present as measured counts, and the
-   *number* that would make them adequate is still unwritten. Worse, the
-   failures cluster in one 4-minute window (index 82-85) where the whole run
-   stalled at 78-93 s per request. Read that window as one upstream incident
-   affecting several providers, not five independent failure events.
+2. **Minority outcomes are thin and clustered.** 5 failures in 297 rows is
+   ~1.7%, against a gate that requires 15 minority-outcome attempts. That is the
+   one floor still failing. Worse than the count, the failures cluster in one
+   4-minute window (index 82-85) where the whole run stalled at 78-93 s per
+   request. Read that window as one upstream incident affecting several
+   providers, not five independent failure events - so even "5" overstates the
+   diversity of what was observed.
 3. **Candidate sets are degenerate by construction.** Pinning the alias means
    247 of 249 decisions had a candidate set of size 1 and 2 had size 2.
    `selection_bias.selection_imbalance_detected: true` and
@@ -112,11 +135,13 @@ explicitly evidenced, not guessed from a dropped socket.
 
 ## What this does and does not change
 
-Phase 13 stays **In progress**. What changed is that the dataset now has the
-volume, schema conformance, outcome variation and deployment breadth the
-readiness screen looks at, and the audit returns `READY_FOR_HUMAN_REVIEW` with
-no blockers. That is a screening verdict and explicitly not approval to train;
-`training_authorized` remains false and Phase 13.3 is untouched.
+Phase 13 stays **In progress**. What changed: the dataset went from 4 rows to 297,
+now with 6 deployments, 2 outcomes, 238 train / 59 eval, schema 1.1 and verified
+temporal provenance on every row, and the readiness screen returns
+`READY_FOR_HUMAN_REVIEW` with no blockers before the adequacy policy is applied.
+With the gate applied (PR #42) it is `BLOCKED` on one floor only: 5 minority-outcome
+attempts against 15 required. That is a screening verdict and explicitly not
+approval to train; `training_authorized` remains false and Phase 13.3 is untouched.
 
 ## Reproduction
 
