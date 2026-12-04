@@ -19,6 +19,7 @@ from .monitoring.latency import LatencyTracker
 from .monitoring.metrics import Metrics
 from .monitoring.signals_store import InMemoryBackend, RedisBackend, SignalsBackend
 from .monitoring.usage import UsageTracker
+from .monitoring.webhooks import WebhookDispatcher, disabled_dispatcher
 from .providers.litellm_client import LiteLLMClient
 from .providers.registry import ProviderRegistry, registry_from_config
 from .quotas import QuotaPolicy
@@ -137,6 +138,10 @@ class GatewayState:
     password_executor: BoundedStoreExecutor = field(
         default_factory=lambda: BoundedStoreExecutor(max_concurrency=4)
     )
+    # FS-002: signed event webhooks. Disabled by default and inert unless
+    # config enables it, so an unconfigured gateway builds no receivers and
+    # performs no outbound I/O.
+    webhooks: WebhookDispatcher = field(default_factory=disabled_dispatcher)
 
 
 def build_gateway_state(
@@ -194,6 +199,14 @@ def build_gateway_state(
         config.routing_scoring.max_signal_age_seconds
     )
     health = HealthRegistry(backend=signals_backend)
+    # FS-002: `deployment.cooldown` is emitted from the health registry's
+    # own transition, so it fires once per cooldown entry rather than once
+    # per failed request. The dispatcher is inert until config enables it.
+    webhooks = WebhookDispatcher(config=config.webhooks)
+    health.on_cooldown = lambda name, failure_class: webhooks.emit(
+        "deployment.cooldown", deployment=name, failure_class=failure_class
+    )
+
     # Pre-register every configured deployment so the console can render the
     # full route set before any traffic exists. Without this the health
     # snapshot is empty at cold start and the topology shows nothing, because
@@ -296,6 +309,7 @@ def build_gateway_state(
         combos=combos,
         router=router,
         health=health,
+        webhooks=webhooks,
         metrics=metrics,
         latency=latency,
         errors=errors,

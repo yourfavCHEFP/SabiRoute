@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -52,6 +53,12 @@ class HealthRegistry:
     state_scope_id: str = field(default_factory=lambda: str(uuid4()))
     backend: SignalsBackend = field(
         default_factory=InMemoryBackend, repr=False, compare=False
+    )
+    # FS-002: notified once per cooldown *entry*, never once per failed
+    # request. Edge-triggered, so a deployment that keeps failing in cooldown
+    # does not emit one webhook per attempt.
+    on_cooldown: Callable[[str, str | None], None] | None = field(
+        default=None, repr=False, compare=False
     )
 
     def __post_init__(self) -> None:
@@ -117,8 +124,12 @@ class HealthRegistry:
         self.backend.append_health(model_name, observed_at, False)
 
         if health.consecutive_failures >= self.failure_threshold:
+            entering = health.healthy is not False
             health.healthy = False
             health.cooldown_until = utc_now() + timedelta(seconds=self.cooldown_seconds)
+            if entering and self.on_cooldown is not None:
+                # FS-002 edge trigger: only the transition into cooldown.
+                self.on_cooldown(model_name, health.last_failure_class)
 
     def available(self, model_name: str) -> bool:
         self.register(model_name)

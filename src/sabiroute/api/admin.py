@@ -279,6 +279,20 @@ async def latency_snapshot(request: Request, response: Response) -> dict[str, An
     return cast(dict[str, Any], _state(request).latency.snapshot())
 
 
+@router.get("/webhooks")
+async def webhook_delivery_state(
+    request: Request, response: Response
+) -> dict[str, Any]:
+    """FS-002: read-only delivery state for configured webhook receivers.
+
+    ``enabled: false`` is reported as ``enabled: false`` with empty lists —
+    never as a healthy-looking empty success. The receiver's secret is never
+    read here, and no endpoint URL is ever a credential.
+    """
+    declare_freshness(response, COUNTER_MAX_AGE_SECONDS)
+    return _state(request).webhooks.snapshot()
+
+
 @router.get("/errors")
 async def error_snapshot(request: Request, response: Response) -> dict[str, Any]:
     declare_freshness(response, COUNTER_MAX_AGE_SECONDS)

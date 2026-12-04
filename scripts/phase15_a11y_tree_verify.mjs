@@ -925,6 +925,7 @@ async function main() {
       { view: "spend", titles: ["Price table", "Observed spend"] },
       { view: "cooldowns", titles: ["Health and cooldowns"] },
       { view: "protocol", titles: ["Protocol compatibility", "Compression policy"] },
+      { view: "webhooks", titles: ["Event webhooks"] },
       { view: "compare", titles: ["Parallel compare"] },
     ];
     const tierA = [];

@@ -190,8 +190,19 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
                 app.state.gateway = degraded
         try:
             await _purge_expired_sessions_once()
+            # FS-002: start the webhook delivery worker. A no-op when the
+            # section is absent or disabled, so an unconfigured gateway
+            # starts no background traffic.
+            dispatcher = getattr(app.state.gateway, "webhooks", None)
+            start = getattr(dispatcher, "start", None)
+            if callable(start):
+                start()
             yield
         finally:
+            dispatcher = getattr(app.state.gateway, "webhooks", None)
+            stop = getattr(dispatcher, "stop", None)
+            if callable(stop):
+                await stop()
             await _purge_expired_sessions_once()
             gateway = getattr(app.state, "gateway", None)
             for resource_name in ("key_store", "rate_limiter", "chat_store"):

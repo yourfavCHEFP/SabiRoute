@@ -112,3 +112,47 @@ regression-tested without spend.
 
 Exit codes: `0` pass, `1` invariant failure or no usable completion, `3`
 environment problem (missing credential, proxy would not start).
+
+## Event webhooks (FS-002)
+
+Three events are delivered to operator-configured HTTPS receivers:
+
+| Event | Fires when |
+|---|---|
+| `request.failed` | a request settles with status ≥ 500 (a 4xx is a client error, not an operator event) |
+| `budget.exhausted` | a request is refused because a key's daily or monthly budget ceiling is reached — not a rate limit |
+| `deployment.cooldown` | a deployment *enters* cooldown (once per entry, not once per failed request) |
+
+Configuration lives in `config/config.yaml` and is validated at startup. A
+receiver whose secret variable is unset, whose URL is not `https://`, or
+which subscribes to an unknown event name is a startup error, not a
+runtime surprise:
+
+```yaml
+webhooks:
+  enabled: false            # default: nothing is queued and nothing is sent
+  endpoints:
+    - name: ops
+      url: "https://hooks.example.com/sabiroute"
+      secret_env: SABIROUTE_WEBHOOK_SECRET_OPS
+      events: [request.failed, budget.exhausted, deployment.cooldown]
+  timeout_seconds: 5
+  max_attempts: 4
+  queue_capacity: 1000
+```
+
+Delivery runs on a background worker, never on the request path: `emit`
+appends to a bounded in-memory deque, and overflow drops the **oldest**
+undelivered event and increments `dropped` rather than silently shrinking.
+`GET /admin/webhooks` reports the queue depth, the dropped count, and the
+last outcome per (endpoint, event) — `delivered`, `retrying`, or `dead`
+with a named error class (`timeout`, `network`, `http_4xx`, `http_5xx`).
+
+Each POST carries `X-SabiRoute-Event` and `X-SabiRoute-Signature:
+sha256=<hex>`, an HMAC-SHA256 over the exact bytes sent. A receiver
+verifies it the same way it verifies a GitHub webhook. Payloads carry
+event metadata only — never prompt text, response text, or secrets.
+
+**Delivery state is process-local.** A restart forgets the queue and the
+counters; a `dead` delivery is visible in the console but is not retried
+automatically. That is deliberate: replay is a separate design.

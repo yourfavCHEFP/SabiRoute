@@ -51,6 +51,7 @@
     latency: "/admin/latency",
     errors: "/admin/errors",
     usage: "/admin/usage",
+    webhooks: "/admin/webhooks",
     // §3 Region 3: the request list shows the 10 most recent, full width. The
     // server default is 20, so the page asks for the number the spec names
     // rather than inheriting it.
@@ -70,6 +71,7 @@
   // Sources whose last good payload is kept so a failed cycle can still show
   // the reading it marks STALE. The rest must read current or not at all.
   var RETAINED = {
+    webhooks: true,
     health: 1, latency: 1, errors: 1, usage: 1, recent: 1,
     // Tier A readings are worth keeping too: a failed poll must mark the last
     // chain health, the last spend, or the last trace stale rather than blank.
@@ -91,6 +93,7 @@
     { id: "spend",     group: "Tier A", title: "Spend",     sub: "Price and cost",      icon: "coins" },
     { id: "cooldowns", group: "Tier A", title: "Cooldowns", sub: "Exclusion reasons",   icon: "shield" },
     { id: "protocol",  group: "Tier A", title: "Protocol",  sub: "Translation score",   icon: "pulse" },
+    { id: "webhooks",  group: "Tier A", title: "Webhooks",  sub: "Event delivery",     icon: "bell" },
     { id: "compare",   group: "Tier A", title: "Compare",   sub: "Parallel branches",   icon: "alert" }
   ];
 
@@ -753,6 +756,7 @@
     else if (state.view === "spend") { renderSpend(); }
     else if (state.view === "cooldowns") { renderCooldowns(); }
     else if (state.view === "protocol") { renderProtocol(); }
+    else if (state.view === "webhooks") { renderWebhooks(); }
     else if (state.view === "compare") { renderCompare(); }
     else { renderTokens(); }
 
@@ -2775,6 +2779,62 @@
      the console's job here is to name the branches and hand the operator the
      exact command, not to fire it. The run itself belongs in a terminal, where
      a benchmark's result is a file worth keeping. */
+  function renderWebhooks() { stageEl.appendChild(buildWebhooksPanel()); }
+
+  function buildWebhooksPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Event webhooks",
+      "Delivery state only. Receivers are configured in config.yaml; this page never sends.",
+      "webhooks"
+    );
+    var data = readDisplay("webhooks");
+    if (!data) {
+      tierEmpty(panel, "No webhook reading",
+        "Enable webhooks in config.yaml and set each endpoint's secret_env variable.");
+      return panel;
+    }
+    if (data.enabled === false) {
+      panel.appendChild(el("p", "panel-note",
+        "Webhooks are disabled. Nothing is queued and nothing is sent, " +
+        "so an empty table here is not a healthy system — it is an unconfigured one."));
+      return panel;
+    }
+    var strip = el("div", "count-strip");
+    [["Queued", data.queue_depth], ["Dropped", data.dropped]].forEach(function (pair) {
+      var cell = el("div", "count");
+      cell.appendChild(el("span", "count-k", pair[0]));
+      cell.appendChild(el("span", "count-v num", pair[1] === null || pair[1] === undefined ? DASH : String(pair[1])));
+      strip.appendChild(cell);
+    });
+    panel.appendChild(strip);
+    var endpoints = Array.isArray(data.endpoints) ? data.endpoints : [];
+    endpoints.forEach(function (endpoint) {
+      var block = el("div", "hop-list");
+      block.appendChild(el("h3", "panel-subtitle", endpoint.name + " — " + endpoint.url));
+      var t = el("table", "data"), thead = el("thead"), htr = el("tr");
+      ["Event", "Status", "Attempts", "Last error", "Last attempt"].forEach(function (title, index) {
+        htr.appendChild(el("th", index === 2 ? "num" : null, title));
+      });
+      thead.appendChild(htr);
+      t.appendChild(thead);
+      var tbody = el("tbody");
+      (endpoint.deliveries || []).forEach(function (row) {
+        var tr = el("tr");
+        tr.appendChild(el("td", null, row.event));
+        tr.appendChild(el("td", null, row.status));
+        tr.appendChild(el("td", "num", String(row.attempts)));
+        tr.appendChild(el("td", null, row.error_class || DASH));
+        tr.appendChild(el("td", null, row.last_at ? when(row.last_at) : "never"));
+        tbody.appendChild(tr);
+      });
+      t.appendChild(tbody);
+      block.appendChild(t);
+      panel.appendChild(block);
+    });
+    return panel;
+  }
+
   function renderCompare() { stageEl.appendChild(buildComparePanel()); }
 
   function buildComparePanel() {
