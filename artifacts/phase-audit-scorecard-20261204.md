@@ -49,7 +49,7 @@ Implemented is not Complete.
 | 15 | Complete (owner-owned) | Browser-verified dashboard, 53 tests, accessibility-tree pass | excluded from this audit by owner instruction | owner |
 | 16 | Complete | Loopback bind, tailnet-only serve, `AllowFunnel` empty, node tagged, ACL narrowed to one source; posture check 5/5 PASS exit 0 run by owner | only permitted peer is offline 129 days | bring a client online when access is actually wanted |
 | 17 | Complete | F-01..F-13 closed, F-10/F-11/F-12 re-read by the desk; scans recorded | credential rotation for `openai`/`huggingface`; external pen test | owner: rotate, then commission the test |
-| 18 | Complete | Compose e2e with PG + Redis; 101 new regression tests; suite on `7ae6b0a` is **1813 passed / 15 skipped** and CI is green there | hosted-CI PostgreSQL pin is **prepared and approved but unapplied** - exact three-hunk change in `artifacts/ci-postgres-pin-patch-2026-12-04.md`, because `.github/**` is protected | owner commits the pin; until then 15 environment-gated tests never run in CI |
+| 18 | Complete | Compose e2e with PG + Redis; 101 new regression tests; suite on `7ae6b0a` is **1813 passed / 15 skipped** and CI is green there; **hosted-CI PostgreSQL pin applied and merged 2026-12-04** (PR #50) - CI now runs Postgres beside Redis and the run on `main` @ `4d79644` is **1832 passed / 2 skipped**, the 15 skipped tests executed | none | maintain |
 | 19 | Complete | Hosted Actions green on `main` @ `117082f`, run 45214417046, all five checks | none | maintain |
 | 20 | Complete | Local Compose e2e: five services, migrations `0001`–`0006`, one 200 completion in the usage ledger; **exposure reviewed 2026-12-04 and declined** - `tailscale serve` is tailnet-only, gateway on loopback, one ACL source (`artifacts/phase20-public-exposure-review-2026-12-04.md`) | none for the current posture; re-review required if the posture changes | redo the review before any public bind, tunnel or wider ACL |
 
@@ -154,7 +154,7 @@ then ask for authorization. Asking for authorization first produces no artifact.
 | 4 | ~~Declare per-deployment prices~~ **done 2026-12-04**; or accept the amended 14 criterion instead | Phase 14 (`cost` leg closed; the criterion question remains the cheap exit) |
 | 5 | Fund or key the eight blocked aliases | Phase 02 and 11 breadth |
 | 6 | Authorise training, but only after a dataset exists - **decided 2026-12-04: hold false**; the gate now passes but the traffic is self-generated | Phase 13.3 |
-| 7 | Apply the hosted-CI PostgreSQL pin to `.github/**` - **approved 2026-12-04, patch prepared** in `artifacts/ci-postgres-pin-patch-2026-12-04.md` | Phase 18 CI policy |
+| 7 | ~~Apply the hosted-CI PostgreSQL pin to `.github/**`~~ - **applied and merged 2026-12-04**, PR #50, run `47433144043` on `main` @ `4d79644`: 1832 passed / 2 skipped | Phase 18 CI policy (closed) |
 | 8 | Phase 20 public-exposure review - **done 2026-12-04, declined public bind**, tailnet-only (`artifacts/phase20-public-exposure-review-2026-12-04.md`) | Phase 20 |
 | 9 | Approve a starting slice for the roadmap (§5) | Phases 21–48 |
 
@@ -261,10 +261,13 @@ row is whether a specification exists, which is what makes a row startable.
   serve` is tailnet-only, the gateway binds loopback, the ACL names one source
   (`artifacts/phase20-public-exposure-review-2026-12-04.md`). Reopening it is triggered by
   a change in posture, not by a date.
-- **The CI PostgreSQL pin is prepared, approved, and unapplied**
-  (`artifacts/ci-postgres-pin-patch-2026-12-04.md`). `.github/**` is protected, so this is
-  the one remaining 00-20 item that could be finished today and cannot be finished by an
-  agent. It is three hunks and one commit.
+- **The CI PostgreSQL pin is applied.** PR #50 merged as `4d79644`; CI runs
+  `postgres:16-alpine` beside Redis, the 15 environment-gated tests now execute, and
+  `main`'s run `47433144043` is **1832 passed / 2 skipped**. The first run failed one
+  test honestly - the R3 real-service controls refuse a database whose name does not
+  advertise itself as disposable - so the CI database is `sabiroute_test`, and the
+  guard is unchanged. `artifacts/ci-postgres-pin-patch-2026-12-04.md` now records the
+  applied state, not a pending one.
 - **Four owner decisions remain**, each with a written trigger and a daily reminder:
   re-probe-then-fund the aliases, rotate `openai` and `huggingface` (the oldest of the
   four and the one that ages badly), commission the penetration test before any public
