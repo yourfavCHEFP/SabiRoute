@@ -1,0 +1,643 @@
+{
+  "attempts_per_logical_request": {
+    "0": 1,
+    "1": 179
+  },
+  "audit_scope": {
+    "applied": false,
+    "excluded_request_ids": [],
+    "filter": "exclude_pre_instrumentation",
+    "reason": null,
+    "required_feature_schema_version": null,
+    "rows_excluded": 0,
+    "rows_included": 180,
+    "rows_read": 180
+  },
+  "capability_distribution": {
+    "chat": 4,
+    "streaming": 2
+  },
+  "daily_observations": {
+    "2026-10-08": 3,
+    "2026-10-09": 2,
+    "2026-11-19": 12,
+    "2026-11-20": 27,
+    "2026-11-21": 28,
+    "2026-11-22": 71,
+    "2026-11-27": 17,
+    "2026-11-28": 18
+  },
+  "deployment_selection_and_eligibility": {
+    "sabiroute-cerebras": {
+      "eligible_decision_opportunities": 10,
+      "eligible_requests": 10,
+      "eligible_share": 0.05555555555555555,
+      "insufficient_evidence": null,
+      "outcome_observations": 10,
+      "selected_attempts": 10,
+      "selected_logical_requests": 10,
+      "selected_request_share": 0.05555555555555555,
+      "selected_share": 0.055865921787709494,
+      "selection_rate_when_eligible": 1.0
+    },
+    "sabiroute-cloudflare": {
+      "eligible_decision_opportunities": 11,
+      "eligible_requests": 11,
+      "eligible_share": 0.06111111111111111,
+      "insufficient_evidence": null,
+      "outcome_observations": 11,
+      "selected_attempts": 11,
+      "selected_logical_requests": 11,
+      "selected_request_share": 0.06111111111111111,
+      "selected_share": 0.061452513966480445,
+      "selection_rate_when_eligible": 1.0
+    },
+    "sabiroute-cohere": {
+      "eligible_decision_opportunities": 11,
+      "eligible_requests": 11,
+      "eligible_share": 0.06111111111111111,
+      "insufficient_evidence": null,
+      "outcome_observations": 11,
+      "selected_attempts": 11,
+      "selected_logical_requests": 11,
+      "selected_request_share": 0.06111111111111111,
+      "selected_share": 0.061452513966480445,
+      "selection_rate_when_eligible": 1.0
+    },
+    "sabiroute-deepinfra": {
+      "eligible_decision_opportunities": 13,
+      "eligible_requests": 13,
+      "eligible_share": 0.07222222222222222,
+      "insufficient_evidence": null,
+      "outcome_observations": 13,
+      "selected_attempts": 13,
+      "selected_logical_requests": 13,
+      "selected_request_share": 0.07222222222222222,
+      "selected_share": 0.07262569832402235,
+      "selection_rate_when_eligible": 1.0
+    },
+    "sabiroute-gemini": {
+      "eligible_decision_opportunities": 14,
+      "eligible_requests": 14,
+      "eligible_share": 0.07777777777777778,
+      "insufficient_evidence": null,
+      "outcome_observations": 14,
+      "selected_attempts": 14,
+      "selected_logical_requests": 14,
+      "selected_request_share": 0.07777777777777778,
+      "selected_share": 0.0782122905027933,
+      "selection_rate_when_eligible": 1.0
+    },
+    "sabiroute-groq": {
+      "eligible_decision_opportunities": 20,
+      "eligible_requests": 20,
+      "eligible_share": 0.1111111111111111,
+      "insufficient_evidence": null,
+      "outcome_observations": 18,
+      "selected_attempts": 18,
+      "selected_logical_requests": 18,
+      "selected_request_share": 0.1,
+      "selected_share": 0.1005586592178771,
+      "selection_rate_when_eligible": 0.9
+    },
+    "sabiroute-huggingface": {
+      "eligible_decision_opportunities": 11,
+      "eligible_requests": 11,
+      "eligible_share": 0.06111111111111111,
+      "insufficient_evidence": null,
+      "outcome_observations": 11,
+      "selected_attempts": 11,
+      "selected_logical_requests": 11,
+      "selected_request_share": 0.06111111111111111,
+      "selected_share": 0.061452513966480445,
+      "selection_rate_when_eligible": 1.0
+    },
+    "sabiroute-kimi": {
+      "eligible_decision_opportunities": 10,
+      "eligible_requests": 10,
+      "eligible_share": 0.05555555555555555,
+      "insufficient_evidence": null,
+      "outcome_observations": 10,
+      "selected_attempts": 10,
+      "selected_logical_requests": 10,
+      "selected_request_share": 0.05555555555555555,
+      "selected_share": 0.055865921787709494,
+      "selection_rate_when_eligible": 1.0
+    },
+    "sabiroute-minimax": {
+      "eligible_decision_opportunities": 9,
+      "eligible_requests": 9,
+      "eligible_share": 0.05,
+      "insufficient_evidence": null,
+      "outcome_observations": 9,
+      "selected_attempts": 9,
+      "selected_logical_requests": 9,
+      "selected_request_share": 0.05,
+      "selected_share": 0.05027932960893855,
+      "selection_rate_when_eligible": 1.0
+    },
+    "sabiroute-nvidia": {
+      "eligible_decision_opportunities": 18,
+      "eligible_requests": 18,
+      "eligible_share": 0.1,
+      "insufficient_evidence": null,
+      "outcome_observations": 18,
+      "selected_attempts": 18,
+      "selected_logical_requests": 18,
+      "selected_request_share": 0.1,
+      "selected_share": 0.1005586592178771,
+      "selection_rate_when_eligible": 1.0
+    },
+    "sabiroute-openai": {
+      "eligible_decision_opportunities": 15,
+      "eligible_requests": 15,
+      "eligible_share": 0.08333333333333333,
+      "insufficient_evidence": null,
+      "outcome_observations": 15,
+      "selected_attempts": 15,
+      "selected_logical_requests": 15,
+      "selected_request_share": 0.08333333333333333,
+      "selected_share": 0.08379888268156424,
+      "selection_rate_when_eligible": 1.0
+    },
+    "sabiroute-openrouter": {
+      "eligible_decision_opportunities": 15,
+      "eligible_requests": 15,
+      "eligible_share": 0.08333333333333333,
+      "insufficient_evidence": null,
+      "outcome_observations": 15,
+      "selected_attempts": 15,
+      "selected_logical_requests": 15,
+      "selected_request_share": 0.08333333333333333,
+      "selected_share": 0.08379888268156424,
+      "selection_rate_when_eligible": 1.0
+    },
+    "sabiroute-pollinations": {
+      "eligible_decision_opportunities": 13,
+      "eligible_requests": 13,
+      "eligible_share": 0.07222222222222222,
+      "insufficient_evidence": null,
+      "outcome_observations": 13,
+      "selected_attempts": 13,
+      "selected_logical_requests": 13,
+      "selected_request_share": 0.07222222222222222,
+      "selected_share": 0.07262569832402235,
+      "selection_rate_when_eligible": 1.0
+    },
+    "sabiroute-together": {
+      "eligible_decision_opportunities": 11,
+      "eligible_requests": 11,
+      "eligible_share": 0.06111111111111111,
+      "insufficient_evidence": null,
+      "outcome_observations": 11,
+      "selected_attempts": 11,
+      "selected_logical_requests": 11,
+      "selected_request_share": 0.06111111111111111,
+      "selected_share": 0.061452513966480445,
+      "selection_rate_when_eligible": 1.0
+    }
+  },
+  "eligibility_overlap": {
+    "jointly_eligible_decision_opportunities": {
+      "sabiroute-groq|sabiroute-openrouter": 3
+    },
+    "unselected_candidate_outcomes": "unobserved; no counterfactual labels created"
+  },
+  "explicit_timeout_attempts": 7,
+  "failure_categories": {
+    "auth": 22,
+    "client": 46,
+    "rate_limit": 17,
+    "server": 3,
+    "timeout": 7,
+    "transport": 26
+  },
+  "fallback_logical_requests": 0,
+  "feature_missingness": {
+    "context_size_requirement": {
+      "missing": 178,
+      "rate": 1.0,
+      "total": 178
+    },
+    "experiment_id": {
+      "missing": 178,
+      "rate": 1.0,
+      "total": 178
+    },
+    "requested_max_output_tokens": {
+      "missing": 4,
+      "rate": 0.02247191011235955,
+      "total": 178
+    },
+    "selection_propensity": {
+      "missing": 178,
+      "rate": 1.0,
+      "total": 178
+    }
+  },
+  "feature_schema_version": "1.1",
+  "http_status_counts": {
+    "200": 57,
+    "400": 9,
+    "401": 22,
+    "402": 21,
+    "404": 16,
+    "429": 17,
+    "503": 3,
+    "unknown": 34
+  },
+  "integrity_checks": {
+    "checked_feature_attempts": 178,
+    "checked_outcome_attempts": 179,
+    "historical_summary_as_of_provenance": "v1.1 cutoff/latest-observation timestamps auditable; aggregate source history cannot be reconstructed; v1.0 provenance unknown",
+    "issues": {
+      "feature_outcome_count_mismatch": 1,
+      "outcome_without_feature_snapshot": 1
+    },
+    "temporal_provenance": {
+      "legacy_records_are_unknown": true,
+      "unavailable_attempts": 1,
+      "unknown_or_unavailable_attempts": 4,
+      "verified_attempts": 175
+    },
+    "timestamps": {
+      "attempt_completed_at": {
+        "attempts_with_verified_temporal_provenance": 175,
+        "invalid_or_timezone_unknown": 0,
+        "legacy_or_unknown_schema": 4,
+        "meaning": "Time recorded after the provider call returns or raises.",
+        "missing": 4,
+        "source": "routing_decisions[i].attempt_completed_at",
+        "stored": 175,
+        "unavailable": 0
+      },
+      "attempt_started_at": {
+        "attempts_with_verified_temporal_provenance": 175,
+        "invalid_or_timezone_unknown": 0,
+        "legacy_or_unknown_schema": 4,
+        "meaning": "Time recorded immediately before the provider call.",
+        "missing": 4,
+        "source": "routing_decisions[i].attempt_started_at",
+        "stored": 175,
+        "unavailable": 0
+      },
+      "decision_timestamp": {
+        "attempts_with_verified_temporal_provenance": 175,
+        "invalid_or_timezone_unknown": 0,
+        "legacy_or_unknown_schema": 3,
+        "meaning": "Time the router made the candidate decision; stored with that attempt's features.",
+        "missing": 0,
+        "source": "pre_routing_features[i].decision_timestamp",
+        "stored": 178,
+        "unavailable": 1
+      },
+      "outcome_recorded_at": {
+        "attempts_with_verified_temporal_provenance": 175,
+        "invalid_or_timezone_unknown": 0,
+        "legacy_or_unknown_schema": 4,
+        "meaning": "Time the outcome object is assembled after the attempt; not the database commit time.",
+        "missing": 4,
+        "source": "routing_decisions[i].outcome_recorded_at",
+        "stored": 175,
+        "unavailable": 0
+      }
+    },
+    "unselected_candidates_given_outcomes": false,
+    "valid": false
+  },
+  "label_availability": {
+    "attempts_with_outcome_label": 179,
+    "attempts_without_outcome_label": 0
+  },
+  "logical_requests": 180,
+  "observations_by_deployment": {
+    "sabiroute-cerebras": 10,
+    "sabiroute-cloudflare": 11,
+    "sabiroute-cohere": 11,
+    "sabiroute-deepinfra": 13,
+    "sabiroute-gemini": 14,
+    "sabiroute-groq": 18,
+    "sabiroute-huggingface": 11,
+    "sabiroute-kimi": 10,
+    "sabiroute-minimax": 9,
+    "sabiroute-nvidia": 18,
+    "sabiroute-openai": 15,
+    "sabiroute-openrouter": 15,
+    "sabiroute-pollinations": 13,
+    "sabiroute-together": 11
+  },
+  "observations_by_request_type": {
+    "chat": 178
+  },
+  "outcome_availability": {
+    "attempts_with_actual_cost": 0,
+    "attempts_with_event_timestamps": 175,
+    "attempts_with_latency": 179,
+    "attempts_with_provider_usage": 58,
+    "attempts_without_temporal_provenance": 4,
+    "explicit_timeout_count": 7,
+    "generic_transport_failures_not_counted_as_timeouts": 26,
+    "outcome_schema_version": {
+      "1.1": 175,
+      "unavailable_or_legacy": 4
+    },
+    "outcome_timestamp": {
+      "attempts_with_verified_temporal_provenance": 175,
+      "invalid_or_timezone_unknown": 0,
+      "legacy_or_unknown_schema": 4,
+      "meaning": "Time the outcome object is assembled after the attempt; not the database commit time.",
+      "missing": 4,
+      "source": "routing_decisions[i].outcome_recorded_at",
+      "stored": 175,
+      "unavailable": 0
+    },
+    "timestamp_fields": {
+      "attempt_completed_at": {
+        "attempts_with_verified_temporal_provenance": 175,
+        "invalid_or_timezone_unknown": 0,
+        "legacy_or_unknown_schema": 4,
+        "meaning": "Time recorded after the provider call returns or raises.",
+        "missing": 4,
+        "source": "routing_decisions[i].attempt_completed_at",
+        "stored": 175,
+        "unavailable": 0
+      },
+      "attempt_started_at": {
+        "attempts_with_verified_temporal_provenance": 175,
+        "invalid_or_timezone_unknown": 0,
+        "legacy_or_unknown_schema": 4,
+        "meaning": "Time recorded immediately before the provider call.",
+        "missing": 4,
+        "source": "routing_decisions[i].attempt_started_at",
+        "stored": 175,
+        "unavailable": 0
+      },
+      "decision_timestamp": {
+        "attempts_with_verified_temporal_provenance": 175,
+        "invalid_or_timezone_unknown": 0,
+        "legacy_or_unknown_schema": 3,
+        "meaning": "Time the router made the candidate decision; stored with that attempt's features.",
+        "missing": 0,
+        "source": "pre_routing_features[i].decision_timestamp",
+        "stored": 178,
+        "unavailable": 1
+      },
+      "outcome_recorded_at": {
+        "attempts_with_verified_temporal_provenance": 175,
+        "invalid_or_timezone_unknown": 0,
+        "legacy_or_unknown_schema": 4,
+        "meaning": "Time the outcome object is assembled after the attempt; not the database commit time.",
+        "missing": 4,
+        "source": "routing_decisions[i].outcome_recorded_at",
+        "stored": 175,
+        "unavailable": 0
+      }
+    }
+  },
+  "phase13_readiness": {
+    "blockers": [
+      "feature_outcome_integrity_failed",
+      "temporal_provenance_incomplete"
+    ],
+    "chronological_split": {
+      "available": true,
+      "eligible_attempt_rows": 175,
+      "evaluation_attempt_rows": 35,
+      "evaluation_logical_requests": 35,
+      "excluded_attempt_rows": 4,
+      "method": "chronological by logical_request_id on integrity-eligible, temporally verified attempts; grouped fallback attempts",
+      "training_attempt_rows": 140,
+      "training_logical_requests": 140
+    },
+    "eligible_candidate_overlap": {
+      "jointly_eligible_decision_opportunities": {
+        "sabiroute-groq|sabiroute-openrouter": 3
+      },
+      "unselected_candidate_outcomes": "unobserved; no counterfactual labels created"
+    },
+    "feature_missingness": {
+      "context_size_requirement": {
+        "missing": 178,
+        "rate": 1.0,
+        "total": 178
+      },
+      "experiment_id": {
+        "missing": 178,
+        "rate": 1.0,
+        "total": 178
+      },
+      "requested_max_output_tokens": {
+        "missing": 4,
+        "rate": 0.02247191011235955,
+        "total": 178
+      },
+      "selection_propensity": {
+        "missing": 178,
+        "rate": 1.0,
+        "total": 178
+      }
+    },
+    "feature_outcome_pairing": {
+      "integrity_valid": false,
+      "issues": {
+        "feature_outcome_count_mismatch": 1,
+        "outcome_without_feature_snapshot": 1
+      },
+      "labeled_attempts": 179,
+      "provider_attempts": 179,
+      "unlabeled_attempts": 0
+    },
+    "interpretation": "Passing structural checks advances the dataset to human review; it is not approval to train or evidence of model utility.",
+    "minimum_sample_threshold_applied": false,
+    "observations_by_deployment": {
+      "sabiroute-cerebras": 10,
+      "sabiroute-cloudflare": 11,
+      "sabiroute-cohere": 11,
+      "sabiroute-deepinfra": 13,
+      "sabiroute-gemini": 14,
+      "sabiroute-groq": 18,
+      "sabiroute-huggingface": 11,
+      "sabiroute-kimi": 10,
+      "sabiroute-minimax": 9,
+      "sabiroute-nvidia": 18,
+      "sabiroute-openai": 15,
+      "sabiroute-openrouter": 15,
+      "sabiroute-pollinations": 13,
+      "sabiroute-together": 11
+    },
+    "outcome_variation": {
+      "counts": {
+        "failure": 121,
+        "success": 58
+      },
+      "distinct_observed_outcomes": 2,
+      "present": true
+    },
+    "request_attempt_consistency": {
+      "association_issues": {},
+      "invalid_or_missing_records": {
+        "outcome_without_feature_snapshot": 1
+      },
+      "unfinished_requests": 0
+    },
+    "request_shape_coverage": {
+      "candidate_set_sizes": {
+        "1": 174,
+        "2": 4
+      },
+      "eligible_set_sizes": {
+        "1": 175,
+        "2": 3
+      },
+      "multimodal": {
+        "False": 178
+      },
+      "response_format_category": {
+        "none": 178
+      },
+      "tool_use": {
+        "False": 178
+      }
+    },
+    "schema_and_temporal_provenance": {
+      "feature_schema_versions": {
+        "1.0": 3,
+        "1.1": 175,
+        "<missing>": 2
+      },
+      "schema_compatibility_issues": {},
+      "temporal_leakage_issues": {},
+      "unavailable_attempts": 1,
+      "unknown_or_unavailable_attempts": 4,
+      "verified_attempts": 175
+    },
+    "selection_bias": {
+      "historical_data_is_observational": true,
+      "offline_comparison_warning": "Historical outcomes exist only for selected attempts; do not treat unselected candidates as failures or successes.",
+      "selection_imbalance_detected": true,
+      "selection_rates_when_eligible": {
+        "sabiroute-cerebras": 1.0,
+        "sabiroute-cloudflare": 1.0,
+        "sabiroute-cohere": 1.0,
+        "sabiroute-deepinfra": 1.0,
+        "sabiroute-gemini": 1.0,
+        "sabiroute-groq": 0.9,
+        "sabiroute-huggingface": 1.0,
+        "sabiroute-kimi": 1.0,
+        "sabiroute-minimax": 1.0,
+        "sabiroute-nvidia": 1.0,
+        "sabiroute-openai": 1.0,
+        "sabiroute-openrouter": 1.0,
+        "sabiroute-pollinations": 1.0,
+        "sabiroute-together": 1.0
+      },
+      "unselected_candidates_have_counterfactual_outcomes": false
+    },
+    "status": "BLOCKED",
+    "time_coverage": {
+      "daily_observations": {
+        "2026-10-08": 3,
+        "2026-10-09": 2,
+        "2026-11-19": 12,
+        "2026-11-20": 27,
+        "2026-11-21": 28,
+        "2026-11-22": 71,
+        "2026-11-27": 17,
+        "2026-11-28": 18
+      },
+      "range": {
+        "end": "2026-11-28T16:59:01.050579+00:00",
+        "start": "2026-10-08T17:59:52.591130+00:00"
+      },
+      "weekly_observations": {
+        "2026-W41": 5,
+        "2026-W47": 138,
+        "2026-W48": 35
+      }
+    },
+    "training_authorized": false
+  },
+  "provider_attempts": 179,
+  "request_shape_coverage": {
+    "candidate_set_sizes": {
+      "1": 174,
+      "2": 4
+    },
+    "eligible_set_sizes": {
+      "1": 175,
+      "2": 3
+    },
+    "multimodal": {
+      "False": 178
+    },
+    "response_format_category": {
+      "none": 178
+    },
+    "tool_use": {
+      "False": 178
+    }
+  },
+  "selection_bias": {
+    "historical_data_is_observational": true,
+    "offline_comparison_warning": "Historical outcomes exist only for selected attempts; do not treat unselected candidates as failures or successes.",
+    "selection_imbalance_detected": true,
+    "selection_rates_when_eligible": {
+      "sabiroute-cerebras": 1.0,
+      "sabiroute-cloudflare": 1.0,
+      "sabiroute-cohere": 1.0,
+      "sabiroute-deepinfra": 1.0,
+      "sabiroute-gemini": 1.0,
+      "sabiroute-groq": 0.9,
+      "sabiroute-huggingface": 1.0,
+      "sabiroute-kimi": 1.0,
+      "sabiroute-minimax": 1.0,
+      "sabiroute-nvidia": 1.0,
+      "sabiroute-openai": 1.0,
+      "sabiroute-openrouter": 1.0,
+      "sabiroute-pollinations": 1.0,
+      "sabiroute-together": 1.0
+    },
+    "unselected_candidates_have_counterfactual_outcomes": false
+  },
+  "stored_feature_schema_versions": {
+    "1.0": 3,
+    "1.1": 175,
+    "<missing>": 2
+  },
+  "streaming_distribution": {
+    "False": 176,
+    "True": 2
+  },
+  "success_failure_counts": {
+    "failure": 121,
+    "success": 58
+  },
+  "telemetry_coverage": {
+    "deployments_with_no_observed_outcomes": [],
+    "feature_fields_audited": 4,
+    "low_observation_threshold": null,
+    "requests_missing_feature_snapshot": 2,
+    "requests_with_feature_snapshot": 178,
+    "sample_adequacy_threshold_configured": false
+  },
+  "time_range": {
+    "end": "2026-11-28T16:59:01.050579+00:00",
+    "start": "2026-10-08T17:59:52.591130+00:00"
+  },
+  "time_split": {
+    "available": true,
+    "eligible_attempt_rows": 175,
+    "evaluation_attempt_rows": 35,
+    "evaluation_logical_requests": 35,
+    "excluded_attempt_rows": 4,
+    "method": "chronological by logical_request_id on integrity-eligible, temporally verified attempts; grouped fallback attempts",
+    "training_attempt_rows": 140,
+    "training_logical_requests": 140
+  },
+  "transport_failures_not_inferred_as_timeouts": 26,
+  "weekly_observations": {
+    "2026-W41": 5,
+    "2026-W47": 138,
+    "2026-W48": 35
+  }
+}
