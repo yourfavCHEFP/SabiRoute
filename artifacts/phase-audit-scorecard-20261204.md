@@ -1,7 +1,9 @@
 # Phase Audit Scorecard — phases 00–48
 
 Recorded 2026-12-04 on trunk `origin/main` @ `968e0ab` with the promotion patch from
-PR #35 (`feat/phase-status-promotion`) applied. Supersedes
+PR #35 (`feat/phase-status-promotion`) applied. **Revised the same day at trunk `ef1c5b5`
+after PRs #36, #37, #38 and #39 merged**; the revisions are listed in §6 and flagged in the
+affected rows. Supersedes
 `artifacts/phase-audit-scorecard-20261127.md`, which was measured on the now-abandoned
 `feat/sabiroute-routing-foundation` at `80bb83c` — 212 commits behind, and missing
 `scripts/phase16_remote_access_check.py` entirely. Do not quote the 2026-11-27 numbers.
@@ -41,8 +43,8 @@ Implemented is not Complete.
 | 10 | Complete | Budget and rate-limit admission/rejection; `Retry-After` asserted on 429 only | no real billing period exercised | maintain |
 | 11 | Implemented | Capability matrix for 6 reachable aliases, 72 calls, `artifacts/phase11-capability-matrix-2026-12-03.md`; contract test fails on a false claim | breadth: 8 of 14 aliases stay unknown, so their other capabilities are UNVERIFIED | none to write; completes when Phase 02 breadth lands |
 | 12 | Complete | `deterministic-v1` on measured signals, persisted to Redis, hydrated on restart, live-verified | none | maintain |
-| 13 | In progress | 13.1 committed; 13.2 closed by its exclusion rule with scoped and unscoped audits | no dataset exists; `training_authorized` false | dataset first, then authorization (§3) |
-| 14 | Implemented | Four strategies over one measured set of 72 calls, `artifacts/phase14-nondegenerate-2026-12-03.md` | first selection is degenerate: groq is first in order, fastest and 12/12 reliable; cost cannot rank, no price declared | §3 |
+| 13 | In progress | 13.1 committed; 13.2 closed by its exclusion rule; a real dataset now exists (4 logical requests, schema 1.1, 3 train / 1 eval) and an adequacy gate rejects it at all five floors (exit 3) | volume: 150 training and 50 evaluation requests required, 4 present; `training_authorized` false | grow the dataset via the 13.2 campaign, then authorization (§3) |
+| 14 | Implemented | Four strategies over one measured set of 72 calls; all 14 deployments now declare input and output prices, so `cost` ranks instead of reporting `cost_undeclared` (`artifacts/phase14-prices-declared-2026-12-04.md`, merged in PR #39) | first selection still matches for `priority`, `measured` and `latency`: groq is first in order, fastest and 12/12 reliable. `cost` now diverges by construction (200/200 attempts to the free alias, no fallback) | §3 |
 | 15 | Complete (owner-owned) | Browser-verified dashboard, 53 tests, accessibility-tree pass | excluded from this audit by owner instruction | owner |
 | 16 | Complete | Loopback bind, tailnet-only serve, `AllowFunnel` empty, node tagged, ACL narrowed to one source; posture check 5/5 PASS exit 0 run by owner | only permitted peer is offline 129 days | bring a client online when access is actually wanted |
 | 17 | Complete | F-01..F-13 closed, F-10/F-11/F-12 re-read by the desk; scans recorded | credential rotation for `openai`/`huggingface`; external pen test | owner: rotate, then commission the test |
@@ -59,10 +61,11 @@ Implemented is not Complete.
 **2 In progress** — 02, 13.
 
 Every remaining non-Complete row in 00–20 is blocked on the same two things: provider
-money and keys (02, and 11 through it) and owner authorization or decision (13.3, 14, plus
-the Phase 17 and 20 follow-ups). **No phase in 00–20 has unwritten engineering left except
-Phase 13's dataset — and §5 shows that dataset depends on roadmap work that does not exist
-yet.**
+money and keys (02, and 11 and 14 through it) and owner authorization or decision (13.3,
+14's criterion amendment, plus the Phase 17 and 20 follow-ups). **No phase in 00–20 has
+unwritten engineering left except Phase 13's dataset — and §5 shows that dataset depends on
+roadmap work that does not exist yet.** Phase 14's price work, which was the one free item
+on that list, was done on 2026-12-04 and merged in PR #39.
 
 ---
 
@@ -72,9 +75,13 @@ yet.**
 
 Three distinct paths, in order of cost:
 
-1. **Declare prices** in config for each deployment. This makes the cost strategy rankable
-   instead of `cost_undeclared`, and it is free. It does not fix first-selection agreement:
-   groq still wins on order, latency and reliability.
+1. ~~**Declare prices** in config for each deployment.~~ **Done 2026-12-04.** All fourteen
+   deployments declare input and output prices, sourced from the LiteLLM price map the proxy
+   bills from plus the OpenRouter and DeepInfra catalogues
+   (`artifacts/phase14-prices-declared-2026-12-04.md`). `cost` now ranks: replayed at 200
+   requests per strategy it sends 200/200 attempts to a free alias with no fallback, while
+   `priority`, `measured` and `latency` each send 200/200 to groq. It did not fix
+   first-selection agreement for the other three, which is the remaining gap.
 2. **Make an alias ahead of groq in configured order reachable** (openai or gemini). Then
    priority and measured must diverge at position 1, which is what the row waits for. This
    is the Phase 02 money problem again.
@@ -82,9 +89,8 @@ Three distinct paths, in order of cost:
    rankings already diverge at 2 of 6 positions. This is a written decision, not a run. The
    risk is that it becomes a definition change made to turn a red gate green.
 
-Recommended: do 1 now, because it is free and improves the harness, and take 3 only if the
-owner is willing to state why agreement at position 1 is acceptable. Otherwise 14 closes
-with 02.
+Path 1 is spent. What is left is 2 (blocked on money and keys) or 3 (blocked on the owner
+stating why agreement at position 1 is acceptable). Otherwise 14 closes with 02.
 
 ### Phase 11 — Capability routing (Implemented to Complete)
 
@@ -99,10 +105,16 @@ Recommended: leave it Implemented and honest. It closes the day Phase 02 breadth
 
 13.1 and 13.2 are done. What is left is the only genuine engineering gap in 00–20:
 
-1. **A dataset.** A fresh re-audit found none, and its diagnostic invocation failed before
-   querying, so all five fresh checks are UNVERIFIED. Nothing trains without labelled
-   outcomes. The observation-campaign design from 13.2
-   (`artifacts/phase13-2-observation-campaign-2026-12-03.md`) is the starting point.
+1. **A dataset.** A dataset now exists but is far too small: four logical requests in the
+   kept Postgres volume, schema 1.1 throughout, no missing snapshots, split 3 train / 1 eval,
+   all four successes (`artifacts/phase13-dataset-capture-verified-2026-12-04.md`, PR #36).
+   An adequacy gate was added on 2026-12-04 (`SampleAdequacyPolicy`, five floors: 150
+   training requests, 50 evaluation requests, 2 distinct outcomes, 15 minority-outcome
+   attempts, 3 selected deployments) and its live run on those four rows exits 3 with all
+   five floors failing
+   (`artifacts/phase13-sample-adequacy-gate-2026-12-04.md`). The observation-campaign design
+   from 13.2 (`artifacts/phase13-2-observation-campaign-2026-12-03.md`) is the way to grow
+   it.
 2. **Outcome capture.** Recording whether a route decision was good needs real served
    traffic and a feedback path. This is roadmap Phase 42 (§5), which is not built and
    depends on 35 → 34 → 33 → 26/23.
@@ -125,10 +137,10 @@ then ask for authorization. Asking for authorization first produces no artifact.
 
 | # | Action | Unblocks |
 |---|---|---|
-| 1 | Merge PR #35 | README rows for 14, 16, 17, 18, 20 (applied, awaiting merge) |
+| 1 | ~~Merge PR #35~~ **merged**; PR #39 (prices) merged as `ef1c5b5` | README rows for 14, 16, 17, 18, 20 are on trunk; the price declaration is on trunk |
 | 2 | Rotate `openai` and `huggingface` credentials | Phase 17 follow-up; the leaked values are still valid |
 | 3 | Commission the external penetration test | Phase 17 completeness |
-| 4 | Declare per-deployment prices, or accept the amended 14 criterion | Phase 14 |
+| 4 | ~~Declare per-deployment prices~~ **done 2026-12-04**; or accept the amended 14 criterion instead | Phase 14 (`cost` leg closed; the criterion question remains the cheap exit) |
 | 5 | Fund or key the eight blocked aliases | Phase 02 and 11 breadth |
 | 6 | Authorise training, but only after a dataset exists | Phase 13.3 |
 | 7 | Apply the hosted-CI PostgreSQL pin to `.github/**` | Phase 18 CI policy |
@@ -204,3 +216,25 @@ row is whether a specification exists, which is what makes a row startable.
   both client and daemon are `1.104.1` and the backend is Running.
 - `docs/planning/PHASE_MAP.md` contains an ID remapping table for phases 29-35; the rows
   above use the current numbering, not the superseded one.
+
+### Updated 2026-12-04, after PRs #36, #37, #38 and #39 merged (trunk `ef1c5b5`)
+
+- **Row 13's "no dataset exists" was wrong by the time this scorecard was written.** A
+  dataset does exist: four logical requests in the kept Postgres volume, schema 1.1, no
+  missing snapshots, 3 train / 1 eval, all four successes. What is missing is volume, and a
+  `SampleAdequacyPolicy` gate added the same day makes that explicit by failing all five
+  floors and exiting 3. PR #36.
+- **Row 14's "cost cannot rank, no price declared" is closed.** All fourteen deployments
+  declare prices and `cost` sends 200/200 replayed attempts to a free alias with no
+  fallback. Row 14 stays Implemented on the strength of the other three strategies still
+  agreeing at position 1. The Phase 10 and Phase 14 money paths are unchanged by this: a
+  declared price is not a funded account.
+- **Phase 02's probe was re-run on 2026-12-04 and returned the same 6 of 14**, so the row's
+  gap list stands unchanged (openai 429, gemini 503, together 401, deepinfra 402, kimi 429,
+  minimax 402, huggingface 402, cerebras 402). PR #37.
+- **Phase 15's follow-ups landed as PR #38**, so the owner-owned dashboard row is Complete
+  with its followups merged rather than pending.
+- **The suite is larger than the desk gates above record.** On `feat/phase11-14-evidence`
+  rebased onto `ef1c5b5` it is **1770 passed / 15 skipped**, against the W1 figure of
+  1636 / 15 quoted at the top. The growth is the capability-evidence contract test and the
+  routing-strategy tests.
