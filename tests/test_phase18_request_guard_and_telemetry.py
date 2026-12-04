@@ -2,7 +2,7 @@
 
 The BYOK deny-list has strong end-to-end coverage in
 ``test_r3_byok_boundary.py``. These tests cover the seams that file does not
-reach: the depth bound that must fail *closed*, content text that must not be
+reach: the node bound that must fail *closed*, content text that must not be
 scanned, the alias/policy resolver, the SSE frame parsers, and the routing
 attempt telemetry shape.
 """
@@ -19,6 +19,7 @@ import pytest
 from conftest import make_config
 
 from sabiroute.api.completions import (
+    _FORBIDDEN_SCAN_MAX_NODES,
     RETRYABLE_STATUS_CODES,
     UnknownModelError,
     _contains_forbidden_provider_field,
@@ -81,16 +82,26 @@ def test_forbidden_scan_ignores_content_text() -> None:
     assert _contains_forbidden_provider_field({"top_p": 0.5}) is False
 
 
-def test_forbidden_scan_fails_closed_past_the_depth_bound() -> None:
+def test_forbidden_scan_reads_deep_structures_regardless_of_depth() -> None:
     def wrap(depth: int) -> dict:
         return reduce(lambda acc, _: {"wrap": acc}, range(depth), {"benign": 1})
 
-    # Up to five enclosing mappings the scan completes and admits the body.
-    assert _contains_forbidden_provider_field(wrap(5)) is False
-    # At six the structure is no longer examined; the deny-list fails closed
-    # rather than letting the bound itself become the bypass.
-    assert _contains_forbidden_provider_field(wrap(6)) is True
-    assert _contains_forbidden_provider_field(wrap(8)) is True
+    # A JSON Schema under ``tools[*].function.parameters`` nests this deep; a
+    # depth cutoff therefore denied legitimate tool requests outright.
+    # Traversal now bounds work, not shape.
+    assert _contains_forbidden_provider_field(wrap(8)) is False
+    assert _contains_forbidden_provider_field(wrap(200)) is False
+    # A credential is still found however deep it sits.
+    deep_credential = reduce(lambda acc, _: {"wrap": acc}, range(40), {"api_key": "x"})
+    assert _contains_forbidden_provider_field(deep_credential) is True
+
+
+def test_forbidden_scan_fails_closed_past_the_node_bound() -> None:
+    wide = {"items": [{"benign": 1} for _ in range(_FORBIDDEN_SCAN_MAX_NODES + 1)]}
+
+    # The deny-list fails closed rather than letting the bound itself become the
+    # bypass.
+    assert _contains_forbidden_provider_field(wide) is True
 
 
 def _resolve_state(policies: PolicyRegistry | None = None) -> SimpleNamespace:

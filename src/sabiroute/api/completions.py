@@ -98,9 +98,13 @@ _FORBIDDEN_PROVIDER_FIELDS = frozenset(
     }
 )
 
-#: Bound on nested traversal, so a hostile deeply-nested body cannot turn
-#: rejection into an expensive walk.
-_FORBIDDEN_SCAN_MAX_DEPTH = 6
+#: Bound on scanned nodes, so a hostile deeply-nested body cannot turn rejection
+#: into an expensive walk. This bounds *work*, not depth: a legitimate JSON
+#: Schema under ``tools[*].function.parameters`` nests deeper than any useful
+#: depth cutoff, and the old depth rule denied those requests outright — an
+#: OpenAI tool call carrying ``properties`` could not pass this guard at all
+#: (reproduced on ``/v1/chat/completions`` as a 400).
+_FORBIDDEN_SCAN_MAX_NODES = 4096
 
 
 def _normalize_field_name(value: Any) -> str:
@@ -115,32 +119,34 @@ def _normalize_field_name(value: Any) -> str:
     return "".join(ch for ch in str(value).lower() if ch.isalnum())
 
 
-def _contains_forbidden_provider_field(value: Any, depth: int = 0) -> bool:
+def _contains_forbidden_provider_field(value: Any) -> bool:
     """True if any mapping key at any nesting level is provider credentials.
 
     Nesting is scanned because the request body is serialized to JSON and sent
     to LiteLLM verbatim: a credential under ``extra_body`` or ``litellm_params``
     reaches the provider exactly as a top-level one does.
 
+    Traversal is iterative and bounded by a node count. Past the bound the scan
+    fails *closed* — the body is refused rather than forwarded unscanned — so
+    the bound itself can never become a bypass.
+
     Message *content* is never inspected — only mapping keys — so a user prompt
     that merely discusses API keys is unaffected.
     """
-    if depth > _FORBIDDEN_SCAN_MAX_DEPTH:
-        # Bound reached with structure still unexamined. Returning ``False``
-        # here (fail open) made the bound itself the bypass: wrapping a
-        # credential in enough mappings skipped the scan while the body was
-        # still serialized to the provider verbatim. A deny-list fails closed.
-        return True
-    if isinstance(value, Mapping):
-        for key, item in value.items():
-            if _normalize_field_name(key) in _FORBIDDEN_PROVIDER_FIELDS:
-                return True
-            if _contains_forbidden_provider_field(item, depth + 1):
-                return True
-    elif isinstance(value, (list, tuple)):
-        for item in value:
-            if _contains_forbidden_provider_field(item, depth + 1):
-                return True
+    stack: list[Any] = [value]
+    visited = 0
+    while stack:
+        current = stack.pop()
+        visited += 1
+        if visited > _FORBIDDEN_SCAN_MAX_NODES:
+            return True
+        if isinstance(current, Mapping):
+            for key, item in current.items():
+                if _normalize_field_name(key) in _FORBIDDEN_PROVIDER_FIELDS:
+                    return True
+                stack.append(item)
+        elif isinstance(current, (list, tuple)):
+            stack.extend(current)
     return False
 
 

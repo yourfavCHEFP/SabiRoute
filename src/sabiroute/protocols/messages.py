@@ -4,15 +4,22 @@ The route is registered only when ``SABIROUTE_ANTHROPIC_MESSAGES_ENABLED`` is
 truthy. While the flag is off the endpoint does not exist, so the gateway
 answers 404 exactly as if the protocol were unsupported -- the default.
 
-M1 serves **text only, non-streaming**. The handler parses the Messages body,
-projects it onto a chat-completions body and hands that to ``chat_completions``
-*in process*. Authentication, accounting, routing, health, fallback and
-telemetry are therefore the ones ``/v1/chat/completions`` already uses: this is
-a protocol adapter, not a second policy path (FS-001 goal 4).
+This route serves text and tool round-trips; streaming is not wired yet. The
+handler parses the Messages body, projects it onto a chat-completions body and
+hands that to ``chat_completions`` *in process*. Authentication, accounting,
+routing, health, fallback and telemetry are therefore the ones
+``/v1/chat/completions`` already uses: this is a protocol adapter, not a second
+policy path (FS-001 goal 4).
 
-Anything M1 cannot serve faithfully is refused with a protocol-native 400 --
-tools, streaming, images and refused fields. Silently degrading them would change
-what the model was asked to do while returning 200.
+Anything the route cannot serve faithfully is refused with a protocol-native
+400 -- streaming, images, ``thinking``/``top_k`` -- before any provider call.
+Silently degrading them would change what the model was asked to do while
+returning 200.
+
+Tool requests inherit the budget estimator's contract: a tool-carrying request
+on a key with a configured budget is refused by ``completions.py`` because the
+estimator cannot size it. That refusal is honest and pre-existing; it is not
+bypassed here.
 """
 
 from __future__ import annotations
@@ -94,10 +101,8 @@ def _anthropic_envelope(exc: HTTPException) -> dict[str, Any]:
 router = APIRouter(tags=["protocols"])
 
 
-def _m1_scope_refusal(internal: InternalRequest) -> str | None:
-    """Why M1 cannot serve this request, or None when it can."""
-    if internal.requires_tools():
-        return "tools are not supported on this route yet"
+def _scope_refusal(internal: InternalRequest) -> str | None:
+    """Why this route cannot serve the request yet, or None when it can."""
     if internal.stream:
         return "streaming is not supported on this route yet"
     return None
@@ -150,7 +155,7 @@ async def create_message(
     except ProtocolError as exc:
         return JSONResponse(status_code=exc.status_code, content=exc.to_body())
 
-    refusal = _m1_scope_refusal(internal)
+    refusal = _scope_refusal(internal)
     if refusal is not None:
         return _protocol_error(refusal)
 
@@ -184,8 +189,17 @@ async def create_message(
             headers=headers,
         )
 
-    return JSONResponse(
-        status_code=200,
-        content=to_messages_response(body, requested_model=internal.model),
-        headers=headers,
-    )
+    try:
+        content = to_messages_response(body, requested_model=internal.model)
+    except ValueError:
+        # A provider tool call the Messages shape cannot represent faithfully.
+        return JSONResponse(
+            status_code=502,
+            content=to_messages_error(
+                502,
+                {"error": {"message": "The provider returned an unreadable tool call."}},
+            ),
+            headers=headers,
+        )
+
+    return JSONResponse(status_code=200, content=content, headers=headers)

@@ -19,8 +19,8 @@ Design rules, each of which a test pins:
 * **Cache markers are carried, not interpreted.** ``cache_control`` rides along on
   the block it was attached to. Interpreting it is the provider's job; losing it
   would be ours.
-* **Tools are represented at this layer even though M1 does not serve them.** The
-  parse layer is complete so M2 adds no reshaping — only behaviour.
+* **Tools are represented at this layer.** The parse layer was complete before
+  M2, so M2 added behaviour (the route serves them) without reshaping.
 * **Immutable.** Frozen and slotted, like ``EffectiveRequest``, so a stage cannot
   quietly mutate a request another stage is accounting for.
 """
@@ -132,8 +132,9 @@ class InternalRequest:
     def requires_tools(self) -> bool:
         """True when serving this request needs tool support.
 
-        Used by the M1 gate: M1 serves text only (FS-001 Q2, "tools in M2"), so the
-        route refuses rather than degrading a tool request into a text one.
+        M2 serves tools, so the route no longer refuses on this; the predicate
+        stays because it answers a question a caller still has reason to ask
+        (does this request depend on tool execution at all?).
         """
         if self.tools:
             return True

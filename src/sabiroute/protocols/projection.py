@@ -198,6 +198,13 @@ def to_messages_response(
     raw_content = message.get("content") if isinstance(message, Mapping) else None
     text = raw_content if isinstance(raw_content, str) else ""
 
+    blocks: list[dict[str, Any]] = []
+    if text:
+        blocks.append({"type": "text", "text": text})
+    tool_calls = message.get("tool_calls") if isinstance(message, Mapping) else None
+    if isinstance(tool_calls, list):
+        blocks.extend(_project_tool_call(call) for call in tool_calls)
+
     upstream_id = body.get("id")
     message_id = (
         f"msg_{upstream_id}"
@@ -222,13 +229,56 @@ def to_messages_response(
         "type": "message",
         "role": "assistant",
         "model": requested_model,
-        "content": [{"type": "text", "text": text}] if text else [],
+        "content": blocks,
         "stop_reason": stop_reason,
         "stop_sequence": None,
         "usage": {
             "input_tokens": prompt_tokens if isinstance(prompt_tokens, int) else 0,
             "output_tokens": completion_tokens if isinstance(completion_tokens, int) else 0,
         },
+    }
+
+
+def _project_tool_call(call: object) -> dict[str, Any]:
+    """One chat-completions ``tool_calls`` entry as an Anthropic ``tool_use``.
+
+    Raises ``ValueError`` for a call the Messages shape cannot represent
+    faithfully. The handler turns that into a 502: malformed tool arguments are
+    a provider defect, and inventing ``{}`` would hand the client a call it can
+    execute against the wrong input.
+    """
+    if not isinstance(call, Mapping):
+        raise ValueError("tool call is not an object")
+    function = call.get("function")
+    if not isinstance(function, Mapping):
+        raise ValueError("tool call has no function object")
+    name = function.get("name")
+    if not isinstance(name, str) or not name:
+        raise ValueError("tool call has no function name")
+    call_id = call.get("id")
+    if not isinstance(call_id, str) or not call_id:
+        raise ValueError("tool call has no id")
+
+    raw_arguments = function.get("arguments")
+    if raw_arguments is None or raw_arguments == "":
+        arguments: Any = {}
+    elif isinstance(raw_arguments, Mapping):
+        arguments = dict(raw_arguments)
+    elif isinstance(raw_arguments, str):
+        try:
+            arguments = json.loads(raw_arguments)
+        except ValueError as exc:
+            raise ValueError("tool call arguments are not valid JSON") from exc
+    else:
+        raise ValueError("tool call arguments are neither a string nor an object")
+    if not isinstance(arguments, Mapping):
+        raise ValueError("tool call arguments are not a JSON object")
+
+    return {
+        "type": "tool_use",
+        "id": call_id,
+        "name": name,
+        "input": dict(arguments),
     }
 
 

@@ -540,6 +540,76 @@ def test_finish_reason_maps_to_anthropic_stop_reason(
     assert to_messages_response(body, requested_model="m")["stop_reason"] == stop_reason
 
 
+def _tool_calls(*calls: dict[str, Any], content: str | None = None) -> dict[str, Any]:
+    return _chat_success(
+        choices=[
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": content,
+                    "tool_calls": list(calls),
+                },
+                "finish_reason": "tool_calls",
+            }
+        ]
+    )
+
+
+def _call(call_id: str, name: str, arguments: Any) -> dict[str, Any]:
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": arguments},
+    }
+
+
+def test_tool_calls_project_to_tool_use_blocks() -> None:
+    body = _tool_calls(
+        _call("call_1", "lookup", '{"q":"x"}'),
+        _call("call_2", "lookup", "{}"),
+    )
+
+    projected = to_messages_response(body, requested_model="m")
+
+    assert projected["stop_reason"] == "tool_use"
+    assert projected["content"] == [
+        {"type": "tool_use", "id": "call_1", "name": "lookup", "input": {"q": "x"}},
+        {"type": "tool_use", "id": "call_2", "name": "lookup", "input": {}},
+    ]
+
+
+def test_arguments_already_an_object_are_accepted() -> None:
+    body = _tool_calls(_call("call_1", "lookup", {"q": "x"}))
+
+    projected = to_messages_response(body, requested_model="m")
+
+    assert projected["content"] == [
+        {"type": "tool_use", "id": "call_1", "name": "lookup", "input": {"q": "x"}}
+    ]
+
+
+def test_text_precedes_tool_use() -> None:
+    body = _tool_calls(_call("call_1", "lookup", "{}"), content="thinking out loud")
+
+    projected = to_messages_response(body, requested_model="m")
+
+    assert [block["type"] for block in projected["content"]] == ["text", "tool_use"]
+
+
+def test_malformed_tool_arguments_raise() -> None:
+    body = _tool_calls(_call("call_1", "lookup", "{not json"))
+
+    with pytest.raises(ValueError, match="valid JSON"):
+        to_messages_response(body, requested_model="m")
+
+
+def test_tool_call_without_an_id_raises() -> None:
+    body = _tool_calls(_call("", "lookup", "{}"))
+
+    with pytest.raises(ValueError, match="no id"):
+        to_messages_response(body, requested_model="m")
+
+
 def test_missing_usage_defaults_to_zero_tokens() -> None:
     body = _chat_success()
     body.pop("usage")
