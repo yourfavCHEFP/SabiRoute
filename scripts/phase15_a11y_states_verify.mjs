@@ -132,11 +132,23 @@ async function main() {
 
     // --- 2. single failing provider ---------------------------------------
     await goto(`http://127.0.0.1:${port}/?scenario=failing#routing`);
-    const failRow = await evalv(`(() => { const tr = document.querySelector('table.data tbody tr'); return tr ? tr.textContent.replace(/\\s+/g,' ').trim() : null; })()`);
+    // Read the CELLS, not the row's concatenated textContent. The old form was
+    // `/down/i.test(failRow)`, which matched any row whose text merely
+    // CONTAINED "down" — a route called beta/shutdown passed a check about the
+    // down state without rendering it (a11y-test-attack §5). A word-boundary
+    // repair is not enough either: textContent concatenates cells with no
+    // separator, so the real row reads "beta/downdown090———" and \bdown\b
+    // finds no trailing boundary. Comparing whole cell values is exact.
+    const failRow = await evalv(`(() => {
+      const tr = document.querySelector('table.data tbody tr');
+      if (!tr) { return null; }
+      return Array.from(tr.querySelectorAll('td'))
+        .map(c => c.textContent.replace(/\\s+/g, ' ').trim());
+    })()`);
     const failNames = await axNames();
     record('single-failure-rendered',
-      !!failRow && /beta\/down/.test(failRow) && /down/i.test(failRow),
-      'row=' + String(failRow).slice(0, 60));
+      !!failRow && failRow.indexOf('beta/down') >= 0 && failRow.some(c => /^down$/i.test(c)),
+      'cells=' + JSON.stringify(failRow).slice(0, 90));
     record('single-failure-in-ax-tree',
       failNames.some(n => /beta\/down/i.test(n)) && failNames.some(n => /^down$/i.test(n.trim())),
       'named=' + failNames.filter(n => /beta\/down|^down$/i.test(n)).length);
@@ -161,7 +173,11 @@ async function main() {
       return { count: n.length, pressed: n.filter(e => e.getAttribute('aria-pressed') === 'true').length };
     })()`);
     record('selection-toggle-exposed', before.count > 0, 'toggles=' + before.count);
-    record('at-most-one-selection-at-load', before.pressed <= 1, 'pressed=' + before.pressed);
+    // Exactly one, not at most one. The invariant is that the current route is
+    // expressed as a selection; `<= 1` accepted zero, so a console that had
+    // lost its selection entirely — the state the toggle exists to show —
+    // passed the check that was meant to notice it (a11y-test-attack §5).
+    record('exactly-one-selection-at-load', before.pressed === 1, 'pressed=' + before.pressed);
 
     const clicked = await evalv(`(() => {
       const n = document.querySelector('[aria-pressed]');
@@ -187,10 +203,18 @@ async function main() {
         !!clicked && !!restored.label && restored.label === clicked.label,
         `clicked=${String(clicked && clicked.label).slice(0, 24)} restored=${String(restored.label).slice(0, 24)}`);
     } else {
-      // Observed 2026-12-03: selecting a route does not write location.hash,
-      // so there is no deep link to restore from. Recorded, not asserted.
-      record('hash-deep-link-absent', true,
-        'selection writes no hash; restore path does not exist (not a defect claim)');
+      // Observed 2026-12-03: selecting a route does not write location.hash, so
+      // there is no deep link to restore from.
+      //
+      // Deliberately NOT a record(). This branch is only entered when
+      // `!(afterClick.hash && afterClick.hash.length > 1)`, so any assertion
+      // written here is true by construction — the old
+      // `record('hash-deep-link-absent', true, ...)` reported a path as covered
+      // that was never exercised, and inflated the denominator by one. It is
+      // uncovered, and saying so is the honest state until selection writes a
+      // hash. See a11y-test-attack-2026-12-04 §4.
+      console.log('NOTE hash-deep-link-absent :: selection writes no hash; the '
+        + 'restore path is unexercised, not verified');
     }
 
     const failed = results.filter(r => !r.ok);

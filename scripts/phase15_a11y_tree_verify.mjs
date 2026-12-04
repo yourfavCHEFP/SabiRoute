@@ -367,6 +367,193 @@ async function pressedRoutes(cdp, sessionId) {
   return out;
 }
 
+/* Structural AX roots: the document itself, not controls. This is the only
+   exclusion the focusable census makes. */
+const STRUCTURAL_ROLES = new Set(["RootWebArea", "WebArea", "document"]);
+
+/* Every focusable control, enumerated from the ACCESSIBILITY TREE rather than
+   from a selector list, each with its computed box.
+
+   The selector form (button, a[href], input, select, textarea) could only see
+   controls someone had already thought to list, which is how a guard stops
+   guarding. The tree is what a screen reader actually reads, so a control added
+   tomorrow appears here without anyone editing this file — and a control that
+   is exposed to assistive technology but has no name, or no box on screen, is
+   caught by the same pass. */
+async function focusableCensus(cdp, sessionId) {
+  // RootWebArea is marked focusable but is the document itself, not a control;
+  // it has no box because it has no rendered surface of its own.
+  const nodes = flattenAx(await getAx(cdp, sessionId)).filter(
+    (n) =>
+      n.backendDOMNodeId !== undefined &&
+      !n.ignored &&
+      !STRUCTURAL_ROLES.has(n.role && n.role.value) &&
+      prop(n, "focusable") === true,
+  );
+  const out = [];
+  for (const n of nodes) {
+    const entry = {
+      role: n.role && n.role.value,
+      name: (n.name && n.name.value) || "",
+      w: 0,
+      h: 0,
+      tag: null,
+    };
+    try {
+      const { object } = await cdp.send(
+        "DOM.resolveNode",
+        { backendNodeId: n.backendDOMNodeId },
+        sessionId,
+      );
+      const r = await cdp.send(
+        "Runtime.callFunctionOn",
+        {
+          objectId: object.objectId,
+          functionDeclaration:
+            // A radio or checkbox is drawn by its label, and these are clipped
+            // to nothing on purpose — so the box to judge is the label's, not
+            // the input's. `rendered` distinguishes "no box because it is in a
+            // hidden view" from "no box although it is on screen", which are
+            // not the same failure.
+            "function () {" +
+            " let t = this;" +
+            " if (this.tagName === 'INPUT' && this.labels && this.labels[0]) { t = this.labels[0]; }" +
+            " const b = t.getBoundingClientRect();" +
+            " return { w: b.width, h: b.height, rendered: t.getClientRects().length > 0," +
+            " tag: this.tagName.toLowerCase() };" +
+            "}",
+          returnByValue: true,
+        },
+        sessionId,
+      );
+      if (r && r.result && r.result.value) Object.assign(entry, r.result.value);
+    } catch {
+      /* the node was rebuilt between the tree read and the box read: the box
+         stays 0 and the entry is reported rather than silently dropped */
+    }
+    out.push(entry);
+  }
+  return out;
+}
+
+/* Reduced motion, computed. Emulate the media feature and ask the page which
+   CSS animations are still running — rather than grepping the stylesheet for
+   the token `animation: none`, which would pass whether or not the override
+   actually covers the animated selector. */
+async function reducedMotionCensus(cdp, sessionId) {
+  await cdp.send(
+    "Emulation.setEmulatedMedia",
+    { features: [{ name: "prefers-reduced-motion", value: "reduce" }] },
+    sessionId,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const running = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const anims = document.getAnimations ? document.getAnimations() : [];
+      return anims
+        .filter(a => a.playState === 'running' && !(a instanceof CSSTransition))
+        .map(a => a.animationName || a.id || 'unnamed')
+        .slice(0, 12);
+    })()`,
+  );
+  await cdp.send("Emulation.setEmulatedMedia", { features: [] }, sessionId);
+  return running || [];
+}
+
+/* The focus ring, measured on the real thing: Tab through the document and ask
+   each focused control what it is drawing. An outline, a box-shadow, or a
+   stroke on a descendant (the SVG controls ring their shape, not their <g>)
+   all count. A stylesheet read cannot tell whether an `outline: none` rule has
+   been left without a replacement, which is the failure mode here. */
+/* The focus ring, measured on real keyboard focus.
+
+   Two instrument bugs had to be fixed before this could measure anything, and
+   both are recorded here because either one silently produces a false result:
+
+   1. Without Emulation.setFocusEmulationEnabled, a headless page does not take
+      key events and the Tab walk stops at one stop.
+   2. Tab is a non-printing key: it must be dispatched as rawKeyDown, not
+      keyDown, or focus does not advance.
+
+   The indicator is also often NOT on the focused element — `.rail-search
+   input` sets outline:none and rings via its label's :focus-within, and the
+   SVG nodes ring a descendant <rect>. So a signature spans the element, up to
+   two ancestors and the first stroked descendant, and a ring counts only as a
+   CHANGE between focused and unfocused. Presence alone would let a permanent
+   border pass as a ring. */
+const FOCUS_SIG = `(el => { const parts = []; let n = el, d = 0;
+  while (n && n.nodeType === 1 && d < 3) {
+    const cs = getComputedStyle(n);
+    parts.push(d + ':' + cs.outlineStyle + ':' + cs.outlineWidth + ':' + cs.boxShadow + ':' + cs.borderColor);
+    // Collect EVERY stroked descendant, not just the first: the hub paints
+    // .hub-ring (permanent, never changes) before .hub-core (which does change
+    // on focus), so stopping at the first stroke reported a false negative.
+    let hits = 0;
+    for (const c of n.querySelectorAll('*')) {
+      if (hits >= 40) { break; }
+      const c2 = getComputedStyle(c);
+      if (c2.stroke && c2.stroke !== 'none' && parseFloat(c2.strokeWidth || '0') > 0) {
+        parts.push(d + 's:' + c2.stroke + ':' + c2.strokeWidth); hits += 1;
+      }
+    }
+    n = n.parentElement; d += 1;
+  }
+  return parts.join('|'); })`;
+
+async function focusRingCensus(cdp, sessionId) {
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
+  await evaluate(cdp, sessionId, `(() => {
+    document.querySelectorAll('[data-fp]').forEach((e) => e.removeAttribute('data-fp'));
+    window.__fp = [];
+    if (document.activeElement) { document.activeElement.blur(); }
+    return true;
+  })()`);
+
+  let repeats = 0;
+  for (let i = 0; i < 90 && repeats < 4; i += 1) {
+    for (const type of ["rawKeyDown", "keyUp"]) {
+      await cdp.send(
+        "Input.dispatchKeyEvent",
+        { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 },
+        sessionId,
+      );
+    }
+    const v = await evaluate(cdp, sessionId, `(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body) { return null; }
+      // Dedup by ELEMENT IDENTITY, not by tag/class: the nav links share a
+      // class and have no id, so a class-keyed key called them duplicates and
+      // ended the walk after 8 stops.
+      if (el.hasAttribute('data-fp')) { return { dup: true }; }
+      const idx = window.__fp.length;
+      el.setAttribute('data-fp', String(idx));
+      window.__fp.push({
+        label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40),
+        sig: (${FOCUS_SIG})(el),
+      });
+      return { dup: false, idx: idx };
+    })()`);
+    if (!v || v.dup) { repeats += 1; continue; }
+    repeats = 0;
+  }
+
+  await evaluate(cdp, sessionId,
+    "(() => { if (document.activeElement) document.activeElement.blur(); return true; })()");
+
+  return await evaluate(cdp, sessionId, `(() => {
+    const out = [];
+    for (const el of document.querySelectorAll('[data-fp]')) {
+      const rec = window.__fp[Number(el.getAttribute('data-fp'))];
+      const idleSig = (${FOCUS_SIG})(el);
+      out.push({ label: rec ? rec.label : '', ring: !!rec && rec.sig !== idleSig });
+      el.removeAttribute('data-fp');
+    }
+    return out;
+  })()`);
+}
+
 async function main() {
   const args = parseArgs(process.argv);
   const key = process.env.PHASE15_ADMIN_KEY || "";
@@ -523,11 +710,33 @@ async function main() {
     );
 
     // 6. Every interactive control has an accessible name.
+    const rawFocusables = await focusableCensus(cdp, sessionId);
+    const focusables = {
+      total: rawFocusables.length,
+      unnamed: rawFocusables.filter((f) => !String(f.name || "").trim()),
+      // Only a control that is actually on screen must have a box. One inside a
+      // view that is display:none has none by design, and calling that a defect
+      // would be the same mistake as measuring a radio instead of its label.
+      boxless: rawFocusables.filter((f) => f.rendered && !(f.w > 0 && f.h > 0)),
+    };
+    const rings = await focusRingCensus(cdp, sessionId);
+    const ringless = rings.filter((r) => !r.ring);
+    record(
+      "A15",
+      "every keyboard-focusable control shows a computed focus indicator",
+      rings.length >= 10 && ringless.length === 0,
+      { stops: rings.length, ringless: ringless.slice(0, 8) },
+    );
+
     record(
       "A6",
-      "every interactive control has an accessible name",
-      audit.interactive.length === 0,
-      { unnamed: audit.interactive },
+      "every focusable control in the accessibility tree has a name and a computed box",
+      focusables.unnamed.length === 0 && focusables.boxless.length === 0,
+      {
+        focusables: focusables.total,
+        unnamed: focusables.unnamed.slice(0, 6),
+        boxless: focusables.boxless.slice(0, 6),
+      },
     );
 
     // 7. The polite live region exists and is wired for atomic announcement.
@@ -693,6 +902,35 @@ async function main() {
     /* ---- final tree, for the evidence record ---- */
 
     const finalAx = flattenAx(await getAx(cdp, sessionId));
+    const stillRunning = await reducedMotionCensus(cdp, sessionId);
+    record(
+      "A14",
+      "no CSS animation keeps running under prefers-reduced-motion",
+      stillRunning.length === 0,
+      { running: stillRunning },
+    );
+
+    // The census asserts its own size. A check that silently disappears — a
+    // rename, an early return, a swallowed exception — leaves the run green
+    // with less coverage than it claims, which is the exact failure this suite
+    // exists to catch (a11y-test-attack-2026-12-04 §2). EXPECTED_CHECKS is
+    // deliberately a literal: bumping it is a conscious act, and forgetting to
+    // is the thing being made impossible.
+    const EXPECTED_CHECKS = 17;
+    if (results.length + 1 !== EXPECTED_CHECKS) {
+      results.push({
+        id: "Z0",
+        ok: false,
+        detail: `this run executed ${results.length + 1} checks but the census declares ${EXPECTED_CHECKS} — a check was added or lost without updating EXPECTED_CHECKS`,
+      });
+    } else {
+      results.push({
+        id: "Z0",
+        ok: true,
+        detail: `ran the declared complement of ${EXPECTED_CHECKS} checks`,
+      });
+    }
+
     const summary = {
       generatedAt: new Date().toISOString(),
       url: args.url,

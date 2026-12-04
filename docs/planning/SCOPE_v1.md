@@ -2,6 +2,8 @@
 
 Prepared 22 November 2026. Base commit `9f162dede9f1320ec52f6cc654e1269b2e1e7e10` (head of `main` on 2026-11-20, verified by cloning the repository). Companion documents: `ADR-001_memory_trust_boundary.md` and `FS-001_agent_protocol_compatibility.md`. Effort figures are ideal builder-days from the planning catalog unless marked as my estimate.
 
+**Status:** Accepted (2026-12-02, owner)
+
 ## Goal and proof rule
 
 The goal of this build is to beat OmniRoute and OpenRouter for the target user. That is a goal to prove, not a claim to make. A "better than" statement is allowed only when backed by a dated, reproducible measurement from the Phase 14 benchmark harness, with the commit, config, fixtures and limitations published.
@@ -52,8 +54,8 @@ The twelve catalog items total 104 ideal days.
 
 | ID | Addition | Phases | Slice | Ideal days | Notes |
 |---|---|---|---|---|---|
-| A1 | Agent-protocol compatibility: Anthropic Messages API, OpenAI Responses API, `GET /v1/models`, streaming tool-call fidelity | 01, 09, 10, 11, 14, 18 | Kit | 9-13 (my estimate, unverified) | Specified in FS-001. The repository currently exposes only `/v1/chat/completions` for model traffic. |
-| A2 | Prompt-cache passthrough | 01, 07 | Kit | 1-2 (my estimate) | Coding agents send very large prompts. Verify LiteLLM support at the pinned version first. |
+| A1 | Agent-protocol compatibility: Anthropic Messages API, OpenAI Responses API, `GET /v1/models`, streaming tool-call fidelity | 01, 09, 10, 11, 14, 18 | Kit | 14-22 (re-estimated 2026-12-03 after discovery) | Specified in FS-001. The repository exposes only `/v1/chat/completions` for model traffic, and no protocol-neutral internal request form existed; building one is now explicit M1 scope. |
+| A2 | Prompt-cache passthrough | 01, 07 | Kit | 1-2 (my estimate) | Coding agents send very large prompts. Verified at the pinned LiteLLM version: markers ride inside content blocks that are already forwarded, so the cost is our own translation not stripping them — tests, not features. |
 | A3 | OpenTelemetry export | 07, 15 | Kit | 1-2 (my estimate) | Off by default. No prompt content in spans. |
 | A4 | Phase 0 hygiene | 17, 19 | 0 | 1-2 (my estimate) | Pin every third-party Action to a full commit SHA, including `claude.yml`; add a `permissions:` block to `ci.yml`; review the `claude.yml` triggers, write scopes and third-party base URL; pin the `uv` image by digest; raise the LiteLLM floor in `pyproject.toml` (the lockfile already pins 1.110.2). |
 

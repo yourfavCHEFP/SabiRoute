@@ -1,6 +1,6 @@
 # ADR-001: Memory trust boundary and poisoning defense (Phase 17 design)
 
-- **Status:** Proposed. No code until the owner accepts this design and the Phase 17 threat model (see `APPROVALS.md`).
+- **Status:** Accepted (2026-12-02, owner). Implementation may start.
 - **Date / owner:** 22 November 2026 / SabiRoute owner
 - **Existing phases:** 17 (security hardening) as the design home; depends on 08 (PostgreSQL), 09 (authentication), 10 (budgets), 14 (benchmarking), 18 (regression tests), 20 (production architecture)
 - **Base commit:** `9f162dede9f1320ec52f6cc654e1269b2e1e7e10`
@@ -114,4 +114,4 @@ Features 5, 8 and 6 total 33 ideal days from the planning catalog (10 + 8 + 15),
 
 ## Approval
 
-Approved by: ______ Date: ______ Conditions: ______
+Approved by: SabiRoute owner  Date: 2026-12-02  Conditions: none
