@@ -20,7 +20,11 @@ from sabiroute.protocols import (
     parse_messages_request,
     to_chat_completions_body,
 )
-from sabiroute.protocols.projection import cache_markers
+from sabiroute.protocols.projection import (
+    cache_markers,
+    to_messages_error,
+    to_messages_response,
+)
 
 
 def _text_request(**overrides: Any) -> dict[str, Any]:
@@ -475,3 +479,114 @@ def test_set_parameters_travel() -> None:
     assert body["top_p"] == 0.9
     assert body["stop"] == ["END"]
     assert body["stream"] is True
+
+
+# --- the response direction -------------------------------------------------
+
+
+def _chat_success(**overrides: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "id": "chatcmpl-1",
+        "model": "upstream-deployment",
+        "choices": [
+            {
+                "message": {"role": "assistant", "content": "hi there"},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {"prompt_tokens": 7, "completion_tokens": 3},
+    }
+    body.update(overrides)
+    return body
+
+
+def test_success_projects_to_a_messages_response() -> None:
+    projected = to_messages_response(_chat_success(), requested_model="sabi-fast")
+
+    assert projected == {
+        "id": "msg_chatcmpl-1",
+        "type": "message",
+        "role": "assistant",
+        "model": "sabi-fast",
+        "content": [{"type": "text", "text": "hi there"}],
+        "stop_reason": "end_turn",
+        "stop_sequence": None,
+        "usage": {"input_tokens": 7, "output_tokens": 3},
+    }
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "stop_reason"),
+    [
+        ("stop", "end_turn"),
+        ("length", "max_tokens"),
+        ("tool_calls", "tool_use"),
+        ("function_call", "tool_use"),
+        ("something_new", "end_turn"),
+    ],
+)
+def test_finish_reason_maps_to_anthropic_stop_reason(
+    finish_reason: str, stop_reason: str
+) -> None:
+    body = _chat_success(
+        choices=[
+            {
+                "message": {"role": "assistant", "content": "x"},
+                "finish_reason": finish_reason,
+            }
+        ]
+    )
+
+    assert to_messages_response(body, requested_model="m")["stop_reason"] == stop_reason
+
+
+def test_missing_usage_defaults_to_zero_tokens() -> None:
+    body = _chat_success()
+    body.pop("usage")
+
+    assert to_messages_response(body, requested_model="m")["usage"] == {
+        "input_tokens": 0,
+        "output_tokens": 0,
+    }
+
+
+def test_empty_content_projects_to_an_empty_block_list() -> None:
+    body = _chat_success(
+        choices=[{"message": {"role": "assistant", "content": ""}, "finish_reason": "stop"}]
+    )
+
+    assert to_messages_response(body, requested_model="m")["content"] == []
+
+
+@pytest.mark.parametrize(
+    ("status_code", "error_type"),
+    [
+        (400, "invalid_request_error"),
+        (401, "authentication_error"),
+        (403, "permission_error"),
+        (404, "not_found_error"),
+        (413, "request_too_large"),
+        (429, "rate_limit_error"),
+        (500, "api_error"),
+        (502, "api_error"),
+    ],
+)
+def test_gateway_errors_map_to_anthropic_error_types(
+    status_code: int, error_type: str
+) -> None:
+    projected = to_messages_error(
+        status_code, {"error": {"message": "nope", "type": "whatever"}}
+    )
+
+    assert projected == {
+        "type": "error",
+        "error": {"type": error_type, "message": "nope"},
+    }
+
+
+def test_error_without_a_gateway_message_still_projects() -> None:
+    projected = to_messages_error(502, {})
+
+    assert projected["type"] == "error"
+    assert projected["error"]["type"] == "api_error"
+    assert projected["error"]["message"]
