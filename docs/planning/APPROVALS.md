@@ -41,3 +41,22 @@ Approved by: SabiRoute owner  Date: 2026-12-02  Conditions: none
   **Met 2026-12-03.** Report at `docs/planning/discovery/FS-001-discovery.md`; estimates revised in FS-001's effort line and milestone table, and in SCOPE_v1's A1 and A2 rows. M1 began the same day: `src/sabiroute/protocols/` (internal request form, Anthropic adapter, chat projection, 36 conformance tests).
 
 Approved by: SabiRoute owner  Date: 2026-12-02  Conditions: re-estimate after discovery
+
+## FS-002 (event webhooks) — awaiting owner
+Status: **Proposed** (entry added 2026-12-04 by the agent; nothing here is accepted).
+- [ ] Open questions 1–4 answered or defaults accepted.
+- [ ] I accept that this document adds `A5` to `SCOPE_v1.md`'s additions table.
+- [ ] I accept the webhooks block as a new section of `config/config.yaml`, validated at startup like every other section.
+- [ ] I accept that the console stays read-only and the "send a test event" control is a printed command.
+
+Approved by: —  Date: —  Conditions: —
+
+## FS-003 (API-key lifecycle: list and allowlist) — awaiting owner
+Status: **Proposed** (entry added 2026-12-04 by the agent; nothing here is accepted).
+- [ ] Open questions 1–4 answered or defaults accepted.
+- [ ] I accept that this document amends `SCOPE_v1.md`.
+- [ ] I accept a nullable additive column on `api_keys` with `NULL` meaning "all models", and no backfill.
+- [ ] I accept that eligibility enforcement lives before health and scoring.
+- [ ] I accept that the console remains read-only and key writes stay at the existing admin endpoints.
+
+Approved by: —  Date: —  Conditions: —
