@@ -657,9 +657,13 @@ def test_stale_keeps_the_reading_it_marks_stale():
     retained_match = re.search(r"var RETAINED = \{(.*?)\};", script, re.DOTALL)
     assert retained_match, "could not parse the RETAINED set"
     retained = set(re.findall(r"([a-z]+):\s*1", retained_match.group(1)))
-    assert retained == {"health", "latency", "errors", "usage", "recent"}, (
-        f"retention moved: {sorted(retained)!r}"
-    )
+    # Tier A adds seven readings, each of which carries its own as-of head, so
+    # each may be carried across a failed poll and marked stale.
+    assert retained == {
+        "health", "latency", "errors", "usage", "recent",
+        "chains", "traces", "pricing", "costs", "cooldowns", "translate",
+        "transform",
+    }, f"retention moved: {sorted(retained)!r}"
     for refused in ("metrics", "daily", "caps"):
         assert refused not in retained, (
             f"{refused!r} must not be retained: its surfaces carry no as-of "

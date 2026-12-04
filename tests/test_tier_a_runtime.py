@@ -147,6 +147,38 @@ def test_a2_admin_requests_endpoint_filters_by_level(build) -> None:
     assert [row["request_id"] for row in payload["items"]] == [f"{tag}-bad"]
     assert payload["items"][0]["level"] == "error"
     assert payload["capacity"] == REQUEST_LOG.capacity
+    assert payload["paused"] is False
+
+
+def test_a2_pause_freezes_the_view_at_a_watermark(build) -> None:
+    tag = "tier-a-pause"
+    with build() as client:
+        # `pause=now` pins what the ring holds right now...
+        first = client.get(
+            f"/admin/requests?q={tag}&pause=now", headers=auth()
+        ).json()
+        _record(REQUEST_LOG, f"{tag}-later", 503)
+        # ...so the same watermark still returns the earlier set. The watermark
+        # is an ISO instant, so it must be sent as a parameter and encoded: a
+        # raw "+00:00" in a query string arrives as a space.
+        again = client.get(
+            "/admin/requests",
+            params={"q": tag, "pause": first["pause"]},
+            headers=auth(),
+        ).json()
+        live = client.get(f"/admin/requests?q={tag}", headers=auth()).json()
+    assert first["paused"] is True
+    assert first["pause"]
+    assert again["count"] == first["count"]
+    assert again["items"] == first["items"]
+    assert live["count"] == first["count"] + 1
+
+
+def test_a2_pause_rejects_a_bad_watermark(build) -> None:
+    with build() as client:
+        response = client.get("/admin/requests?pause=not-a-time", headers=auth())
+    assert response.status_code == 422
+    assert response.json()["detail"]["error"]["type"] == "invalid_since"
 
 
 # --- A3: cost tracking ----------------------------------------------------

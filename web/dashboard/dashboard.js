@@ -54,19 +54,44 @@
     // §3 Region 3: the request list shows the 10 most recent, full width. The
     // server default is 20, so the page asks for the number the spec names
     // rather than inheriting it.
-    recent: "/admin/requests/recent?limit=10"
+    recent: "/admin/requests/recent?limit=10",
+    // Tier A. Every one of these is a read the console renders; A7 is the only
+    // Tier A surface that writes, and it writes nothing but measurements, so it
+    // is fired on demand rather than polled.
+    chains: "/admin/combos",
+    traces: "/admin/requests?limit=50",
+    pricing: "/admin/pricing",
+    costs: "/admin/costs",
+    cooldowns: "/admin/routing/health",
+    translate: "/admin/translate/scenarios",
+    transform: "/admin/transform/policy"
   };
 
   // Sources whose last good payload is kept so a failed cycle can still show
   // the reading it marks STALE. The rest must read current or not at all.
-  var RETAINED = { health: 1, latency: 1, errors: 1, usage: 1, recent: 1 };
+  var RETAINED = {
+    health: 1, latency: 1, errors: 1, usage: 1, recent: 1,
+    // Tier A readings are worth keeping too: a failed poll must mark the last
+    // chain health, the last spend, or the last trace stale rather than blank.
+    chains: 1, traces: 1, pricing: 1, costs: 1,
+    cooldowns: 1, translate: 1, transform: 1
+  };
 
   var VIEWS = [
     { id: "overview", group: "Console", title: "Overview", sub: "Verdict and totals", icon: "pulse" },
     { id: "routing",  group: "Console", title: "Routing",  sub: "Deployment table",   icon: "route" },
     { id: "latency",  group: "Console", title: "Latency",  sub: "Sorted by average",  icon: "clock" },
     { id: "errors",   group: "Observe", title: "Errors",   sub: "Classified failures", icon: "alert" },
-    { id: "tokens",   group: "Observe", title: "Tokens",   sub: "Usage by model",     icon: "coins" }
+    { id: "tokens",   group: "Observe", title: "Tokens",   sub: "Usage by model",     icon: "coins" },
+    // Tier A. Each view is one operator question the pre-Tier-A console could
+    // not answer: why this route, what it cost, why it was excluded, and what a
+    // translation or a compression pass would do before it is switched on.
+    { id: "chains",    group: "Tier A", title: "Chains",    sub: "Combo cascade",      icon: "route" },
+    { id: "traces",    group: "Tier A", title: "Traces",    sub: "Per-request routing", icon: "search" },
+    { id: "spend",     group: "Tier A", title: "Spend",     sub: "Price and cost",      icon: "coins" },
+    { id: "cooldowns", group: "Tier A", title: "Cooldowns", sub: "Exclusion reasons",   icon: "shield" },
+    { id: "protocol",  group: "Tier A", title: "Protocol",  sub: "Translation score",   icon: "pulse" },
+    { id: "compare",   group: "Tier A", title: "Compare",   sub: "Parallel branches",   icon: "alert" }
   ];
 
   var COLUMNS = [
@@ -312,6 +337,13 @@
     keyRejected: false,
     updatedAt: null,
     filter: "",
+    // A2 trace controls. Held in state so a poll, a view switch or a rebuild
+    // re-asks the same question instead of silently resetting the operator's
+    // filters. The pause watermark is the server's own instant, echoed back.
+    traceLevel: "all",
+    traceSince: "",
+    traceQuery: "",
+    tracePause: "",
     // D-07 draw-time filter. Persisted per operator, and never allowed to gate
     // polling: a hidden route that fails must still move the counts.
     mapFilter: "all",
@@ -504,7 +536,7 @@
     search.appendChild(input);
     railEl.appendChild(search);
 
-    var groups = ["Console", "Observe"];
+    var groups = ["Console", "Observe", "Tier A"];
     for (var g = 0; g < groups.length; g++) {
       var gname = groups[g];
       var wrap = el("div", "nav-group");
@@ -716,6 +748,12 @@
     else if (state.view === "routing") { renderRoutes(); }
     else if (state.view === "latency") { renderLatency(); }
     else if (state.view === "errors") { renderErrors(); }
+    else if (state.view === "chains") { renderChains(); }
+    else if (state.view === "traces") { renderTraces(); }
+    else if (state.view === "spend") { renderSpend(); }
+    else if (state.view === "cooldowns") { renderCooldowns(); }
+    else if (state.view === "protocol") { renderProtocol(); }
+    else if (state.view === "compare") { renderCompare(); }
     else { renderTokens(); }
 
     stageEl.appendChild(buildFoot());
@@ -2260,6 +2298,587 @@
 
   function renderErrors() { stageEl.appendChild(buildErrorsPanel()); }
   function renderTokens() { stageEl.appendChild(buildTokensPanel()); }
+
+  /* ==================== Tier A ====================
+     Six answers the pre-Tier-A console could not give. Each view states what
+     the numbers are in its own subtitle, and each keeps the two rules the rest
+     of the console already follows: unknown is never rendered as zero, and a
+     reading that did not arrive is marked stale rather than blanked. */
+
+  // A payload of `{count, items}` is the shape every Tier A list endpoint uses.
+  // toRecords only reads a keyed object, so it would report these as empty.
+  function itemsOf(payload) {
+    if (!payload) { return []; }
+    if (Array.isArray(payload.items)) { return payload.items.filter(isObj); }
+    return toRecords(payload);
+  }
+
+  // Timestamps on these panels are instants, not ages: an operator reading a
+  // trace wants when it happened, and the panel head already says how old the
+  // whole reading is.
+  function when(iso) { return shortTime(iso); }
+
+  function tierHead(panel, title, sub, name) {
+    var head = el("div", "panel-head");
+    var left = el("div");
+    left.appendChild(el("h2", "panel-title", title));
+    left.appendChild(el("div", "panel-sub", sub));
+    head.appendChild(left);
+    // A panel that renders no reading has no freshness to declare: a head that
+    // said "fresh" over a command snippet would be a claim about nothing.
+    if (name) { freshHead(panel, head, name); }
+    panel.appendChild(head);
+  }
+
+  function tierEmpty(panel, title, sub) {
+    var e = el("div", "empty");
+    e.appendChild(el("b", null, title));
+    e.appendChild(el("div", "empty-sub", sub));
+    panel.appendChild(e);
+  }
+
+  // A one-word state that is also readable as text: colour is never the only
+  // signal, which is what the a11y census pins elsewhere in this file.
+  function hopWord(hop) {
+    if (hop.observed !== true) { return "unobserved"; }
+    if (hop.available === false) { return "cooling down"; }
+    if (hop.healthy === false) { return "unavailable"; }
+    return "healthy";
+  }
+
+  /* ---------- A1 Chains ---------- */
+  function renderChains() { stageEl.appendChild(buildChainsPanel()); }
+
+  function buildChainsPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Fallback chains",
+      "Each chain in file order. A hop that routing would skip says why.",
+      "chains"
+    );
+    var combos = itemsOf(readDisplay("chains"));
+    if (!combos.length) {
+      tierEmpty(panel, "No chains configured",
+        "Add a YAML file under config/combos/ naming deployments from config.yaml.");
+      return panel;
+    }
+    var t = el("table", "data"), thead = el("thead"), htr = el("tr");
+    htr.appendChild(el("th", null, "Chain"));
+    htr.appendChild(el("th", null, "Hops, in order"));
+    htr.appendChild(el("th", null, "Strategy"));
+    htr.appendChild(el("th", "num", "Attempts"));
+    thead.appendChild(htr);
+    t.appendChild(thead);
+
+    var tbody = el("tbody");
+    for (var i = 0; i < combos.length; i++) {
+      var c = combos[i], tr = el("tr");
+      tr.appendChild(el("td", null, pick(c, ["name"]) || DASH));
+
+      var hopCell = el("td");
+      var list = el("ol", "hop-list");
+      var hops = Array.isArray(c.hops) ? c.hops : [];
+      for (var h = 0; h < hops.length; h++) {
+        var hop = hops[h];
+        var li = el("li", "hop");
+        li.appendChild(el("span", "hop-name", pick(hop, ["deployment"]) || DASH));
+        li.appendChild(el("span", "hop-state", hopWord(hop)));
+        if (hop.last_failure) {
+          li.appendChild(el("span", "hop-since", "last failed " + when(hop.last_failure)));
+        }
+        list.appendChild(li);
+      }
+      if (!hops.length) { list.appendChild(el("li", "hop", DASH)); }
+      hopCell.appendChild(list);
+      tr.appendChild(hopCell);
+
+      tr.appendChild(el("td", null, pick(c, ["strategy"]) || DASH));
+      tr.appendChild(el("td", "num", fmt(pick(c, ["max_attempts"]))));
+      tbody.appendChild(tr);
+    }
+    t.appendChild(tbody);
+    panel.appendChild(t);
+    return panel;
+  }
+
+  /* ---------- A2 Traces ---------- */
+  function renderTraces() { stageEl.appendChild(buildTracesPanel()); }
+
+  // The controls are the ones the deep pass named: level, since, q, pause. They
+  // are query parameters over one ring buffer, so pausing is a watermark the
+  // console carries rather than a server-side flag.
+  function tracePath() {
+    var parts = ["limit=50"];
+    if (state.traceLevel && state.traceLevel !== "all") {
+      parts.push("level=" + encodeURIComponent(state.traceLevel));
+    }
+    if (state.traceSince) { parts.push("since=" + encodeURIComponent(state.traceSince)); }
+    if (state.traceQuery) { parts.push("q=" + encodeURIComponent(state.traceQuery)); }
+    if (state.tracePause) { parts.push("pause=" + encodeURIComponent(state.tracePause)); }
+    return "/admin/requests?" + parts.join("&");
+  }
+
+  function traceControl(parent, labelText, control) {
+    var wrap = el("label", "ctl");
+    wrap.appendChild(el("span", "ctl-label", labelText));
+    wrap.appendChild(control);
+    parent.appendChild(wrap);
+    return control;
+  }
+
+  function traceSelect(options, value, onChange) {
+    var s = document.createElement("select");
+    s.className = "ctl-input";
+    for (var i = 0; i < options.length; i++) {
+      var o = document.createElement("option");
+      o.value = options[i][0];
+      o.textContent = options[i][1];
+      s.appendChild(o);
+    }
+    s.value = value;
+    s.addEventListener("change", function () { onChange(s.value); });
+    return s;
+  }
+
+  function buildTracesPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Request traces",
+      "Why each request went where it went. No prompt or completion is stored.",
+      "traces"
+    );
+
+    var controls = el("div", "trace-controls");
+    controls.setAttribute("role", "group");
+    controls.setAttribute("aria-label", "Trace filters");
+
+    traceControl(controls, "Level",
+      traceSelect([["all", "All"], ["info", "Info"], ["warn", "Warn and above"],
+        ["error", "Error"]], state.traceLevel || "all",
+      function (v) { state.traceLevel = v; tracesReload(); }));
+
+    traceControl(controls, "Since",
+      traceSelect([["", "All held"], ["1h", "Last hour"], ["24h", "Last 24 hours"],
+        ["7d", "Last 7 days"]], state.traceSince || "",
+      function (v) { state.traceSince = v; tracesReload(); }));
+
+    var q = document.createElement("input");
+    q.type = "search";
+    q.className = "ctl-input";
+    q.value = state.traceQuery || "";
+    q.placeholder = "deployment, model or request id";
+    q.addEventListener("change", function () {
+      state.traceQuery = q.value.trim();
+      tracesReload();
+    });
+    traceControl(controls, "Find", q);
+
+    var paused = !!state.tracePause;
+    var pauseBtn = el("button", "btn quiet" + (paused ? " is-stop" : ""),
+      paused ? "Resume live" : "Pause live");
+    pauseBtn.type = "button";
+    pauseBtn.setAttribute("aria-pressed", paused ? "true" : "false");
+    pauseBtn.addEventListener("click", function () {
+      if (state.tracePause) {
+        state.tracePause = "";
+      } else {
+        // Pin the newest entry the server holds, so the list stops moving
+        // while the operator reads it.
+        var payload = readDisplay("traces");
+        state.tracePause = (payload && payload.pause) || "now";
+      }
+      tracesReload();
+    });
+    controls.appendChild(pauseBtn);
+    panel.appendChild(controls);
+
+    var payload = readDisplay("traces");
+    var rows = itemsOf(payload);
+    if (!rows.length) {
+      tierEmpty(panel, "No traces",
+        "A trace appears after the first request settles. Level and filters apply.");
+      return panel;
+    }
+
+    var t = el("table", "data"), thead = el("thead"), htr = el("tr");
+    var cols = ["Time", "Level", "Deployment", "Status", "Attempts", "Latency"];
+    for (var ci = 0; ci < cols.length; ci++) {
+      htr.appendChild(el("th", ci === cols.length - 1 ? "num" : null, cols[ci]));
+    }
+    thead.appendChild(htr);
+    t.appendChild(thead);
+
+    var tbody = el("tbody");
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i], tr = el("tr");
+      tr.appendChild(el("td", null, pick(r, ["ts"]) ? when(pick(r, ["ts"])) : DASH));
+      tr.appendChild(el("td", null, pick(r, ["level"]) || DASH));
+      tr.appendChild(el("td", null, pick(r, ["deployment", "requested_model"]) || DASH));
+      tr.appendChild(el("td", null, fmt(pick(r, ["status"]))));
+      tr.appendChild(el("td", "num", fmt(pick(r, ["attempts"]))));
+      tr.appendChild(el("td", "num", fmt(pick(r, ["latency_ms"])) + " ms"));
+      tbody.appendChild(tr);
+    }
+    t.appendChild(tbody);
+    panel.appendChild(t);
+
+    if (state.tracePause) {
+      panel.appendChild(el("div", "panel-note",
+        "Paused at " + when(state.tracePause) + ". New requests are still recorded; " +
+        "they are withheld from this list until you resume."));
+    }
+    return panel;
+  }
+
+  function tracesReload() {
+    ENDPOINTS.traces = tracePath();
+    load();
+  }
+
+  /* ---------- A3 Spend ---------- */
+  function renderSpend() {
+    stageEl.appendChild(buildPricingPanel());
+    stageEl.appendChild(buildCostsPanel());
+  }
+
+  function priceCell(label, raw) {
+    if (raw === null || raw === undefined) {
+      // An unpriced deployment is not free. The word carries the meaning; the
+      // dash alone would read as zero at a glance.
+      return el("td", "num", "unknown");
+    }
+    return el("td", "num", label);
+  }
+
+  function buildPricingPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Price table",
+      "Per million tokens, from config.yaml. An unpriced deployment says unknown, never 0.",
+      "pricing"
+    );
+    var rows = itemsOf(readDisplay("pricing"));
+    if (!rows.length) {
+      tierEmpty(panel, "No price table",
+        "Prices are read from each deployment in config.yaml at startup.");
+      return panel;
+    }
+    var t = el("table", "data"), thead = el("thead"), htr = el("tr");
+    ["Deployment", "Input", "Output", "Priced"].forEach(function (h, i) {
+      htr.appendChild(el("th", i > 0 && i < 3 ? "num" : null, h));
+    });
+    thead.appendChild(htr);
+    t.appendChild(thead);
+
+    var tbody = el("tbody");
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i], tr = el("tr");
+      tr.appendChild(el("td", null, pick(r, ["deployment"]) || DASH));
+      tr.appendChild(priceCell("$" + pick(r, ["input_per_million_tokens"]),
+        pick(r, ["input_per_million_tokens"])));
+      tr.appendChild(priceCell("$" + pick(r, ["output_per_million_tokens"]),
+        pick(r, ["output_per_million_tokens"])));
+      tr.appendChild(el("td", null, r.priced === true ? "yes" : "no"));
+      tbody.appendChild(tr);
+    }
+    t.appendChild(tbody);
+    panel.appendChild(t);
+    return panel;
+  }
+
+  function buildCostsPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Observed spend",
+      "Over the most recent settled requests the ledger holds, not a claimed total.",
+      "costs"
+    );
+    var payload = readDisplay("costs");
+    var rows = itemsOf(payload);
+    var window = payload && payload.window ? payload.window : null;
+    if (window && window.basis) {
+      panel.appendChild(el("div", "panel-sub", window.basis + " — " +
+        fmt(window.rows_read) + " read."));
+    }
+    if (!rows.length) {
+      tierEmpty(panel, "No settled requests",
+        "Cost appears once a request has settled with a recorded price.");
+      return panel;
+    }
+    var t = el("table", "data"), thead = el("thead"), htr = el("tr");
+    ["Deployment", "Requests", "Tokens", "Cost", "Unknown cost"].forEach(function (h, i) {
+      htr.appendChild(el("th", i > 0 ? "num" : null, h));
+    });
+    thead.appendChild(htr);
+    t.appendChild(thead);
+
+    var tbody = el("tbody");
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i], tr = el("tr");
+      var unknown = num(pick(r, ["unknown_cost_requests"])) || 0;
+      tr.appendChild(el("td", null, pick(r, ["deployment"]) || DASH));
+      tr.appendChild(el("td", "num", fmt(pick(r, ["requests"]))));
+      tr.appendChild(el("td", "num", fmt(pick(r, ["total_tokens"]))));
+      // A bucket with nothing settled and nothing priced has no cost to show.
+      tr.appendChild(el("td", "num",
+        unknown && num(pick(r, ["requests"])) === unknown
+          ? "unknown"
+          : "$" + (pick(r, ["cost_usd"]) || "0")));
+      tr.appendChild(el("td", "num", unknown ? String(unknown) : DASH));
+      tbody.appendChild(tr);
+    }
+    t.appendChild(tbody);
+    panel.appendChild(t);
+    return panel;
+  }
+
+  /* ---------- A4 Cooldowns ---------- */
+  function renderCooldowns() { stageEl.appendChild(buildCooldownsPanel()); }
+
+  function buildCooldownsPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Health and cooldowns",
+      "Why routing excludes a deployment. Unobserved is not healthy.",
+      "cooldowns"
+    );
+    var payload = readDisplay("cooldowns");
+    var rows = itemsOf(payload);
+    var counts = payload && isObj(payload.counts) ? payload.counts : null;
+    if (counts) {
+      var strip = el("div", "count-strip");
+      var order = ["healthy", "half_open", "cooling_down", "unobserved"];
+      for (var c = 0; c < order.length; c++) {
+        var cell = el("div", "count-cell");
+        cell.appendChild(el("div", "count-num", fmt(counts[order[c]])));
+        cell.appendChild(el("div", "count-label", order[c].replace("_", " ")));
+        strip.appendChild(cell);
+      }
+      panel.appendChild(strip);
+    }
+    if (!rows.length) {
+      tierEmpty(panel, "No deployments observed",
+        "A deployment appears here once it is in the catalog.");
+      return panel;
+    }
+    var t = el("table", "data"), thead = el("thead"), htr = el("tr");
+    ["Deployment", "Status", "Failures in a row", "Last failure", "Cooldown left"]
+      .forEach(function (h, i) {
+        htr.appendChild(el("th", i > 1 ? "num" : null, h));
+      });
+    thead.appendChild(htr);
+    t.appendChild(thead);
+
+    var tbody = el("tbody");
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i], tr = el("tr");
+      tr.appendChild(el("td", null, pick(r, ["deployment"]) || DASH));
+      tr.appendChild(el("td", null, (pick(r, ["status"]) || "unobserved").replace("_", " ")));
+      tr.appendChild(el("td", "num", fmt(pick(r, ["consecutive_failures"]))));
+      var cls = pick(r, ["last_failure_class"]);
+      var seen = pick(r, ["last_failure"]);
+      tr.appendChild(el("td", null,
+        seen ? when(seen) + (cls ? " · " + cls : "") : DASH));
+      var left = num(pick(r, ["cooldown_remaining_seconds"]));
+      tr.appendChild(el("td", "num", left === null ? DASH : Math.round(left) + " s"));
+      tbody.appendChild(tr);
+    }
+    t.appendChild(tbody);
+    panel.appendChild(t);
+    return panel;
+  }
+
+  /* ---------- A5 / A6 Protocol ---------- */
+  function renderProtocol() {
+    stageEl.appendChild(buildTranslatePanel());
+    stageEl.appendChild(buildTransformPanel());
+  }
+
+  function buildTranslatePanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Protocol compatibility",
+      "A fixed scenario set, parsed and projected to an upstream body. Nothing was sent.",
+      "translate"
+    );
+    var payload = readDisplay("translate");
+    var rows = itemsOf(payload);
+    var pct = payload ? num(payload.compatibility_percent) : null;
+    if (pct !== null) {
+      var score = el("div", "score");
+      score.appendChild(el("span", "score-num", pct + "%"));
+      score.appendChild(el("span", "score-label",
+        fmt(payload.total) + " scenarios, " + fmt(payload.failed) + " failing"));
+      panel.appendChild(score);
+    }
+    if (!rows.length) {
+      tierEmpty(panel, "No scenarios ran", "The conformance set is fixed and built in.");
+      return panel;
+    }
+    var t = el("table", "data"), thead = el("thead"), htr = el("tr");
+    ["Scenario", "Protocol", "Result", "Messages"].forEach(function (h, i) {
+      htr.appendChild(el("th", i === 3 ? "num" : null, h));
+    });
+    thead.appendChild(htr);
+    t.appendChild(thead);
+
+    var tbody = el("tbody");
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i], tr = el("tr");
+      tr.appendChild(el("td", null, pick(r, ["name"]) || DASH));
+      tr.appendChild(el("td", null, pick(r, ["protocol"]) || DASH));
+      tr.appendChild(el("td", null, r.passed === true ? "pass" : "fail"));
+      tr.appendChild(el("td", "num", fmt(pick(r, ["upstream_messages"]))));
+      tbody.appendChild(tr);
+    }
+    t.appendChild(tbody);
+    panel.appendChild(t);
+    return panel;
+  }
+
+  function buildTransformPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Compression policy",
+      "Read from the live policy. Nothing here switches it on.",
+      "transform"
+    );
+    var payload = readDisplay("transform");
+    var policy = payload && isObj(payload.policy) ? payload.policy : null;
+    if (!policy) {
+      tierEmpty(panel, "No policy reported", "The transform policy could not be read.");
+      return panel;
+    }
+    var dl = el("dl", "facts");
+    var facts = [
+      ["Enabled", policy.enabled === true ? "yes" : "no"],
+      ["Strategy", policy.strategy || DASH],
+      ["Version", policy.version || DASH],
+      ["Max ratio", policy.max_ratio === undefined ? DASH : String(policy.max_ratio)]
+    ];
+    for (var i = 0; i < facts.length; i++) {
+      dl.appendChild(el("dt", null, facts[i][0]));
+      dl.appendChild(el("dd", null, facts[i][1]));
+    }
+    panel.appendChild(dl);
+    panel.appendChild(el("div", "panel-note",
+      policy.enabled === true
+        ? "The pipeline runs on live requests."
+        : "The pipeline is bypassed for every request. A preview reports what it " +
+          "would do without applying it."));
+    return panel;
+  }
+
+  /* ---------- A7 Compare ----------
+     The console is read-only, and a pinned test says so: no request with a
+     mutating method ever leaves this page. A parallel compare needs one, so
+     the console's job here is to name the branches and hand the operator the
+     exact command, not to fire it. The run itself belongs in a terminal, where
+     a benchmark's result is a file worth keeping. */
+  function renderCompare() { stageEl.appendChild(buildComparePanel()); }
+
+  function buildComparePanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Parallel compare",
+      "One prompt to several deployments at once, measured side by side. " +
+      "Selection, capability and health filtering are bypassed deliberately.",
+      null
+    );
+    if (state.failed.health) {
+      panel.appendChild(el("div", "panel-note",
+        "The catalog did not answer this cycle, so the branch list is withheld " +
+        "rather than guessed."));
+      return panel;
+    }
+
+    var names = [];
+    var deps = deployments();
+    for (var i = 0; i < deps.length && names.length < 8; i++) {
+      var n = pick(deps[i], ["route", "name", "model", "deployment"]);
+      if (n && names.indexOf(n) === -1) { names.push(n); }
+    }
+    if (!names.length) {
+      tierEmpty(panel, "No deployments to compare",
+        "The catalog must answer before branches can be named.");
+      return panel;
+    }
+
+    var form = el("div", "compare-form");
+    var chooser = el("fieldset", "compare-branches");
+    chooser.appendChild(el("legend", null, "Branches"));
+    var picked = names.slice(0, 2);
+    for (var b = 0; b < names.length; b++) {
+      var lab = el("label", "check");
+      var box = document.createElement("input");
+      box.type = "checkbox";
+      box.className = "check-input";
+      box.value = names[b];
+      box.checked = b < 2;
+      box.addEventListener("change", function () { refreshCommand(); });
+      lab.appendChild(box);
+      lab.appendChild(el("span", null, names[b]));
+      chooser.appendChild(lab);
+    }
+    form.appendChild(chooser);
+
+    var promptLabel = el("label", "ctl");
+    promptLabel.appendChild(el("span", "ctl-label", "Prompt"));
+    var prompt = document.createElement("input");
+    prompt.type = "text";
+    prompt.className = "ctl-input";
+    prompt.value = "Reply with the single word: ready.";
+    prompt.addEventListener("change", function () { refreshCommand(); });
+    promptLabel.appendChild(prompt);
+    form.appendChild(promptLabel);
+
+    var out = el("div", "compare-out");
+    var copySlot = el("div", "qs-copy-row");
+
+    function chosenNow() {
+      var chosen = [];
+      var boxes = chooser.querySelectorAll("input[type=checkbox]");
+      for (var k = 0; k < boxes.length; k++) {
+        if (boxes[k].checked) { chosen.push(boxes[k].value); }
+      }
+      return chosen;
+    }
+
+    function commandText() {
+      var chosen = chosenNow();
+      var body = JSON.stringify({
+        deployments: chosen.length ? chosen : picked,
+        prompt: prompt.value,
+        max_tokens: 64
+      }, null, 2);
+      // The console must never embed or name a credential, so the header is a
+      // shell variable the operator exports themselves.
+      return "curl -s " + (window.location.origin) + "/admin/chaos \\\n" +
+        '  -H "Authorization: Bearer $ADMIN_KEY" \\\n' +
+        '  -H "Content-Type: application/json" \\\n' +
+        "  -d " + JSON.stringify(body);
+    }
+
+    var pre = el("pre", "cmd");
+    form.appendChild(pre);
+    form.appendChild(copySlot);
+
+    function refreshCommand() {
+      var text = commandText();
+      clear(pre);
+      pre.appendChild(document.createTextNode(text));
+      clear(copySlot);
+      copySlot.appendChild(copyButton(text, "Copy command"));
+    }
+    refreshCommand();
+
+    panel.appendChild(form);
+    panel.appendChild(el("div", "panel-note",
+      "This console never sends the request. Each branch answers with its own " +
+      "status, latency, token count, cost and failure class."));
+    panel.appendChild(out);
+    return panel;
+  }
 
   function buildErrorsPanel() {
     var panel = el("section", "panel");

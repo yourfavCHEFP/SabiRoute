@@ -215,13 +215,13 @@ body::before {
     var(--violet) 58%,
     var(--amber) 82%,
     var(--bad) 100%);
-  background-size: 220% 100%;
-  animation: edge-drift 26s linear infinite;
+  /* The gradient used to drift along the bar on a 26s infinite loop. A
+     continuously moving element at the very top of the page demands attention
+     it has not earned and encodes nothing: it is the shape of motion, not
+     motion that means something. The strip stays as a static, readable rule.
+     The colours carry no state either, so nothing is lost by holding still. */
+  background-size: 100% 100%;
   opacity: 0.9;
-}
-@keyframes edge-drift {
-  from { background-position: 0% 0; }
-  to   { background-position: 220% 0; }
 }
 
 /* RR-8/RR-9 hidden tab: a background tab does no animation work. The JS also
@@ -233,12 +233,10 @@ html.is-hidden *::after {
   animation-play-state: paused !important;
 }
 
-/* RR-8 ambient layer 2: faster (9s) and fainter, non-directional, encodes
-   nothing. The "amb-fast" prefix keeps it separable from the causal layer
-   (pulse-travel / spoke-glow) so QA can prove stopping traffic stops the
-   causal motion while the atmosphere continues. */
+/* RR-8 ambient layer 2: fainter, non-directional, encodes nothing. With the
+   drift gone it is now simply a second, dimmer static rule, kept because the
+   markup and the motion audit both refer to it by name. */
 .edge-glow.amb-fast {
-  animation-duration: 9s;
   opacity: 0.35;
 }
 
@@ -824,6 +822,109 @@ td.unknown { color: var(--text-3); }
 .empty b { color: var(--text-2); font-weight: 560; }
 .empty-sub { margin-top: 5px; font-size: 11px; }
 
+/* ---------- Tier A: chains, traces, spend, cooldowns, protocol, compare ----------
+   Same vocabulary as the rest of the console: tokens for colour, the shared
+   focus ring, and no motion of its own. Nothing here animates, so nothing here
+   needs a reduced-motion exception. */
+.panel-note {
+  padding: 12px 18px 14px;
+  font-size: 11px;
+  color: var(--text-3);
+  border-top: 1px solid var(--rule);
+}
+
+.hop-list { margin: 0; padding-left: 18px; font-size: 11.5px; }
+.hop { margin: 1px 0; }
+.hop-name { color: var(--text-2); font-family: var(--font-data); }
+.hop-state { margin-left: 8px; color: var(--text-3); }
+.hop-state:first-of-type { margin-left: 8px; }
+.hop-since { margin-left: 8px; color: var(--text-3); font-size: 10.5px; }
+
+.trace-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: flex-end;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--rule);
+}
+.ctl { display: inline-flex; flex-direction: column; gap: 3px; }
+.ctl-label {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.ctl-input {
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 4px 7px;
+  min-width: 8rem;
+}
+.ctl-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+.count-strip {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--rule);
+}
+.count-cell {
+  min-width: 92px;
+  padding: 8px 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+.count-num { font-family: var(--font-data); font-size: 17px; color: var(--text); }
+.count-label { font-size: 10px; letter-spacing: 0.04em; color: var(--text-3); }
+
+.score {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--rule);
+}
+.score-num { font-family: var(--font-data); font-size: 24px; color: var(--text); }
+.score-label { font-size: 11px; color: var(--text-3); }
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 14px 18px;
+  font-size: 11.5px;
+}
+.facts dt { color: var(--text-3); }
+.facts dd { margin: 0; color: var(--text); font-family: var(--font-data); }
+
+.compare-form { padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; }
+.compare-branches {
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.compare-branches legend {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  padding: 0 4px;
+}
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; }
+.check-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.compare-out { border-top: 1px solid var(--rule); }
+
 .stage-foot {
   margin-top: 22px;
   padding-top: 14px;
@@ -1248,6 +1349,10 @@ td.unknown { color: var(--text-3); }
      instantly. */
   .hub-halo, .hub-echo { animation: none; opacity: 0; }
   .pulse-ghost, .stat-flash, .p95-ring, .ub-hi, .pl-dash { display: none; }
+  /* The pipeline strip's ambient flood and its two accents are decoration;
+     the static connector line still reads the path, so only motion goes. */
+  .pl-link::after, .pl-node.hot::after { animation: none; opacity: 0; }
+  .pl-node .pl-dot { animation: none; opacity: 0.75; box-shadow: none; }
 }
 /* STAGE-5 §8 A-A9. Under reduced-transparency and more-contrast the composite
    fills go SOLID and contrast rises, but no hue channel disappears: each
@@ -1477,6 +1582,78 @@ td.unknown { color: var(--text-3); }
   position: absolute; top: -1.5px; left: 0;
   width: 4px; height: 4px; border-radius: 50%;
   background: var(--lime); opacity: 0; pointer-events: none;
+}
+
+/* Ambient flow. The one-shot dash above stays the causal signal (a completion
+   that actually happened since the last poll). On a static or seeded feed it
+   never fires, so the strip read as frozen. This is the declared atmosphere
+   layer under it: one lit segment per connector, always travelling, so the
+   path reads as connected even with no traffic. Transform-only, inside the
+   link box, staggered per connector so the six stages do not pulse in unison. */
+.pl-link::after {
+  content: ""; position: absolute; top: -0.5px; left: 0;
+  width: 26%; height: 2px; border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--lime), transparent);
+  opacity: 0.42;
+  will-change: transform;
+  animation: plFlood 7.2s var(--ease, ease-in-out) infinite;
+  animation-delay: var(--pl-delay, 0s);
+}
+/* Stagger: the strip's children alternate node/link, so the five connectors
+   are children 2, 4, 6, 8, 10. Delays climb by 0.55s left to right, which
+   reads as one request walking the path rather than five blinking in phase. */
+.pl-link:nth-child(2) { --pl-delay: 0s; }
+.pl-link:nth-child(4) { --pl-delay: 0.55s; }
+.pl-link:nth-child(6) { --pl-delay: 1.1s; }
+.pl-link:nth-child(8) { --pl-delay: 1.65s; }
+.pl-link:nth-child(10) { --pl-delay: 2.2s; }
+
+.pl-node.hot {
+  position: relative;
+}
+/* SabiRoute is the decision point, so it is the one stage that breathes.
+   4.6s is slow on purpose: this is a pulse, not a throb. */
+.pl-node.hot::after {
+  content: ""; position: absolute; inset: -6px -8px;
+  border-radius: 8px;
+  /* A saturated radial wash reading as a halo is decoration, not information:
+     the node already says it is hot with its own colour and label. What is
+     wanted here is lift, so the surface itself is what is tinted, drawn from
+     the neutral panel rather than from the accent. */
+  background: radial-gradient(closest-side, var(--panel-2), transparent 72%);
+  opacity: 0.55;
+  pointer-events: none;
+  animation: plBreath 4.6s ease-in-out infinite;
+}
+/* The client dot ticks, one slow beat, so the strip starts where traffic does. */
+.pl-node .pl-dot { animation: plTick 3.4s ease-in-out infinite; }
+
+@keyframes plFlood {
+  0% { transform: translateX(-110%); opacity: 0; }
+  10% { opacity: 0.42; }
+  78% { opacity: 0.32; }
+  100% { transform: translateX(385%); opacity: 0; }
+}
+@keyframes plBreath {
+  0%, 100% { opacity: 0.07; }
+  50% { opacity: 0.18; }
+}
+@keyframes plTick {
+  /* No chromatic halo. A zero-offset accent glow reads as a lens flare rather
+     than an elevation, so the beat is carried by opacity alone. */
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+/* Freeze the strip for a reader who asked for less motion. The strip still
+   reads: the nodes and connectors keep their colour and their labels, so the
+   path is legible without anything travelling along it. The flood link is a
+   moving gradient that carries no meaning on its own, so it is removed rather
+   than held at a frame. */
+@media (prefers-reduced-motion: reduce) {
+  .pl-link::after { animation: none; opacity: 0; }
+  .pl-node.hot::after { animation: none; }
+  .pl-node .pl-dot { animation: none; }
 }
 
 /* ---------- lifecycle controls (spec 5) ---------- */

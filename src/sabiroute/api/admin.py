@@ -411,6 +411,23 @@ def _parse_since(raw: str | None) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
+def _parse_pause(raw: str | None, *, newest: datetime | None) -> datetime | None:
+    """Resolve the pause watermark. ``now`` pins the newest entry the server holds.
+
+    The HTTP layer is stateless, so a pause cannot be a server-side flag. It is
+    an upper bound the client carries instead: the console sends the watermark
+    it was given and gets the same list back while requests keep arriving
+    behind it. ``now`` exists so the console does not have to invent a clock it
+    does not share with the server.
+    """
+    text = (raw or "").strip()
+    if not text:
+        return None
+    if text.lower() == "now":
+        return newest
+    return _parse_since(text)
+
+
 @router.get("/requests")
 async def request_trace(
     request: Request,
@@ -418,20 +435,28 @@ async def request_trace(
     level: str = Query(default="all", pattern="^(all|info|warn|error)$"),
     since: str | None = Query(default=None, max_length=64),
     q: str | None = Query(default=None, max_length=200),
+    pause: str | None = Query(default=None, max_length=64),
     limit: int = Query(default=50, ge=1, le=200),
 ) -> dict[str, Any]:
     """A2: newest-first routing traces with the explanation, never the content.
 
     Process-local: a restart empties it, exactly like ``/requests/recent``.
-    ``level=warn`` means warn *and above*.
+    ``level=warn`` means warn *and above*. ``pause`` freezes the view at a
+    watermark so a live tail the operator is reading does not shift under them.
     """
     floor = _parse_since(since)
-    entries = REQUEST_LOG.query(level=level, since=floor, q=q, limit=limit)
+    newest = max((entry["ts"] for entry in REQUEST_LOG.snapshot()), default=None)
+    ceiling = _parse_pause(pause, newest=newest)
+    entries = REQUEST_LOG.query(
+        level=level, since=floor, until=ceiling, q=q, limit=limit
+    )
     declare_freshness(response, RECENT_MAX_AGE_SECONDS)
     return {
         "level": level,
         "since": floor.isoformat() if floor is not None else None,
         "q": q,
+        "pause": ceiling.isoformat() if ceiling is not None else None,
+        "paused": ceiling is not None,
         "limit": limit,
         "capacity": REQUEST_LOG.capacity,
         "count": len(entries),
@@ -442,6 +467,10 @@ async def request_trace(
             "candidates": "Deployments the policy named, in order.",
             "capability_excluded": "Deployment -> why capability filtering removed it.",
             "content": "None is stored. This is a routing trace, not a transcript.",
+            "pause": (
+                "A watermark: entries after it are withheld so a paused view "
+                "does not shift. `pause=now` pins the newest entry the ring holds."
+            ),
         },
     }
 
