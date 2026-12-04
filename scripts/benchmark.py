@@ -133,9 +133,13 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--strategy",
-        choices=("priority", "measured", "both"),
-        default="both",
-        help="routing strategy to benchmark (default: both)",
+        choices=("priority", "measured", "latency", "cost", "all", "both"),
+        default="all",
+        help=(
+            "routing strategy to benchmark: priority, measured, latency, cost, "
+            "or all four (default: all; 'both' is the old name for the "
+            "priority+measured pair)"
+        ),
     )
     parser.add_argument(
         "--measured",
@@ -910,8 +914,8 @@ def main(argv: list[str] | None = None) -> int:
                 configured, args.requests, warmup, args.seed
             )
         strategies = (
-            ["priority", "measured"]
-            if args.strategy == "both"
+            ["priority", "measured", "latency", "cost"]
+            if args.strategy in {"all", "both"}
             else [args.strategy]
         )
         results = [

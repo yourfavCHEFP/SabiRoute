@@ -74,7 +74,26 @@ TARGET_ALIASES = (
     "sabiroute-cohere",
     "sabiroute-pollinations",
 )
-CAPABILITIES = ("streaming", "json", "tool_use")
+CAPABILITIES = ("streaming", "json", "tool_use", "long_context", "vision")
+
+# Vision is probed only where the configured model is actually multimodal.
+# Everything else records NOT_APPLICABLE rather than a false negative: sending
+# an image to a text-only model and reading the rejection as "no vision" would
+# measure the probe, not the deployment.
+VISION_CANDIDATES: dict[str, str] = {
+    "sabiroute-openrouter": "gemini-3.8-flash is a multimodal model family",
+}
+
+# Long context is tested by recall at depth, not by acceptance: only a provider
+# that echoes a needle buried mid-prompt has actually used the context. A
+# provider that accepts the prompt and cannot recall the needle is UNSUPPORTED
+# at this threshold; one that rejects it carries its own error text and its own
+# stated limit. The threshold travels in every cell so the claim is never
+# "long context" in the abstract.
+LONG_CONTEXT_TARGET_TOKENS = 12_000
+LONG_CONTEXT_CHARS_PER_TOKEN = 4
+NEEDLE = "PELICAN-7741"
+
 
 # A reasoning model can spend the entire output budget on its reasoning trace
 # and return empty ``content`` with ``finish_reason == "length"``. Start with
@@ -83,7 +102,8 @@ CAPABILITIES = ("streaming", "json", "tool_use")
 MAX_TOKENS = 64
 ESCALATED_MAX_TOKENS = 512
 CALL_TIMEOUT = 25
-CONCURRENCY = 6
+CONCURRENCY = int(os.environ.get("PROBE_CONCURRENCY", "2"))
+RETRY_PAUSE = float(os.environ.get("PROBE_RETRY_PAUSE", "15"))
 ERROR_PREVIEW_CHARS = 120
 
 CHAT_PROMPT = "Reply with the single word OK."
@@ -359,15 +379,19 @@ def _probe_json(dep: dict[str, Any]) -> dict[str, Any]:
         content = _content_of(response)
         finish = _finish_of(response)
         escalated = False
-        if not content.strip() and finish == "length":
+        ok, mode = _parse_json(content)
+        # A truncated answer is a budget artefact, not a verdict on the
+        # capability: `{"status":` cut at 64 tokens would be read as "cannot do
+        # JSON". Escalate once whenever the budget was the bound.
+        if not ok and finish == "length":
             escalated = True
             requests += 1
             kwargs["max_tokens"] = ESCALATED_MAX_TOKENS
             response = litellm.completion(**kwargs)
             content = _content_of(response)
             finish = _finish_of(response)
+            ok, mode = _parse_json(content)
         elapsed = round((time.perf_counter() - begin) * 1000, 1)
-        ok, mode = _parse_json(content)
         return {
             "outcome": "SUPPORTED" if ok else "UNSUPPORTED",
             "requests": requests,
@@ -425,6 +449,165 @@ def _probe_tool_use(dep: dict[str, Any]) -> dict[str, Any]:
         return _error_cell(exc, max(requests, 1))
 
 
+def _long_context_prompt() -> tuple[str, int]:
+    """Build the haystack and return (prompt, estimated input tokens).
+
+    The needle sits at 60% depth so a provider that only reads the head or the
+    tail cannot pass by accident.
+    """
+    target_chars = LONG_CONTEXT_TARGET_TOKENS * LONG_CONTEXT_CHARS_PER_TOKEN
+    line = (
+        "Filler line for the context test: the quick brown fox jumps over the "
+        "lazy dog while nothing of consequence happens. "
+    )
+    filler: list[str] = []
+    size = 0
+    while size < target_chars:
+        filler.append(line)
+        size += len(line)
+    depth = int(len(filler) * 0.6)
+    body = "".join(filler[:depth])
+    tail = "".join(filler[depth:])
+    prompt = (
+        body
+        + f"\nThe record code is {NEEDLE}.\n"
+        + tail
+        + "\nQuestion: what is the record code stated above? "
+        "Reply with only the code."
+    )
+    return prompt, len(prompt) // LONG_CONTEXT_CHARS_PER_TOKEN
+
+
+def _probe_long_context(dep: dict[str, Any]) -> dict[str, Any]:
+    import litellm
+
+    prompt, estimated = _long_context_prompt()
+    kwargs = _base_kwargs(dep)
+    kwargs["timeout"] = max(CALL_TIMEOUT, 60)
+    kwargs.update(
+        messages=[{"role": "user", "content": prompt}],
+        max_tokens=MAX_TOKENS,
+    )
+    begin = time.perf_counter()
+    requests = 0
+    try:
+        requests += 1
+        response = litellm.completion(**kwargs)
+        content = _content_of(response)
+        finish = _finish_of(response)
+        escalated = False
+        if not content.strip() and finish == "length":
+            escalated = True
+            requests += 1
+            kwargs["max_tokens"] = ESCALATED_MAX_TOKENS
+            response = litellm.completion(**kwargs)
+            content = _content_of(response)
+            finish = _finish_of(response)
+        elapsed = round((time.perf_counter() - begin) * 1000, 1)
+        recalled = NEEDLE in content.upper()
+        return {
+            "outcome": "SUPPORTED" if recalled else "UNSUPPORTED",
+            "requests": requests,
+            "latency_ms": elapsed,
+            "threshold_tokens": LONG_CONTEXT_TARGET_TOKENS,
+            "estimated_input_tokens": estimated,
+            "needle": NEEDLE,
+            "recalled": recalled,
+            "finish_reason": finish,
+            "content_preview": content.strip()[:ERROR_PREVIEW_CHARS],
+            "escalated_budget": escalated,
+        }
+    except Exception as exc:  # noqa: BLE001 - classified and reported
+        cell = _error_cell(exc, max(requests, 1))
+        cell["threshold_tokens"] = LONG_CONTEXT_TARGET_TOKENS
+        cell["estimated_input_tokens"] = estimated
+        return cell
+
+
+def _vision_png() -> str:
+    """Return a base64 32x32 solid-red PNG, built from the standard library."""
+    import base64
+    import struct
+    import zlib
+
+    width = height = 32
+    raw = b"".join(b"\x00" + b"\xff\x00\x00" * width for _ in range(height))
+
+    def chunk(kind: bytes, payload: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(payload))
+            + kind
+            + payload
+            + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
+        )
+
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw, 9))
+        + chunk(b"IEND", b"")
+    )
+    return base64.b64encode(png).decode("ascii")
+
+
+def _probe_vision(dep: dict[str, Any]) -> dict[str, Any]:
+    import litellm
+
+    kwargs = _base_kwargs(dep)
+    kwargs.update(
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "What colour is this image? Reply with one word."},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "data:image/png;base64," + _vision_png()},
+                    },
+                ],
+            }
+        ],
+        max_tokens=MAX_TOKENS,
+    )
+    begin = time.perf_counter()
+    requests = 0
+    try:
+        requests += 1
+        response = litellm.completion(**kwargs)
+        content = _content_of(response)
+        finish = _finish_of(response)
+        escalated = False
+        if not content.strip() and finish == "length":
+            escalated = True
+            requests += 1
+            kwargs["max_tokens"] = ESCALATED_MAX_TOKENS
+            response = litellm.completion(**kwargs)
+            content = _content_of(response)
+            finish = _finish_of(response)
+        elapsed = round((time.perf_counter() - begin) * 1000, 1)
+        answered = "red" in content.lower()
+        return {
+            "outcome": "SUPPORTED" if answered else "UNSUPPORTED",
+            "requests": requests,
+            "latency_ms": elapsed,
+            "image": "32x32 solid red (#FF0000)",
+            "finish_reason": finish,
+            "content_preview": content.strip()[:ERROR_PREVIEW_CHARS],
+            "escalated_budget": escalated,
+        }
+    except Exception as exc:  # noqa: BLE001 - classified and reported
+        return _error_cell(exc, max(requests, 1))
+
+
+PROBES = {
+    "streaming": _probe_streaming,
+    "json": _probe_json,
+    "tool_use": _probe_tool_use,
+    "long_context": _probe_long_context,
+    "vision": _probe_vision,
+}
+
+
 def _probe_alias(dep: dict[str, Any]) -> dict[str, Any]:
     base = {
         "alias": dep["alias"],
@@ -435,24 +618,34 @@ def _probe_alias(dep: dict[str, Any]) -> dict[str, Any]:
     if missing:
         cell = {"outcome": "NO_CREDENTIAL", "requests": 0, "missing_vars": missing}
         return {**base, "capabilities": {cap: dict(cell) for cap in CAPABILITIES}}
+    vision = VISION_CANDIDATES.get(dep["alias"])
     return {
         **base,
         "capabilities": {
-            "streaming": _probe_streaming(dep),
-            "json": _probe_json(dep),
-            "tool_use": _probe_tool_use(dep),
+            cap: (
+                PROBES[cap](dep)
+                if cap != "vision" or vision
+                else {
+                    "outcome": "NOT_APPLICABLE",
+                    "requests": 0,
+                    "detail": "configured model is not declared multimodal",
+                }
+            )
+            for cap in CAPABILITIES
         },
     }
 
 
 def _print_matrix(results: list[dict[str, Any]]) -> None:
-    headers = ("alias", "streaming", "json+structured_output", "tool_use")
+    headers = ("alias", "streaming", "json+structured", "tool_use", "long_context", "vision")
     rows = [
         (
             result["alias"],
             result["capabilities"]["streaming"]["outcome"],
             result["capabilities"]["json"]["outcome"],
             result["capabilities"]["tool_use"]["outcome"],
+            result["capabilities"]["long_context"]["outcome"],
+            result["capabilities"]["vision"]["outcome"],
         )
         for result in results
     ]
@@ -489,6 +682,26 @@ def main() -> int:
     with ThreadPoolExecutor(max_workers=CONCURRENCY) as pool:
         results = list(pool.map(_probe_alias, deps))
 
+    # A dropped socket is not a provider verdict. Free tiers (and Groq in
+    # particular) reset connections under concurrency, so every transport-level
+    # failure gets one sequential retry after a pause. Only what survives the
+    # retry is reported as an error, and a 4xx -- which is the provider actually
+    # answering -- is never retried.
+    by_alias = {dep["alias"]: dep for dep in deps}
+    retried: list[str] = []
+    for result in results:
+        for cap, cell in result["capabilities"].items():
+            outcome = cell.get("outcome", "")
+            if not outcome.startswith("ERROR"):
+                continue
+            if cell.get("status_code") and 400 <= int(cell["status_code"]) < 500:
+                continue
+            time.sleep(RETRY_PAUSE)
+            replacement = PROBES[cap](by_alias[result["alias"]])
+            replacement["retried_after_transport_error"] = outcome
+            result["capabilities"][cap] = replacement
+            retried.append(f"{result['alias']} x {cap}")
+
     matrix = {
         result["alias"]: {
             cap: result["capabilities"][cap]["outcome"] for cap in CAPABILITIES
@@ -511,7 +724,8 @@ def main() -> int:
             {
                 "verdict": "PROBED",
                 "probe": "capabilities",
-                "date": "2026-11-23",
+                "date": "2026-12-03",
+                "long_context_threshold_tokens": LONG_CONTEXT_TARGET_TOKENS,
                 "aliases": [result["alias"] for result in results],
                 "capabilities": list(CAPABILITIES),
                 "cells": [
@@ -521,6 +735,7 @@ def main() -> int:
                 ],
                 "requests_made": requests_made,
                 "escalations": escalations,
+                "transport_retries": retried,
                 "matrix": matrix,
                 "results": results,
             },
