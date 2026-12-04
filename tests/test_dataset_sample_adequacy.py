@@ -187,3 +187,68 @@ def test_export_cannot_bypass_an_unmet_floor() -> None:
             adequacy_policy=ds.SampleAdequacyPolicy(),
         )
     assert "sample_adequacy_unmet" in blocked.value.readiness["blockers"]
+
+
+def _adequacy_from_audit(audit: dict[str, Any], split: dict[str, int]) -> dict:
+    return ds.evaluate_sample_adequacy(audit, split, ds.SampleAdequacyPolicy())
+
+
+def _audit_with(
+    *,
+    outcomes: dict[str, int],
+    categories: dict[str, int],
+    deployments: int = 4,
+) -> dict[str, Any]:
+    """A minimal audit shaped like the real one, carrying only what the gate reads."""
+    return {
+        "success_failure_counts": outcomes,
+        "failure_categories": categories,
+        "deployment_selection_and_eligibility": {
+            f"deployment-{index}": {"selected_attempts": 10}
+            for index in range(deployments)
+        },
+    }
+
+
+_SPLIT = {"training_logical_requests": 200, "evaluation_logical_requests": 60}
+
+
+def test_five_failures_from_one_incident_do_not_satisfy_the_category_span() -> None:
+    """The point of the amendment: a count floor alone can be met by one blip."""
+    audit = _audit_with(
+        outcomes={"success": 295, "failure": 5},
+        categories={"timeout": 5},
+    )
+    adequacy = _adequacy_from_audit(audit, _SPLIT)
+    assert adequacy["checks"]["minority_outcome_attempts"]["passed"] is True
+    assert adequacy["checks"]["minority_failure_categories"]["passed"] is False
+    assert adequacy["adequate"] is False
+    assert adequacy["failed_checks"] == ["minority_failure_categories"]
+
+
+def test_five_failures_across_two_categories_satisfy_the_span() -> None:
+    audit = _audit_with(
+        outcomes={"success": 295, "failure": 5},
+        categories={"timeout": 3, "server": 2},
+    )
+    adequacy = _adequacy_from_audit(audit, _SPLIT)
+    assert adequacy["checks"]["minority_failure_categories"] == {
+        "required": 2,
+        "observed": 2,
+        "passed": True,
+    }
+    assert adequacy["adequate"] is True, adequacy
+
+
+def test_category_span_is_not_applicable_when_the_audit_has_no_taxonomy() -> None:
+    audit = _audit_with(outcomes={"success": 295, "failure": 5}, categories={})
+    adequacy = _adequacy_from_audit(audit, _SPLIT)
+    span = adequacy["checks"]["minority_failure_categories"]
+    assert span["required"] == 0
+    assert span["passed"] is True
+
+
+def test_the_amended_defaults_are_five_and_two() -> None:
+    policy = ds.SampleAdequacyPolicy()
+    assert policy.min_minority_outcome_attempts == 5
+    assert policy.min_minority_failure_categories == 2

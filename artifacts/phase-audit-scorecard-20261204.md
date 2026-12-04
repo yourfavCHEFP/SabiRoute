@@ -44,7 +44,7 @@ Implemented is not Complete.
 | 10 | Complete | Budget and rate-limit admission/rejection; `Retry-After` asserted on 429 only | no real billing period exercised | maintain |
 | 11 | Implemented | Capability matrix for 6 reachable aliases, 72 calls, `artifacts/phase11-capability-matrix-2026-12-03.md`; contract test fails on a false claim | breadth: 8 of 14 aliases stay unknown, so their other capabilities are UNVERIFIED | none to write; completes when Phase 02 breadth lands |
 | 12 | Complete | `deterministic-v1` on measured signals, persisted to Redis, hydrated on restart, live-verified | none | maintain |
-| 13 | In progress | 13.1 committed; 13.2 closed by its exclusion rule; an observation campaign now gives 249 logical requests, schema 1.1, 200 train / 49 eval, 6 deployments, 2 outcomes (PR #41); the adequacy gate is written and tested but **not on trunk** (PR #42) | with the gate applied: evaluation 49/50 and minority-outcome attempts 5/15 fail; `training_authorized` false | merge PR #42, then more served traffic to clear the two failed floors, then authorization (§3) |
+| 13 | In progress | 13.1 committed; 13.2 closed by its exclusion rule; a 1,197-request campaign gives schema 1.1 throughout, 958 train / 239 eval, 6 deployments, 2 outcomes (PR #41); the adequacy gate is on trunk (PR #42) and its minority floor was amended on the owner's instruction to 5 attempts across 2 failure categories (PR #47) | **all six gate checks pass, exit 0, no blockers**; what remains is not engineering - `training_authorized` is false | authorise training (§3 item 6), an owner decision rather than a task |
 | 14 | Implemented | Four strategies over one measured set of 72 calls; all 14 deployments now declare input and output prices, so `cost` ranks instead of reporting `cost_undeclared` (`artifacts/phase14-prices-declared-2026-12-04.md`, merged in PR #39) | first selection still matches for `priority`, `measured` and `latency`: groq is first in order, fastest and 12/12 reliable. `cost` now diverges by construction (200/200 attempts to the free alias, no fallback) | §3 |
 | 15 | Complete (owner-owned) | Browser-verified dashboard, 53 tests, accessibility-tree pass | excluded from this audit by owner instruction | owner |
 | 16 | Complete | Loopback bind, tailnet-only serve, `AllowFunnel` empty, node tagged, ACL narrowed to one source; posture check 5/5 PASS exit 0 run by owner | only permitted peer is offline 129 days | bring a client online when access is actually wanted |
@@ -115,6 +115,14 @@ Recommended: leave it Implemented and honest. It closes the day Phase 02 breadth
    training 238/150, evaluation 59/50, distinct outcomes 2/2, deployments 6/3 all pass;
    **minority-outcome attempts are 5/15**. Ten more genuine failures would clear it, and
    that is served traffic, not a code change.
+
+   **Resolved the same day, on the owner's instruction.** That floor was wrong for a
+   reason 900 requests made visible: it fell to zero new failures, so a count floor is
+   really a floor on how unlucky the providers are that day. It is now 5 attempts **plus**
+   a new requirement that the minority attempts span at least two failure categories -
+   the check the count was standing in for (`artifacts/phase13-adequacy-amendment-2026-12-04.md`,
+   PR #47). Five copies of one incident still fail. On the live dataset all six checks
+   now pass, exit 0, no blockers.
 2. **Outcome capture.** Recording whether a route decision was good needs real served
    traffic and a feedback path. This is roadmap Phase 42 (§5), which is not built and
    depends on 35 → 34 → 33 → 26/23.
@@ -307,7 +315,7 @@ evidence, which this file has already been caught getting wrong once.
 | hosted CI on `7ae6b0a` | **success**, so Phase 19's claim is current rather than a 2026-11-23 run |
 | capability probe, 6 reachable aliases | refreshed, matrix unchanged: streaming and tool_use supported everywhere; `json` 400s on groq, cohere and most others; long context 429 on groq |
 | campaign volume | 1,197 logical requests, 6 deployments, 2 outcomes, 958 train / 239 eval, zero missing snapshots, zero integrity issues |
-| adequacy gate | **BLOCKED on one floor: minority-outcome attempts 5/15.** Four of five pass |
+| adequacy gate | was **BLOCKED on one floor: minority-outcome attempts 5/15**; after the owner-approved amendment of that floor (PR #47) **all six checks pass, exit 0** |
 
 The 900-request sweep is the important negative result: it produced **zero** new failures,
 dropping the observed failure rate from ~1.7% to ~0.4%. Phase 13's last floor therefore
