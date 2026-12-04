@@ -77,14 +77,28 @@ A developer or small team (D-01) points a coding agent at SabiRoute by setting a
 
 ## Milestones
 
-| ID | Milestone | Ideal days (estimate) | Done when |
+| ID | Milestone | Ideal days (estimate) | Status | Done when |
+|---|---|---|---|---|
+| M0 | `GET /v1/models` | 2-3 | Planned | Lists only the virtual models the key may use; no provider secrets or hidden deployments. **Open:** `ApiKeyRecord` carries no model allowlist, so "may use" needs a definition (a new field, or project quota plus capability derivation) before this is a one-day job. |
+| M1 | Anthropic Messages, non-streaming, text and system prompts | 3-5 | Complete | A stub-upstream conformance suite passes; policies identical to chat path |
+| M2 | Anthropic streaming and tool use | 4-6 | Complete | Event ordering, tool ids and argument fragments correct; mid-stream error event |
+| M3 | OpenAI Responses (text, streaming, function tools) | 5-8 | Complete | Conformance suite passes against a stub upstream |
+| M4 | Setup CLI | 2-4 (inside feature 9) | Planned | Dry run prints valid config; write mode backs up and never writes secrets |
+| M5 | Prompt-cache passthrough and OpenTelemetry export | 3-5 | Planned | Cache fields populated; no sensitive attribute in any span |
+
+**Evidence for the completed rows (verified by runtime, 2026-12-04):**
+
+| Milestone | Where | Tests | Commit |
 |---|---|---|---|
-| M0 | `GET /v1/models` | 2-3 | Lists only the virtual models the key may use; no provider secrets or hidden deployments. **Open:** `ApiKeyRecord` carries no model allowlist, so "may use" needs a definition — a new field, or project quota plus capability derivation — before this is a one-day job. |
-| M1 | Anthropic Messages, non-streaming, text and system prompts | 3-5 | A stub-upstream conformance suite passes; policies identical to chat path |
-| M2 | Anthropic streaming and tool use | 4-6 | Event ordering, tool ids and argument fragments correct; mid-stream error event |
-| M3 | OpenAI Responses (text, streaming, function tools) | 5-8 | Conformance suite passes against a stub upstream |
-| M4 | Setup CLI | 2-4 (inside feature 9) | Dry run prints valid config; write mode backs up and never writes secrets |
-| M5 | Prompt-cache passthrough and OpenTelemetry export | 3-5 | Cache fields populated; no sensitive attribute in any span |
+| M1 | `protocols/anthropic_messages.py`, `protocols/projection.py`, `protocols/messages.py` | `tests/test_fs001_messages_route.py` | on `phase15-followups-20261203` |
+| M2 | `protocols/streaming.py` (Anthropic event re-framing) | `tests/test_fs001_messages_route.py` (streaming section) | `3446084` |
+| M3 | `protocols/openai_responses.py`, `protocols/responses.py`, `protocols/responses_streaming.py` | `tests/test_fs001_responses_route.py` (28 tests) | `06fbba8` (text), `623f7af` (tools + streaming) |
+
+Full suite at `623f7af`: 1760 passed, 15 skipped (all environment-gated on
+`SABIROUTE_TEST_REDIS_URL` / `SABIROUTE_TEST_PG_URL`); `ruff check src tests scripts config`
+and `mypy src` (76 files) clean. Both routes are flag-gated and remain off by default, so
+this is implemented-and-tested, not live-verified against a real client: the client
+contract tests in "Acceptance tests" below have not been run.
 
 ## Acceptance tests
 
@@ -113,7 +127,7 @@ Requires the Phase 01 path, Phase 09 keys, Phase 10 budgets and Phase 11 capabil
 |---|---|---|
 | Q1 | Which clients to certify first | Claude Code, then Codex |
 | Q2 | Are tool calls included in the first Anthropic milestone | No: M1 text only, tools in M2 |
-| Q3 | Does the pinned Codex version require the Responses protocol for custom providers | Verify before M3; do not assume. As of the 2026-12-03 discovery the repository holds no evidence either way — no client version, config or test — so this must be settled against current Codex documentation. |
+| Q3 | Does the pinned Codex version require the Responses protocol for custom providers | **Settled 2026-12-04: yes.** Codex's `WireApi` enum has one variant, `Responses`; `wire_api = "chat"` has been a hard parse error since early February 2026 (codex discussion #7782). `/v1/responses` is therefore mandatory for Codex, not optional, which is why M3 is planned alongside M1/M2 rather than deferred. |
 | Q4 | Image or document blocks | Reject with a protocol-native 400 until capability evidence exists |
 
 ## Approval

@@ -163,7 +163,7 @@ def cache_markers(request: InternalRequest) -> list[ContentBlock]:
 #: Chat completions ``finish_reason`` -> Messages ``stop_reason``. Anthropic has a
 #: narrower vocabulary, so an unknown value becomes ``end_turn`` rather than
 #: leaking a provider-specific token through a public protocol.
-_STOP_REASONS = {
+STOP_REASONS = {
     "stop": "end_turn",
     "length": "max_tokens",
     "tool_calls": "tool_use",
@@ -219,7 +219,7 @@ def to_messages_response(
 
     finish_reason = choice.get("finish_reason")
     stop_reason = (
-        _STOP_REASONS.get(finish_reason, "end_turn")
+        STOP_REASONS.get(finish_reason, "end_turn")
         if isinstance(finish_reason, str)
         else "end_turn"
     )

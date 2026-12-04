@@ -4,15 +4,15 @@ The route is registered only when ``SABIROUTE_ANTHROPIC_MESSAGES_ENABLED`` is
 truthy. While the flag is off the endpoint does not exist, so the gateway
 answers 404 exactly as if the protocol were unsupported -- the default.
 
-This route serves text and tool round-trips; streaming is not wired yet. The
-handler parses the Messages body, projects it onto a chat-completions body and
-hands that to ``chat_completions`` *in process*. Authentication, accounting,
-routing, health, fallback and telemetry are therefore the ones
-``/v1/chat/completions`` already uses: this is a protocol adapter, not a second
-policy path (FS-001 goal 4).
+This route serves text, tool round-trips and streaming; streaming is re-framed
+from the gateway's chat-completions SSE into Anthropic events by
+``streaming.py``, so routing, health, settlement and telemetry are the same on
+both paths. The handler parses the Messages body, projects it onto a
+chat-completions body and hands that to ``chat_completions`` *in process*:
+this is a protocol adapter, not a second policy path (FS-001 goal 4).
 
 Anything the route cannot serve faithfully is refused with a protocol-native
-400 -- streaming, images, ``thinking``/``top_k`` -- before any provider call.
+400 -- images and the fields the parser refuses -- before any provider call.
 Silently degrading them would change what the model was asked to do while
 returning 200.
 
@@ -30,7 +30,7 @@ from collections.abc import Mapping
 from typing import Annotated, Any, Final
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import ValidationError
 
@@ -38,12 +38,12 @@ from ..api.completions import ChatCompletionRequest, chat_completions
 from ..security.auth import require_client_key
 from .anthropic_messages import parse_messages_request
 from .errors import ProtocolError
-from .internal import InternalRequest
 from .projection import (
     to_chat_completions_body,
     to_messages_error,
     to_messages_response,
 )
+from .streaming import to_messages_stream
 
 FLAG_ENV: Final = "SABIROUTE_ANTHROPIC_MESSAGES_ENABLED"
 _TRUTHY: Final = frozenset({"1", "true", "yes", "on"})
@@ -101,13 +101,6 @@ def _anthropic_envelope(exc: HTTPException) -> dict[str, Any]:
 router = APIRouter(tags=["protocols"])
 
 
-def _scope_refusal(internal: InternalRequest) -> str | None:
-    """Why this route cannot serve the request yet, or None when it can."""
-    if internal.stream:
-        return "streaming is not supported on this route yet"
-    return None
-
-
 def _protocol_error(
     message: str, *, status_code: int = 400, headers: dict[str, str] | None = None
 ) -> JSONResponse:
@@ -155,10 +148,6 @@ async def create_message(
     except ProtocolError as exc:
         return JSONResponse(status_code=exc.status_code, content=exc.to_body())
 
-    refusal = _scope_refusal(internal)
-    if refusal is not None:
-        return _protocol_error(refusal)
-
     projected = to_chat_completions_body(internal)
     try:
         chat_payload = ChatCompletionRequest.model_validate(projected)
@@ -173,8 +162,19 @@ async def create_message(
     chat_response = await chat_completions(chat_payload, request)
     headers = _routing_headers(chat_response)
 
+    if isinstance(chat_response, StreamingResponse):
+        headers["Cache-Control"] = "no-cache"
+        headers["X-Accel-Buffering"] = "no"
+        return StreamingResponse(
+            to_messages_stream(
+                chat_response.body_iterator, requested_model=internal.model
+            ),
+            status_code=200,
+            media_type="text/event-stream",
+            headers=headers,
+        )
+
     if not isinstance(chat_response, JSONResponse):
-        # The only non-JSON success path is streaming, which is refused above.
         return _protocol_error(
             "the gateway returned an unsupported response shape",
             status_code=500,

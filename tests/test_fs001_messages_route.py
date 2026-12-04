@@ -11,6 +11,7 @@ Two layers are pinned here:
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -401,19 +402,6 @@ def test_unreadable_tool_arguments_become_a_502(monkeypatch: pytest.MonkeyPatch)
     assert response.json()["error"]["type"] == "api_error"
 
 
-def test_streaming_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    client, key = _enabled_client(monkeypatch)
-
-    response = client.post(
-        "/v1/messages",
-        json={**TEXT_BODY, "stream": True},
-        headers={"x-api-key": key},
-    )
-
-    assert response.status_code == 400
-    assert "streaming" in response.json()["error"]["message"]
-
-
 def test_image_block_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     client, key = _enabled_client(monkeypatch)
     body = {
@@ -449,3 +437,194 @@ def test_upstream_failure_becomes_an_anthropic_api_error(
     body = response.json()
     assert body["type"] == "error"
     assert body["error"]["type"] == "api_error"
+
+
+# --- M2: streaming ----------------------------------------------------------
+
+
+class _EventStream:
+    """Mirrors the execution client's stream handle, whose ``events`` is called."""
+
+    def __init__(self, events: Any) -> None:
+        self._events = events
+
+    def events(self) -> Any:
+        return self._events
+
+    async def aclose(self) -> None:
+        return None
+
+
+class StreamingStub(StubLiteLLMClient):
+    """Emits supplied chat-completions SSE frames for a streamed request.
+
+    Frames are bytes, as the gateway's own stream body yields them; ``_sse_data``
+    and ``_sse_usage`` decode the bytes they are handed.
+    """
+
+    def __init__(self, frames: list[Any]) -> None:
+        super().__init__()
+        self.frames = frames
+
+    async def start_chat_completion_stream(
+        self, decision: Any, messages: Any, **extra: Any
+    ) -> Any:
+        self.calls.append(decision.deployment)
+
+        async def _frames() -> Any:
+            for frame in self.frames:
+                if isinstance(frame, bytes):
+                    yield frame
+                elif isinstance(frame, str) and frame.startswith("data:"):
+                    yield frame.encode()
+                elif isinstance(frame, str):
+                    yield f"data: {frame}\n\n".encode()
+                else:
+                    yield f"data: {json.dumps(frame)}\n\n".encode()
+
+        return _EventStream(_frames())
+
+
+def _events(payload: str) -> list[str]:
+    return [
+        line[len("event: ") :]
+        for line in payload.splitlines()
+        if line.startswith("event: ")
+    ]
+
+
+def _chunk(**fields: Any) -> dict[str, Any]:
+    """A provider stream chunk with the envelope the gateway expects."""
+    return {
+        "id": "chatcmpl-1",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "primary",
+        **fields,
+    }
+
+
+STREAM_TEXT_FRAMES: list[Any] = [
+    _chunk(choices=[{"delta": {"role": "assistant", "content": ""}, "finish_reason": None}]),
+    _chunk(choices=[{"delta": {"content": "hello"}, "finish_reason": None}]),
+    _chunk(choices=[{"delta": {"content": " world"}, "finish_reason": None}]),
+    _chunk(
+        choices=[{"delta": {}, "finish_reason": "stop"}],
+        usage={"prompt_tokens": 4, "completion_tokens": 2},
+    ),
+    "[DONE]",
+]
+
+STREAM_TOOL_FRAMES: list[Any] = [
+    {
+        "choices": [
+            {
+                "delta": {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "lookup", "arguments": ""},
+                        }
+                    ]
+                },
+                "finish_reason": None,
+            }
+        ]
+    },
+    {
+        "choices": [
+            {
+                "delta": {"tool_calls": [{"index": 0, "function": {"arguments": '{"q":'}}]},
+                "finish_reason": None,
+            }
+        ]
+    },
+    {
+        "choices": [
+            {
+                "delta": {"tool_calls": [{"index": 0, "function": {"arguments": '"x"}'}}]},
+                "finish_reason": None,
+            }
+        ]
+    },
+    {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
+    "[DONE]",
+]
+
+
+def test_streaming_replies_in_anthropic_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = StreamingStub(STREAM_TEXT_FRAMES)
+    client, key = _enabled_client(monkeypatch, stub)
+
+    response = client.post(
+        "/v1/messages",
+        json={**TEXT_BODY, "stream": True},
+        headers={"x-api-key": key},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert _events(response.text) == [
+        "message_start",
+        "content_block_start",
+        "content_block_delta",
+        "content_block_delta",
+        "content_block_stop",
+        "message_delta",
+        "message_stop",
+    ]
+    assert '"type":"text_delta"' in response.text
+    assert '"text":"hello"' in response.text
+    assert '"text":" world"' in response.text
+    assert '"stop_reason":"end_turn"' in response.text
+    assert '"output_tokens":2' in response.text
+
+
+def test_streamed_tool_call_becomes_input_json_deltas(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub = StreamingStub(STREAM_TOOL_FRAMES)
+    client, key = _enabled_client(monkeypatch, stub)
+
+    response = client.post(
+        "/v1/messages",
+        json={**TEXT_BODY, "stream": True, "tools": TOOLS},
+        headers={"x-api-key": key},
+    )
+
+    assert response.status_code == 200
+    assert _events(response.text) == [
+        "message_start",
+        "content_block_start",
+        "content_block_delta",
+        "content_block_delta",
+        "content_block_stop",
+        "message_delta",
+        "message_stop",
+    ]
+    assert '"type":"tool_use"' in response.text
+    assert '"id":"call_1"' in response.text
+    assert '"type":"input_json_delta"' in response.text
+    assert '"stop_reason":"tool_use"' in response.text
+
+
+def test_mid_stream_provider_error_ends_without_message_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub = StreamingStub(
+        [{"error": {"message": "upstream exploded", "type": "upstream_error"}}, "[DONE]"]
+    )
+    client, key = _enabled_client(monkeypatch, stub)
+
+    response = client.post(
+        "/v1/messages",
+        json={**TEXT_BODY, "stream": True},
+        headers={"x-api-key": key},
+    )
+
+    assert _events(response.text) == ["message_start", "error"]
+    assert '"type":"api_error"' in response.text
+    assert "upstream exploded" in response.text
+    assert "message_stop" not in response.text
