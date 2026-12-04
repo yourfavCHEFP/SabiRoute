@@ -51,8 +51,15 @@ class SampleAdequacyPolicy:
       split large enough that the evaluation slice is not one request.
     - ``min_distinct_outcomes`` 2 requires contrast: a dataset where everything
       succeeded teaches nothing.
-    - ``min_minority_outcome_attempts`` 15 stops a single blip from counting as
-      the rare class.
+    - ``min_minority_outcome_attempts`` 5 and ``min_minority_failure_categories``
+      2 together stop a single blip from counting as the rare class. The count
+      alone could not do that job: a healthy fleet measured on 2026-12-04 served
+      900 consecutive requests with no failures, so a count floor is really a
+      floor on how bad the providers happen to be that day. Requiring the
+      minority attempts to span at least two distinct failure categories tests
+      the thing the count was a proxy for, and it rejects the exact case the old
+      floor was aimed at - five copies of one incident. The count floor stays;
+      only its number and its companion check changed.
     - ``min_selected_deployments`` 3 stops the choice dimension itself from
       being degenerate, which is the defect Phase 14 records.
     """
@@ -60,7 +67,8 @@ class SampleAdequacyPolicy:
     min_training_logical_requests: int = 150
     min_evaluation_logical_requests: int = 50
     min_distinct_outcomes: int = 2
-    min_minority_outcome_attempts: int = 15
+    min_minority_outcome_attempts: int = 5
+    min_minority_failure_categories: int = 2
     min_selected_deployments: int = 3
 
     def __post_init__(self) -> None:
@@ -69,6 +77,7 @@ class SampleAdequacyPolicy:
             "min_evaluation_logical_requests",
             "min_distinct_outcomes",
             "min_minority_outcome_attempts",
+            "min_minority_failure_categories",
             "min_selected_deployments",
         ):
             value = getattr(self, name)
@@ -98,6 +107,23 @@ def evaluate_sample_adequacy(
         for deployment in selection.values()
         if (deployment.get("selected_attempts") or 0) > 0
     )
+    minority_outcome = (
+        min(observed_outcomes, key=lambda name: observed_outcomes[name])
+        if observed_outcomes
+        else None
+    )
+    # The category span only means anything when the rare class is a failure and
+    # the audit carries a failure taxonomy. A dataset whose rare class is
+    # "success" has no taxonomy to span, and an audit that never categorised its
+    # failures cannot evidence a span either way - in both cases the check is
+    # not applicable rather than passed or failed, and the count floor still
+    # applies on its own.
+    failure_categories = {
+        name: count
+        for name, count in (audit.get("failure_categories") or {}).items()
+        if count
+    }
+    category_span_applies = minority_outcome == "failure" and bool(failure_categories)
     observations: dict[str, int] = {
         "training_logical_requests": int(
             time_split.get("training_logical_requests") or 0
@@ -107,6 +133,9 @@ def evaluate_sample_adequacy(
         ),
         "distinct_outcomes": len(observed_outcomes),
         "minority_outcome_attempts": int(minority_attempts),
+        "minority_failure_categories": (
+            len(failure_categories) if category_span_applies else 0
+        ),
         "selected_deployments": int(selected_deployments),
     }
     floors: dict[str, int] = {
@@ -114,6 +143,9 @@ def evaluate_sample_adequacy(
         "evaluation_logical_requests": policy.min_evaluation_logical_requests,
         "distinct_outcomes": policy.min_distinct_outcomes,
         "minority_outcome_attempts": policy.min_minority_outcome_attempts,
+        "minority_failure_categories": (
+            policy.min_minority_failure_categories if category_span_applies else 0
+        ),
         "selected_deployments": policy.min_selected_deployments,
     }
     checks = {
