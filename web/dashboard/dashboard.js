@@ -1817,12 +1817,21 @@
     if (!svg || !svg.querySelectorAll) { return; }
     var m = svg.getScreenCTM ? svg.getScreenCTM() : null;
     var s = m && isFinite(m.a) && m.a > 0 ? m.a : 1;
-    var u = 44 / s;
     var hits = svg.querySelectorAll(".node-hit");
     for (var i = 0; i < hits.length; i++) {
       var cx = parseFloat(hits[i].getAttribute("data-cx"));
       var cy = parseFloat(hits[i].getAttribute("data-cy"));
       if (!isFinite(cx) || !isFinite(cy)) { continue; }
+      // Measure the scale on the node's OWN group, not on the svg. `.node`
+      // carries `transform: scale(var(--ns, 1))` at rest (dashboard.css:947),
+      // which the upper arc sets to 0.94 for the perspective cue. The svg's
+      // CTM does not include that transform, so sizing from it produced a
+      // 44 * 0.94 = 41.4 CSS px target on every upper-arc node — a target that
+      // measured under the floor while the code that set it looked correct.
+      var g = hits[i].parentNode;
+      var gm = g && g.getScreenCTM ? g.getScreenCTM() : null;
+      var gs = gm && isFinite(gm.a) && gm.a > 0 ? gm.a : s;
+      var u = 44 / gs;
       hits[i].setAttribute("x", (cx - u / 2).toFixed(1));
       hits[i].setAttribute("y", (cy - u / 2).toFixed(1));
       hits[i].setAttribute("width", u.toFixed(1));
@@ -2717,6 +2726,8 @@
   // drift apart the way a hand-written caption would.
   function usageColName(c) {
     if (!c.inLedger) { return c.day + ": not yet recording"; }
+    // Unmeasured is not zero, and the accessible name must not say it is.
+    if (c.total === null) { return c.day + ": not measured"; }
     var s = c.b ? (num(c.b.succeeded) || 0) : 0;
     var f = c.b ? (num(c.b.failed) || 0) : 0;
     var u = c.b ? (num(c.b.unfinished) || 0) : 0;
@@ -2759,8 +2770,12 @@
     while (cursor < end) {
       var key = localDayString(cursor);
       var b = byDay[key] || null;
-      var total = b ? (num(b.requests) || 0) : 0;
-      if (total > max) { max = total; }
+      // A null `requests` means the day was never measured. `|| 0` used to
+      // collapse that into a measured zero, which draws a real zero column and
+      // claims the gateway sampled then. Keep it null and render a gap.
+      var rq = b ? num(b.requests) : null;
+      var total = rq === null ? null : rq;
+      if (total !== null && total > max) { max = total; }
       cols.push({ day: key, inLedger: !firstDay || key >= firstDay, b: b,
         total: total });
       cursor.setDate(cursor.getDate() + 1);
@@ -2786,9 +2801,10 @@
         "aria-label": usageColName(c)
       });
       var title = svgEl("title", {});
-      if (!c.inLedger) {
-        // Before the ledger existed: a visible gap, never a zero-length
-        // column. A zero would claim the gateway was measuring then.
+      if (!c.inLedger || c.total === null) {
+        // Before the ledger existed — or a day in it that was never measured:
+        // a visible gap, never a zero-length column. A zero would claim the
+        // gateway was measuring then.
         g.appendChild(svgEl("rect", { x: x, y: pad, width: bw, height: H - pad * 2,
           fill: "none", stroke: "var(--border-soft)", "stroke-dasharray": "2 4" }));
         title.textContent = usageColName(c);

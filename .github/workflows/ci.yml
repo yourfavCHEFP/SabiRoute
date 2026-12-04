@@ -41,6 +41,26 @@ jobs:
       - name: Install dependencies (locked)
         run: uv sync --frozen
 
+      # The accessibility tests drive a real browser: the target-size census and
+      # the greyscale captures cannot be done from source, which is the whole
+      # reason they exist. Without this step the browser runs have never
+      # happened in CI — the tests converted a missing browser into a skip, so a
+      # green run proved nothing about them.
+      #
+      # A `run:` step rather than a pinned action on purpose: action SHAs are
+      # owned by the separate, owner-blocked hygiene row, and this step must not
+      # pre-empt that decision.
+      - name: Resolve headless Chrome
+        run: |
+          chrome="$(command -v google-chrome || command -v google-chrome-stable \
+            || command -v chromium || command -v chromium-browser || true)"
+          if [ -z "$chrome" ]; then
+            echo "::error::no Chrome or Chromium on the runner; the accessibility tests would skip and the run would prove nothing"
+            exit 1
+          fi
+          echo "PHASE15_CHROME=$chrome" >> "$GITHUB_ENV"
+          "$chrome" --version
+
       - name: Run test suite
         run: uv run pytest -q
 
