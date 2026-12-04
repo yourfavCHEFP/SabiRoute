@@ -1,0 +1,14 @@
+# A1 — a named, user-authored fallback chain.
+#
+# Name this in the `model` field to use it: {"model": "reliable", ...}.
+# The order below is the order tried. `max_attempts` bounds how many hops one
+# request may consume; it defaults to the hop count.
+# Every hop must name a deployment that exists in config/config.yaml, or the
+# gateway refuses to start.
+name: reliable
+deployments:
+  - sabiroute-openai
+  - sabiroute-gemini
+  - sabiroute-groq
+strategy: priority
+max_attempts: 3

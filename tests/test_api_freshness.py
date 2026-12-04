@@ -47,6 +47,14 @@ CONSOLE_SOURCES = {
     "/admin/usage/daily": USAGE_MAX_AGE_SECONDS,
     "/admin/requests/recent": RECENT_MAX_AGE_SECONDS,
     "/admin/gateway/capabilities": CAPABILITIES_MAX_AGE_SECONDS,
+    # Tier A operator surfaces.
+    "/admin/combos": HEALTH_MAX_AGE_SECONDS,
+    "/admin/routing/health": HEALTH_MAX_AGE_SECONDS,
+    "/admin/requests": RECENT_MAX_AGE_SECONDS,
+    "/admin/pricing": CAPABILITIES_MAX_AGE_SECONDS,
+    "/admin/costs": AGGREGATE_MAX_AGE_SECONDS,
+    "/admin/translate/scenarios": CAPABILITIES_MAX_AGE_SECONDS,
+    "/admin/transform/policy": CAPABILITIES_MAX_AGE_SECONDS,
 }
 
 

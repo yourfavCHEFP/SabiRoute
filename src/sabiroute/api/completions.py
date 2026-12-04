@@ -33,6 +33,7 @@ from ..freepool.eligibility import (
 )
 from ..gateway import GatewayState
 from ..intelligence.dataset import FEATURE_SCHEMA_VERSION, make_pre_routing_snapshot
+from ..monitoring.request_log import REQUEST_LOG
 from ..providers.litellm_client import LiteLLMClientError, LiteLLMStream
 from ..quotas import (
     QUOTA_EXCEEDED,
@@ -174,6 +175,24 @@ def _resolve_target(state: GatewayState, model: str) -> tuple[list[str], Routing
         return (
             [alias],
             RoutingPolicy(name="alias", max_attempts=2, strategy="priority"),
+        )
+
+    # A1: a combo is an explicit, user-authored chain. It resolves to the same
+    # pair a policy does, so every downstream stage is unchanged. Resolution
+    # order is deployment alias, then combo, then policy: a name that is a real
+    # deployment must never be shadowed by a combo of the same name.
+    combo_key = alias.lower()
+    combos = getattr(state, "combos", None)
+    if combos is not None and combos.has(combo_key):
+        combo = combos.get(combo_key)
+        return (
+            list(combo.deployments),
+            RoutingPolicy(
+                name=f"combo:{combo.name}",
+                deployments=list(combo.deployments),
+                strategy=combo.strategy,
+                max_attempts=combo.max_attempts,
+            ),
         )
 
     policy_key = alias.lower().removeprefix("sabiroute_")
@@ -820,6 +839,20 @@ async def chat_completions(
                 latency_ms=(time.perf_counter() - request_started) * 1000.0,
                 tokens=tokens[2],
                 category=_recent_category(failure_category, final_status),
+            )
+            # A2: the same terminal point, but with the routing explanation
+            # attached. Both rings are process-local and carry no content.
+            REQUEST_LOG.record(
+                request_id=request_id,
+                protocol="chat_completions",
+                requested_model=getattr(request, "model", None),
+                deployment=deployment,
+                status=final_status,
+                failure_category=failure_category,
+                tokens=tokens,
+                actual_cost_usd=actual_cost,
+                latency_ms=(time.perf_counter() - request_started) * 1000.0,
+                attempts=_rd,
             )
         if not persisted:
             failed = _error_response(
@@ -1728,7 +1761,11 @@ async def chat_completions(
                     # Preserve the provider failure outcome even if cleanup fails.
                     pass
             elapsed_ms = (time.perf_counter() - started) * 1000
-            state.health.mark_failure(route_decision.deployment)
+            # A4: carry the classified reason, so the health console can say
+            # *why* a deployment is resting instead of only that it is.
+            state.health.mark_failure(
+                route_decision.deployment, _error_category(exc)
+            )
             state.metrics.record_failure()
             # D-R3-3 names provider errors and telemetry explicitly. The
             # tracker stores this message verbatim and `/admin/errors` exposes

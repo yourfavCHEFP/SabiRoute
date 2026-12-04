@@ -1,0 +1,140 @@
+# OmniRoute 3.8.54 — reverse-engineering shortlist for SabiRoute
+
+- **Date:** 2026-12-04
+- **Source:** the owner's authenticated Chrome tab at `http://localhost:20128/home`, read over CDP: rendered DOM, 43 loaded JS chunks, and the route table extracted from them.
+- **Evidence:** **VERIFIED BY INSPECTION** — 103 dashboard routes and 9 nav group titles exist in the served bundle. **VERIFIED BY RUNTIME** (deep pass, §7) — 12 of those routes were navigated and their rendered controls, headings and empty-state copy captured. **UNVERIFIED** — what the backend does behind any control. No OmniRoute source was read; nothing was run against its API.
+- **License:** do not copy OmniRoute code or assets. This document records *what exists* so SabiRoute can design its own. Engineering guidance, not legal advice.
+
+## 1. What it is
+
+One gateway for many providers, with a very large operator console. Route count by area:
+
+| Area | Routes | Examples |
+|---|---|---|
+| settings | 12 | general, routing, resilience, security, cache, modality-bridge, feature-flags, access-tokens |
+| context | 12 | prompt compression: rtk, llmlingua, caveman, headroom, omniglyph, session-dedup, exclusions |
+| analytics | 6 | combo-health, compression, evals, search, utilization |
+| costs | 5 | pricing, budget, quota-share, teams |
+| logs | 4 | console, proxy, timeline, export |
+| tools | 3 | agent-bridge, traffic-inspector, translator |
+| resilience | 3 | cooldowns, connections, settings |
+| providers | 3 | accounts, services, free-provider-rankings |
+| other | 55 | combos, chaos, memory, mcp, a2a, acp-agents, conductor, batch, cache, webhooks, plugins, playground, quota, tokens, health, models, radar, search-tools, gamification, leaderboard |
+
+Nav groups: OmniProxy · Analytics · Costs · Monitoring · Dev Tools · Agentic Features · Other Features · Configuration · Help.
+
+## 2. Tier A — build these in SabiRoute (ordered)
+
+Each row says what it is, where it lands in SabiRoute, and the smallest honest version.
+
+### A1. Combos — named fallback chains across models and providers
+**OmniRoute:** `/dashboard/combos`, `combos/live`, `analytics/combo-health`.
+**Why:** this is the product's core promise and SabiRoute already has the engine: `routing/policies.py` (six validated route policies) plus bounded fallback in `api/completions.py`. What is missing is a *user-authored* chain: "try claude-sonnet, then gpt-5, then deepseek" as a first-class object, with per-hop health shown live.
+**Implement:** add `combos:` to `config/config.yaml` (ordered `deployments`, per-hop timeout, `on: [429, 5xx, timeout]`); resolve a combo name in `routing/policies.py` to an ordered candidate list; the existing fallback loop consumes it unchanged. `/dashboard/combos` renders each hop with its live health and last failure class. **Effort 3-5 days.** Risk: low — no new policy path, the chain is just an ordering input.
+
+### A2. Request logs with a per-request trace
+**OmniRoute:** `/dashboard/logs`, `logs/console`, `logs/proxy`, `logs/timeline`, `log-export`.
+**Why:** routing decisions must be explainable (CLAUDE.md §6) and we can only explain what we stored. Today telemetry is aggregate; there is no per-request record a human can open.
+**Implement:** a `RequestRecord` written at settlement in `api/completions.py`: request id, protocol, virtual model, combo, candidates considered, capability/health exclusions with reason, chosen deployment, attempt count, status, token counts, latency. In-memory ring (default 500) plus optional Postgres table. Endpoint `GET /admin/requests?limit=`; `/dashboard/logs` is a table over it. **Effort 3-4 days** (ring) / **+3** (Postgres). Risk: medium — must never store prompt or completion text; test that explicitly.
+
+### A3. Cost tracking with a price table
+**OmniRoute:** `/dashboard/costs` (`pricing`, `budget`, `quota-share`, `teams`), `tokens`.
+**Why:** Phase 10 budgets exist but are token/request counts. A spend cap needs prices. An operator cannot answer "what did today cost" today.
+**Implement:** `pricing:` block in `config.yaml` keyed by deployment with `input_per_1m` / `output_per_1m` (nullable; unknown price is `null`, never 0). Settle cost at the same point tokens are settled, store per record (A2), aggregate in `/admin/usage`. `/dashboard/costs` shows per-deployment, per-combo, per-day. **Effort 3 days.** Risk: low. Do not invent prices for deployments we have not confirmed — a null column is the honest rendering.
+
+### A4. Health and cooldown console
+**OmniRoute:** `/dashboard/health`, `resilience/cooldowns`, `provider-stats`, `quota`, `radar`.
+**Why:** Phase 06 is passive cooldown only and its state is invisible. The owner's own experience this week was "which deployment is actually being used" — that is this page.
+**Implement:** read-only endpoint over `routing/health.py` state: per deployment, success/failure counts, last failure class (the classification vocabulary from CLAUDE.md §7), cooldown remaining, and why it is excluded right now. `/dashboard/health` is a table; the existing topology map already has the node positions. **Effort 2 days.** Risk: low, read-only.
+
+### A5. Protocol translator view
+**OmniRoute:** `/dashboard/translator`, `tools/traffic-inspector`.
+**Why:** FS-001 is exactly this work, and the moment two protocols exist the support question becomes "what did we send upstream". A translator that shows inbound -> `InternalRequest` -> upstream body, with the same redaction, is the debugger for the whole compatibility kit.
+**Implement:** a dev-only route `POST /admin/translate` that runs the *existing* parsers (`protocols/anthropic_messages.py`, `protocols/openai_responses.py`, `projection.py`) and returns the three shapes plus the capability requirements derived. No provider call. `/dashboard/translator` is a two-pane diff. **Effort 2-3 days.** Risk: low; strongest value per day on this list because it doubles as the FS-001 conformance harness.
+
+### A6. Prompt-compression pipeline, switched on
+**OmniRoute:** the twelve `/dashboard/context/*` pages plus `compression/studio` and `analytics/compression`.
+**Why:** `request_transform/` exists in this repo but ships dark — `OptimizationPolicy.enabled` defaults `False`, and `canonical.py` models `messages` only (no system prompt, tools, `max_tokens`). We have the skeleton and none of the benefit.
+**Implement:** do not port their twelve knobs. Build one pass with three stages — canonical serialisation (extend `canonical.py` to the full `InternalRequest`), cache-marker preservation, and a single optional compressor behind an explicit flag — with an exclusions list per model. Report tokens before/after per request in the A2 record so the saving is measured, not claimed. **Effort 5-8 days.** Risk: medium-high (it changes what the model sees); off by default, default-deny on any content it cannot compress losslessly.
+
+### A7. Chaos / parallel compare
+**OmniRoute:** `/dashboard/chaos`, `analytics/evals`.
+**Why:** the fastest way to produce the benchmark evidence Phase 14 and Phase 12 both lack. One prompt, N deployments, side-by-side, scored.
+**Implement:** an admin-only endpoint that fans one `InternalRequest` to a named set of deployments *in parallel*, bypassing selection but not authentication/budget, and returns each result with latency and cost. `/dashboard/chaos` renders the comparison. **Effort 3 days.** Risk: medium — it must be budget-metered per branch and marked clearly as not the routing path, or it becomes a policy bypass (FS-001 goal 4).
+
+## 3. Tier B — real, but after Tier A
+
+| Feature | OmniRoute pages | SabiRoute note |
+|---|---|---|
+| Endpoint/alias management per protocol | `endpoint`, `api-endpoints`, `api`, `api-manager/routing` | Follows FS-001; each alias is a flag-gated route. Build after the translator (A5). |
+| Webhooks on events | `webhooks` | Cheap once A2 exists: emit on settlement failure, budget exhaustion, cooldown entry. |
+| API key lifecycle UI | `api-keys`, `apikeys`, `settings/access-tokens` | Phase 09 store exists; the UI does not. Needs the model-allowlist decision first (see §6). |
+| Batch / file jobs | `batch`, `batch/files` | Explicit FS-001 non-goal for the first release. |
+| MCP server + agent protocols | `mcp`, `a2a`, `acp-agents`, `agent-skills`, `omni-skills`, `tools/agent-bridge` | `a2a`/`acp` are agent-to-agent protocols, a different axis from FS-001's client protocols. Out of scope until FS-001 closes. |
+| CLI-agent fleet | `conductor`, `cli-agents`, `cli-code`, `cloud-agents` | This is a product of its own (fleet orchestration). Do not absorb it. |
+| Free-tier discovery / rankings | `free-tiers`, `free-provider-rankings`, `discovery` | Phase 02 is 3-of-14 live; discovery is legitimate but is a read-only workstream (CLAUDE.md §10). |
+| Caching (response and media) | `cache`, `cache/media`, `settings/cache` | Prompt-cache passthrough is FS-001 M5a; response caching is a different feature with a correctness cost. Defer. |
+| Conversations | `conversations` | Requires durable message storage — a privacy decision before an engineering one. |
+| Playground / radar / search-tools / memory | `playground`, `radar`, `search-tools`, `memory` | Memory is ADR-001 and belongs after FS-001; playground follows A1. |
+
+## 4. Tier C — do not build
+
+- `gamification`, `gamification/admin`, `leaderboard`, `profile`, `activity` — engagement mechanics with no routing value.
+- Host-introspection pages (`system`, `system/proxy`) unless a real operational need appears.
+- The twelve-way compression menu. One good pipeline beats twelve flags, and every flag is a support surface.
+- Anything that gives the console a second write path into routing policy. Settings must write config, and config must be validated at startup exactly as it is today.
+
+## 5. Where SabiRoute is already ahead
+
+| SabiRoute | Why it wins |
+|---|---|
+| Capability derivation (`capabilities.py`, `request_transform/capability.py`) | Exclusions are reasoned at selection time, not discovered as a failed request. |
+| Deterministic-v1 scoring (`routing/scoring.py`) | Reproducible ordering with recorded inputs; a combo hop list alone cannot explain why *this* deployment. |
+| Failure classification vocabulary (CLAUDE.md §7) | Every failure has a named class; "unknown" is not terminal. |
+| Flag-gated protocols with a 404 default | A disabled protocol does not exist, rather than existing and half-working. |
+| Typed config + startup validation | The catalog is checked before the process serves a request. |
+
+## 6. The one decision this list cannot make
+
+`api-keys` in OmniRoute implies per-key model access. SabiRoute's `ApiKeyRecord` has no allowlist field, which is exactly why FS-001 M0 (`GET /v1/models`) is still Planned. Nothing in Tier A depends on it; **A1 to A7 can proceed before it is settled**, and A5 is the cheapest first step.
+
+## 7. Tier D — observed behaviour (deep pass, 2026-12-04)
+
+Tier A was written from route names. This tier is what the pages *actually render*: 12 routes navigated in the owner's tab, controls and empty-state copy captured per page. **VERIFIED BY RUNTIME** for the rendered surface; **UNVERIFIED** for the backend behind it. Tier D supersedes Tier A's guesses where they disagree.
+
+### 7.1 What each page actually is
+
+| Route | Rendered contents | Implication for SabiRoute |
+|---|---|---|
+| `dashboard/combos` | Empty state; nav copy "Group providers for failover"; sibling `Combo Studio` = "Live routing cascade" | A1 gains a *cascade view* — render the resolved hop order with each hop's health, not a static list |
+| `dashboard/logs/console` | Level filter `All/Debug+/Info+/Warn+/Error+`, a **Time Range** select (`All,Last 1h,24h,168h`), log search, `Load More`, `Pause`, `Auto-scroll` | A2's endpoint needs `level`, `since`, `q`, `limit` query params — these are the four controls, so the storage must support them |
+| `dashboard/resilience/cooldowns` | "See every connection that is resting after failures, **lift cooldowns in bulk**, and **tune how long they last**" | A4 is read-only in our build; bulk-lift is a *write* that mutates routing state — defer, and say why |
+| `dashboard/translator` | Source format → **OpenAI hub** → target provider; modes `Preview translation only` vs `Send and see response`; `Test Bench (8 scenarios)` reporting **pass/fail + compatibility %**; `Stream Transformer (Chat → Responses SSE)`; `Compression Preview` | A5's design is confirmed and gains two deliverables: a **compatibility %** and a preview/send split. The hub-and-spoke shape is what our `protocols/internal.py` already is |
+| `dashboard/chaos` | "Loading providers…" — fans a prompt across selected providers | A7 confirmed; selection is by provider checkbox, result is per-branch |
+| `dashboard/costs/pricing` | "Custom pricing configuration for token cost calculations" | A3 already has the two per-deployment price fields; what is missing is the **editing surface and the null-not-zero rendering** |
+| `dashboard/health` | "System health overview: **providers, circuit breakers, rate limits, and database**"; a `Concurrency gates` card with the warning *"Counts overlap across gates; do not add them"* | A4 must render each gate with its own denominator, never a summed "in-flight" number |
+| `dashboard/models` | Filters: Provider, Type, Subtype, **Capability**, **Pricing** (Free only), **Visibility**, **Provider health**, **Test result**, Min context, Min max output; bulk `Assign to API keys…`, `Test selected`, `Test all filtered` | A6/A1 read path; the capability filter already exists on our side as `capabilities.py` |
+| `dashboard/webhooks` | Totals `TOTAL/ACTIVE/INACTIVE/ERRORED`; events named as *completion errors, model fallbacks, usage limits*; verifies `X-Webhook-Signature` **HMAC-SHA256** | Tier B webhooks now has a concrete event set and an auth mechanism |
+| `dashboard/settings/routing` | Sections: Routing Strategy, Combo Defaults, **Models API listing**, **Model Aliases** (`Exact Match` / `Wildcard Pattern`, per-alias op counters + enabled state), **Fallback Chains**, Model Routing Rules, Zero-Config Auto-Routing, System-block Transform Pipeline, **CLI Fingerprint Matching** | A1's combo defaults = retries + timeout + provider overrides, which maps onto our per-hop fields. The alias section is the FS-001 M0 surface |
+| `dashboard/settings/feature-flags` | Grouped by `Security / Network / Policies / Runtime / CLI / Health`, each flagged **Requires Restart** | Confirms our flag-gated-protocol choice; flags must be restart-scoped, not hot-swapped |
+| `dashboard/analytics/utilization` | `Global View` vs `Account Split`; windows `1h / 24h / 7d / 30d` | The time-window vocabulary our `/admin/usage` should accept |
+
+### 7.2 Mechanisms named in the deep pass that we should **not** copy
+
+| Mechanism | Why not |
+|---|---|
+| **Zero-Config Auto-Routing** | Selection with no declared policy. SabiRoute's whole claim is that a decision is explainable; a zero-config default is the opposite |
+| **CLI Fingerprint Matching** | Detects which CLI called it and alters routing. That is a client-identification surface with no auth value, and it invites spoofing |
+| **System-block Transform Pipeline** | Rewrites the system prompt in flight. Silent prompt mutation is the highest-risk thing on their console |
+| **LKGP cache** (`Clear LKGP Cache`) | An opaque cache with a manual clear button is a debugging hazard; any cache we add must be keyed, bounded and inspectable |
+| **Bulk cooldown lift** | Writes routing state from the console. Our rule stands: the console reads; config writes route *through validated config* |
+| **12-mode compression menu** | Already rejected in §4; the deep pass confirms each mode is a separate page with its own controls |
+
+### 7.3 What the deep pass changes in Tier A
+
+1. **A1** now includes a resolved-cascade view (hop order + per-hop health + last failure class), and combo defaults are exactly three fields: per-hop `timeout`, per-hop `retries`, per-hop `provider_override` — all of which fit the existing `RoutingPolicy` shape.
+2. **A2** logging controls are `level`, `since`, `q`, `limit`, `pause`. Implement as query parameters over one ring buffer; no per-view storage.
+3. **A3** pricing is already modelled; the work is the surface and the honesty rule (unknown price renders `—`, never `0`).
+4. **A4** must not sum concurrency gates. Each gate is a row with its own limit and its own count.
+5. **A5** gains a measurable acceptance criterion: a `compatibility %` over a fixed scenario set. That is the FS-001 conformance harness, and it is the reason A5 stays first.
+6. **A7** result shape is per-branch: `{deployment, status, latency_ms, tokens, cost, output}`, with the branches run in parallel and metered individually.

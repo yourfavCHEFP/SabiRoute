@@ -10,19 +10,30 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, ParamSpec, TypeVar, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..benchmarks.chaos import MAX_BRANCHES, run_branches
+from ..config.validation import OptimizationPolicy
 from ..gateway import GatewayState
+from ..monitoring.request_log import REQUEST_LOG, serialise
 from ..monitoring.usage_series import (
     UnknownTimezoneError,
     day_window_utc,
     project_recent_requests,
 )
+from ..protocols.errors import ProtocolError
+from ..protocols.translator import (
+    SUPPORTED_PROTOCOLS,
+    UnknownProtocol,
+    run_scenarios,
+    translate,
+)
+from ..request_transform.preview import preview
 from ..security.auth import require_admin_key
 from ..security.keys import (
     ApiKeyBudget,
@@ -166,6 +177,96 @@ async def deployment_health(request: Request, response: Response) -> dict[str, A
     return cast(dict[str, Any], _state(request).health.snapshot())
 
 
+#: A4 status vocabulary. Four words, derived from state the router already
+#: holds — this endpoint names what is true, it never decides anything.
+def _health_status(row: dict[str, Any]) -> str:
+    if not row.get("observed"):
+        return "unobserved"
+    if row.get("available") is False:
+        return "cooling_down"
+    if row.get("healthy") is False:
+        return "half_open"
+    return "healthy"
+
+
+@router.get("/routing/health")
+async def routing_health(request: Request, response: Response) -> dict[str, Any]:
+    """A4: per-deployment health with the reason it is excluded, if it is.
+
+    Read-only, and computed from the same registry the router consults, so
+    this view cannot disagree with routing. ``unobserved`` is deliberately
+    distinct from ``healthy``: a deployment with no recorded outcome has not
+    earned either claim.
+    """
+    state = _state(request)
+    snapshot = state.health.snapshot()
+    rows: list[dict[str, Any]] = []
+    for name, row in sorted(snapshot.items()):
+        rows.append(
+            {
+                "deployment": name,
+                "status": _health_status(row),
+                "observed": row.get("observed"),
+                "healthy": row.get("healthy"),
+                "available": row.get("available"),
+                "consecutive_failures": row.get("consecutive_failures"),
+                "total_successes": row.get("total_successes"),
+                "total_failures": row.get("total_failures"),
+                "last_success": row.get("last_success"),
+                "last_failure": row.get("last_failure"),
+                "last_failure_class": row.get("last_failure_class"),
+                "cooldown_until": row.get("cooldown_until"),
+                "cooldown_remaining_seconds": row.get("cooldown_remaining_seconds"),
+            }
+        )
+    counts = {"healthy": 0, "half_open": 0, "cooling_down": 0, "unobserved": 0}
+    for row in rows:
+        counts[str(row["status"])] += 1
+    declare_freshness(response, HEALTH_MAX_AGE_SECONDS)
+    return {
+        "counts": counts,
+        "count": len(rows),
+        "items": rows,
+        "definitions": {
+            "unobserved": "No success or failure recorded. Not a health claim.",
+            "healthy": "Observed, available to routing, and not tripped.",
+            "half_open": "Cooldown expired; one fresh failure budget granted.",
+            "cooling_down": "Tripped and unavailable until cooldown_until.",
+        },
+    }
+
+
+@router.get("/combos")
+async def combo_cascades(request: Request, response: Response) -> dict[str, Any]:
+    """A1: every user-authored chain with its resolved order and live hop health.
+
+    Read-only, and deliberately computed from the same ``HealthRegistry`` the
+    router consults, so the cascade view cannot claim a hop is usable when
+    routing would exclude it. An unobserved hop renders ``observed: false``
+    rather than a healthy claim — the console's standing rule.
+    """
+    state = _state(request)
+    snapshot = state.health.snapshot()
+    items: list[dict[str, Any]] = []
+    for combo in state.combos.list():
+        hops: list[dict[str, Any]] = []
+        for name in combo.deployments:
+            row = snapshot.get(name, {})
+            hops.append(
+                {
+                    "deployment": name,
+                    "available": row.get("available"),
+                    "observed": bool(row.get("observed", False)),
+                    "healthy": row.get("healthy"),
+                    "cooldown_until": row.get("cooldown_until"),
+                    "last_failure": row.get("last_failure"),
+                }
+            )
+        items.append({**combo.as_dict(), "hops": hops})
+    declare_freshness(response, HEALTH_MAX_AGE_SECONDS)
+    return {"count": len(items), "items": items}
+
+
 @router.get("/metrics")
 async def metrics_snapshot(request: Request, response: Response) -> dict[str, Any]:
     declare_freshness(response, COUNTER_MAX_AGE_SECONDS)
@@ -274,6 +375,408 @@ async def recent_requests(
     return {
         "limit": limit,
         "items": project_recent_requests(events, limit=limit),
+    }
+
+
+#: Accepted console time-range presets for ``/admin/requests?since=``. Named
+#: rather than free-form so the endpoint cannot be asked to scan an unbounded
+#: window; the ring is bounded anyway, but the vocabulary should match the UI.
+_SINCE_PRESETS: dict[str, timedelta] = {
+    "1h": timedelta(hours=1),
+    "24h": timedelta(days=1),
+    "7d": timedelta(days=7),
+}
+
+
+def _parse_since(raw: str | None) -> datetime | None:
+    """Resolve a preset (``1h``/``24h``/``7d``) or an ISO instant to a UTC floor."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    delta = _SINCE_PRESETS.get(text.lower())
+    if delta is not None:
+        return datetime.now(UTC) - delta
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": {
+                    "message": "since must be 1h, 24h, 7d or an ISO-8601 instant.",
+                    "type": "invalid_since",
+                }
+            },
+        ) from exc
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+@router.get("/requests")
+async def request_trace(
+    request: Request,
+    response: Response,
+    level: str = Query(default="all", pattern="^(all|info|warn|error)$"),
+    since: str | None = Query(default=None, max_length=64),
+    q: str | None = Query(default=None, max_length=200),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> dict[str, Any]:
+    """A2: newest-first routing traces with the explanation, never the content.
+
+    Process-local: a restart empties it, exactly like ``/requests/recent``.
+    ``level=warn`` means warn *and above*.
+    """
+    floor = _parse_since(since)
+    entries = REQUEST_LOG.query(level=level, since=floor, q=q, limit=limit)
+    declare_freshness(response, RECENT_MAX_AGE_SECONDS)
+    return {
+        "level": level,
+        "since": floor.isoformat() if floor is not None else None,
+        "q": q,
+        "limit": limit,
+        "capacity": REQUEST_LOG.capacity,
+        "count": len(entries),
+        "items": serialise(entries),
+        "definitions": {
+            "level": "info = 2xx, warn = 4xx, error = 5xx or a transport/timeout failure.",
+            "attempts": "Number of deployments tried before settlement.",
+            "candidates": "Deployments the policy named, in order.",
+            "capability_excluded": "Deployment -> why capability filtering removed it.",
+            "content": "None is stored. This is a routing trace, not a transcript.",
+        },
+    }
+
+
+class TranslateRequest(BaseModel):
+    """A5: one inbound body, named by protocol. Bounded by the web layer."""
+
+    protocol: str = Field(min_length=1, max_length=64)
+    body: dict[str, Any]
+
+
+@router.post("/translate")
+async def translate_body(payload: TranslateRequest, response: Response) -> dict[str, Any]:
+    """A5: inbound body -> InternalRequest -> upstream body, with no provider call.
+
+    Runs the same parsers the live protocol routes use, so the answer is what
+    the gateway would actually do — not a second implementation's opinion.
+    """
+    try:
+        result = translate(payload.protocol, payload.body)
+    except UnknownProtocol as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": {"message": str(exc), "type": "unknown_protocol"}},
+        ) from exc
+    except ProtocolError as exc:
+        raise HTTPException(
+            status_code=exc.status_code or 400,
+            detail={"error": {"message": exc.message, "type": exc.error_type}},
+        ) from exc
+    declare_freshness(response, CAPABILITIES_MAX_AGE_SECONDS)
+    return {
+        **result,
+        "supported_protocols": sorted(SUPPORTED_PROTOCOLS),
+        "definitions": {
+            "upstream": (
+                "The chat-completions body the gateway would send. "
+                "Nothing was sent."
+            ),
+        },
+    }
+
+
+@router.get("/translate/scenarios")
+async def translate_scenarios(response: Response) -> dict[str, Any]:
+    """A5: the fixed conformance set, scored. This is FS-001's compatibility %."""
+    declare_freshness(response, CAPABILITIES_MAX_AGE_SECONDS)
+    return run_scenarios()
+
+
+class TransformPreviewRequest(BaseModel):
+    """A6: messages plus an explicit, per-call policy override.
+
+    The override is validated through the same pydantic model the config
+    loader uses, so an out-of-range ``max_ratio`` is a 422 here — never a
+    value that silently reaches the pipeline.
+    """
+
+    messages: list[dict[str, Any]] = Field(min_length=1, max_length=2000)
+    enabled: bool | None = None
+    max_ratio: float | None = None
+
+
+@router.post("/transform/preview")
+async def transform_preview(
+    payload: TransformPreviewRequest, request: Request, response: Response
+) -> dict[str, Any]:
+    """A6: what the compression pass would do to these messages, measured.
+
+    Inactive by default: with no override the live policy is used and that
+    policy is disabled, so the answer is "bypassed, nothing changed". Pass
+    ``enabled: true`` to see the measured effect without switching it on for
+    any real request.
+    """
+    state = _state(request)
+    base = state.optimization.policy
+    updates: dict[str, Any] = {}
+    if payload.enabled is not None:
+        updates["enabled"] = payload.enabled
+    if payload.max_ratio is not None:
+        updates["max_ratio"] = payload.max_ratio
+    try:
+        policy = (
+            OptimizationPolicy.model_validate({**base.model_dump(), **updates})
+            if updates
+            else base
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": {"message": str(exc), "type": "invalid_policy_override"}},
+        ) from exc
+
+    declare_freshness(response, CAPABILITIES_MAX_AGE_SECONDS)
+    return preview(payload.messages, policy=policy)
+
+
+@router.get("/transform/policy")
+async def transform_policy(request: Request, response: Response) -> dict[str, Any]:
+    """A6: the live optimisation policy. Disabled today, and it says so."""
+    state = _state(request)
+    policy = state.optimization.policy
+    declare_freshness(response, CAPABILITIES_MAX_AGE_SECONDS)
+    return {
+        "policy": policy.model_dump(),
+        "routes": {
+            name: override.model_dump()
+            for name, override in state.optimization.routes.items()
+        },
+        "definitions": {
+            "enabled": (
+                "False means the pipeline is bypassed for every request: the "
+                "provider sees the original messages byte for byte."
+            ),
+        },
+    }
+
+
+class ChaosRequest(BaseModel):
+    """A7: name the branches. Selection, capability and health are not consulted."""
+
+    deployments: list[str] = Field(min_length=1, max_length=MAX_BRANCHES)
+    prompt: str | None = Field(default=None, max_length=20_000)
+    messages: list[dict[str, Any]] | None = None
+    max_tokens: int = Field(default=256, ge=1, le=4096)
+    temperature: float | None = None
+
+
+@router.post("/chaos")
+async def chaos_compare(
+    payload: ChaosRequest,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    """A7: one request to N named deployments, in parallel, measured.
+
+    This is **not** the routing path. It bypasses selection, capability
+    filtering and health filtering on purpose, so the benchmark can say how a
+    deployment behaves rather than how the router treats it. Authentication is
+    the admin key; no client credential or client budget is involved.
+    """
+    state = _state(request)
+    unknown = [
+        name for name in payload.deployments if not state.registry.has_deployment(name)
+    ]
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": {
+                    "message": "Unknown deployment(s): " + ", ".join(unknown),
+                    "type": "unknown_deployment",
+                }
+            },
+        )
+
+    if payload.messages:
+        messages: list[dict[str, Any]] = payload.messages
+    elif payload.prompt:
+        messages = [{"role": "user", "content": payload.prompt}]
+    else:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": {
+                    "message": "Provide either prompt or messages.",
+                    "type": "missing_prompt",
+                }
+            },
+        )
+
+    branches = await run_branches(
+        state.client,
+        state.registry,
+        payload.deployments,
+        messages,
+        max_tokens=payload.max_tokens,
+        temperature=payload.temperature,
+    )
+    for branch in branches:
+        if branch.ok:
+            state.usage.record(
+                branch.deployment,
+                branch.prompt_tokens or 0,
+                branch.completion_tokens or 0,
+            )
+
+    successful = [branch for branch in branches if branch.ok]
+    winner = min(successful, key=lambda item: item.latency_ms) if successful else None
+    declare_freshness(response, AGGREGATE_MAX_AGE_SECONDS)
+    return {
+        "requested": len(payload.deployments),
+        "succeeded": len(successful),
+        "failed": len(branches) - len(successful),
+        "fastest": winner.deployment if winner is not None else None,
+        "branches": [branch.as_dict() for branch in branches],
+        "definitions": {
+            "path": (
+                "Not the routing path: selection, capability and health "
+                "filtering are bypassed deliberately."
+            ),
+            "cost_usd": (
+                "Computed from the deployment's configured price. null when "
+                "the price or the token usage is unknown."
+            ),
+        },
+    }
+
+
+@router.get("/pricing")
+async def pricing_table(request: Request, response: Response) -> dict[str, Any]:
+    """A3: the price of every deployment, with unknown rendered as null.
+
+    ``priced`` is explicit rather than inferred from a truthy price, because a
+    legitimate price can be zero (a self-hosted or free-tier deployment). A
+    missing price is ``null`` — never ``0`` — and ``priced: false``.
+    """
+    state = _state(request)
+    items: list[dict[str, Any]] = []
+    for deployment in state.registry:
+        input_price = deployment.input_cost_per_million_tokens
+        output_price = deployment.output_cost_per_million_tokens
+        items.append(
+            {
+                "deployment": deployment.name,
+                "input_per_million_tokens": (
+                    str(input_price) if input_price is not None else None
+                ),
+                "output_per_million_tokens": (
+                    str(output_price) if output_price is not None else None
+                ),
+                "priced": input_price is not None and output_price is not None,
+                "currency": "USD",
+            }
+        )
+    declare_freshness(response, CAPABILITIES_MAX_AGE_SECONDS)
+    return {
+        "count": len(items),
+        "priced_count": sum(1 for item in items if item["priced"]),
+        "items": items,
+        "definitions": {
+            "priced": "Both prices are known. An unknown price is null, never 0.",
+            "source": "config/config.yaml, per deployment, validated at startup.",
+        },
+    }
+
+
+#: How many settled ledger rows one ``/admin/costs`` call may read. The ring
+#: that bounds this is the honest scope of the answer: the endpoint reports
+#: what it actually looked at, never a figure that implies a full history.
+COST_WINDOW_ROWS = 500
+
+
+@router.get("/costs")
+async def cost_summary(request: Request, response: Response) -> dict[str, Any]:
+    """A3: observed spend over the most recent settled requests, per deployment.
+
+    Two kinds of unknown are kept apart and both are visible:
+
+    * a request with no recorded ``actual_cost_usd`` counts in
+      ``unknown_cost_requests`` — it is not silently a zero;
+    * a deployment with no price contributes no cost and is listed in
+      ``unpriced_deployments``.
+
+    The window is the last ``COST_WINDOW_ROWS`` settled rows, stated in the
+    response, not a claimed total.
+    """
+    state = _state(request)
+    store = _key_store(request)
+    rows = await state.store_executor.run(
+        store.list_recent_usage, limit=COST_WINDOW_ROWS
+    )
+
+    totals: dict[str, dict[str, Any]] = {}
+    overall = Decimal(0)
+    unknown_cost = 0
+    priced = {
+        deployment.name
+        for deployment in state.registry
+        if deployment.input_cost_per_million_tokens is not None
+        and deployment.output_cost_per_million_tokens is not None
+    }
+    for event in rows:
+        name = event.final_deployment or "unrouted"
+        bucket = totals.setdefault(
+            name,
+            {
+                "deployment": name,
+                "requests": 0,
+                "total_tokens": 0,
+                "cost_usd": Decimal(0),
+                "unknown_cost_requests": 0,
+            },
+        )
+        bucket["requests"] += 1
+        if event.total_tokens is not None:
+            bucket["total_tokens"] += event.total_tokens
+        if event.actual_cost_usd is None:
+            bucket["unknown_cost_requests"] += 1
+            unknown_cost += 1
+        else:
+            bucket["cost_usd"] += event.actual_cost_usd
+            overall += event.actual_cost_usd
+
+    by_deployment = [
+        {**bucket, "cost_usd": str(bucket["cost_usd"])}
+        for bucket in sorted(totals.values(), key=lambda item: item["deployment"])
+    ]
+    declare_freshness(response, AGGREGATE_MAX_AGE_SECONDS)
+    return {
+        "window": {
+            "basis": f"most recent {COST_WINDOW_ROWS} settled requests",
+            "rows_read": len(rows),
+        },
+        "totals": {
+            "requests": len(rows),
+            "cost_usd": str(overall),
+            "unknown_cost_requests": unknown_cost,
+        },
+        "by_deployment": by_deployment,
+        "unpriced_deployments": sorted(
+            deployment.name
+            for deployment in state.registry
+            if deployment.name not in priced
+        ),
+        "definitions": {
+            "cost_usd": (
+                "Sum of recorded actual_cost_usd. Requests with unknown cost are "
+                "counted separately, never as zero."
+            ),
+            "unknown_cost_requests": (
+                "Settled requests whose usage or price was unknown, so cost "
+                "could not be computed."
+            ),
+        },
     }
 
 
