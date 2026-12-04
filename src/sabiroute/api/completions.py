@@ -1089,6 +1089,21 @@ async def chat_completions(
             failure_category="no_deployments",
         )
 
+    # FS-003 eligibility: a key restricted to an allowlist may only reach
+    # names in that allowlist. Refused before resolution, health lookup and
+    # scoring, so no upstream is contacted and no candidate is consumed.
+    allowed_models = getattr(identity, "allowed_models", None)
+    if allowed_models is not None and payload.model not in allowed_models:
+        return await finish(
+            _error_response(
+                403,
+                f"This API key may not use model {payload.model!r}.",
+                "model_not_allowed",
+                allowed_models=sorted(allowed_models),
+            ),
+            failure_category="model_not_allowed",
+        )
+
     try:
         candidates, policy = _resolve_target(state, payload.model)
     except UnknownModelError:

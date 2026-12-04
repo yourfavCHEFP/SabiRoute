@@ -28,15 +28,22 @@ class ApiKeyRecord:
     revoked_at: datetime | None = None
     metadata: dict[str, Any] | None = None
     lineage_id: str | None = None
+    allowed_models: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class ApiKeyIdentity:
-    """Trusted request identity derived only after successful key validation."""
+    """Trusted request identity derived only after successful key validation.
+
+    ``allowed_models`` is the key's model allowlist (FS-003). ``None`` means
+    unrestricted, which is the behaviour of every key issued before the
+    field existed.
+    """
 
     key_id: str
     project_id: str
     lineage_id: str | None = None
+    allowed_models: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,6 +312,10 @@ class ApiKeyStore(Protocol):
 
     def get(self, key_id: str) -> ApiKeyRecord | None: ...
 
+    def list_keys(
+        self, *, limit: int, offset: int
+    ) -> tuple[list[ApiKeyRecord], int]: ...
+
     def revoke(self, key_id: str, at: datetime) -> bool: ...
 
     def rotate(self, old_key_id: str, new_record: ApiKeyRecord, at: datetime) -> bool: ...
@@ -385,6 +396,7 @@ class ApiKeyStore(Protocol):
 def _new_key_record(
     *, project_id: str, name: str, metadata: dict[str, Any] | None = None,
     lineage_id: str | None = None,
+    allowed_models: tuple[str, ...] | None = None,
 ) -> tuple[ApiKeyRecord, str]:
     key_id = secrets.token_hex(12)
     secret = secrets.token_urlsafe(32)
@@ -397,6 +409,7 @@ def _new_key_record(
         created_at=datetime.now(UTC),
         metadata=metadata or {},
         lineage_id=lineage_id if lineage_id is not None else str(uuid4()),
+        allowed_models=allowed_models if allowed_models is None else tuple(allowed_models),
     )
     return record, plaintext
 
@@ -407,9 +420,19 @@ def issue_api_key(
     project_id: str,
     name: str,
     metadata: dict[str, Any] | None = None,
+    allowed_models: tuple[str, ...] | None = None,
 ) -> tuple[ApiKeyRecord, str]:
-    """Create a random key and persist only its SHA-256 digest."""
-    record, plaintext = _new_key_record(project_id=project_id, name=name, metadata=metadata)
+    """Create a random key and persist only its SHA-256 digest.
+
+    ``allowed_models=None`` issues an unrestricted key, which is what every
+    key issued before FS-003 was.
+    """
+    record, plaintext = _new_key_record(
+        project_id=project_id,
+        name=name,
+        metadata=metadata,
+        allowed_models=allowed_models,
+    )
     store.create(record)
     return record, plaintext
 
@@ -428,6 +451,7 @@ def rotate_api_key(store: ApiKeyStore, old_key_id: str) -> tuple[ApiKeyRecord, s
         name=old_record.name,
         metadata=old_record.metadata,
         lineage_id=old_record.lineage_id,
+        allowed_models=old_record.allowed_models,
     )
     if not store.rotate(old_key_id, new_record, datetime.now(UTC)):
         return None

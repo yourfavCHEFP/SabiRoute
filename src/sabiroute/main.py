@@ -20,6 +20,7 @@ from .api.completions import router as completions_router
 from .api.dashboard import mount_dashboard
 from .api.deadline import DeadlineMiddleware, request_deadline_seconds
 from .api.health import router as health_router
+from .api.model_discovery import router as model_discovery_router
 from .api.shutdown import router as shutdown_router
 from .config.remote_access import resolve_bind_host
 from .gateway import GatewayState, build_gateway_state, empty_gateway_state
@@ -243,6 +244,7 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(completions_router)
+    app.include_router(model_discovery_router)
     app.include_router(admin_router)
     app.include_router(chat_router)
     from sabiroute.protocols.messages import (
