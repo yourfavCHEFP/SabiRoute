@@ -1,6 +1,6 @@
 # FS-002: Event webhooks (settlement failure, budget exhaustion, cooldown entry)
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-04, owner). Implementation may start.
 - **Date / owner:** 4 December 2026 / SabiRoute owner
 - **Existing phases:** 07 (observability), 09 (authentication), 10 (budgets), 05–06 (fallback, health cooldown), 17 (security hardening), 18 (regression tests)
 - **Base commit:** `9e09d8e` (`origin/main` head on 2026-12-04)
@@ -99,12 +99,14 @@ This document is accepted when the owner fills the Approval block below and chan
 
 ## Approval
 
-- [ ] Open questions 1–4 answered or defaults accepted.
-- [ ] I accept that this document adds `A5` to `SCOPE_v1.md`'s additions table.
-- [ ] I accept the webhooks block as a new section of `config/config.yaml`, validated at startup like every other section.
-- [ ] I accept that the console stays read-only and the "send a test event" control is a printed command.
+- [x] Open questions 1–4 answered or defaults accepted (delivery never on the request path; budget event carries amounts; `enabled: false` default; no host allow-list in v1).
+- [x] I accept that this document adds `A5` to `SCOPE_v1.md`'s additions table.
+- [x] I accept the webhooks block as a new section of `config/config.yaml`, validated at startup like every other section.
+- [x] I accept that the console stays read-only and the "send a test event" control is a printed command.
 
-Approved by: …  Date: …  Conditions: …
+Approved by: SabiRoute owner  Date: 2026-12-04  Conditions: none
+
+> **Recording note.** Entered by the agent on the owner's explicit instruction of 2026-12-04 ("Accept both"). The owner did not hand-type this block; the acceptance is the owner's.
 
 ## Implementation order (after acceptance)
 

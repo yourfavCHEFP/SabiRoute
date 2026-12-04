@@ -1,6 +1,6 @@
 # FS-003: API-key lifecycle — list and allowlist
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-04, owner). Implementation may start.
 - **Date / owner:** 4 December 2026 / SabiRoute owner
 - **Existing phases:** 09 (authentication and API keys), 04 (virtual models), 11 (capability derivation), 15 (admin console), 18 (regression tests)
 - **Base commit:** `9e09d8e` (`origin/main` head on 2026-12-04)
@@ -93,13 +93,15 @@ Accepted when the owner fills the Approval block and changes the status line to 
 
 ## Approval
 
-- [ ] Open questions 1–4 answered or defaults accepted.
-- [ ] I accept that this document amends `SCOPE_v1.md`.
-- [ ] I accept a nullable additive column on `api_keys` with `NULL` meaning "all models", and no backfill.
-- [ ] I accept that eligibility enforcement lives before health and scoring.
-- [ ] I accept that the console remains read-only and key writes stay at the existing admin endpoints.
+- [x] Open questions 1–4 answered or defaults accepted (`None` = all models; virtual models and combos only; 403 `model_not_allowed`; `/v1/models` ships here, not in FS-001 M0).
+- [x] I accept that this document amends `SCOPE_v1.md`.
+- [x] I accept a nullable additive column on `api_keys` with `NULL` meaning "all models", and no backfill.
+- [x] I accept that eligibility enforcement lives before health and scoring.
+- [x] I accept that the console remains read-only and key writes stay at the existing admin endpoints.
 
-Approved by: …  Date: …  Conditions: …
+Approved by: SabiRoute owner  Date: 2026-12-04  Conditions: none
+
+> **Recording note.** Entered by the agent on the owner's explicit instruction of 2026-12-04 ("Accept both"). The owner did not hand-type this block; the acceptance is the owner's.
 
 ## Implementation order (after acceptance)
 
