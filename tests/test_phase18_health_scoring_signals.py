@@ -96,7 +96,9 @@ def test_snapshot_exposes_the_documented_keys() -> None:
         "total_failures",
         "last_success",
         "last_failure",
+        "last_failure_class",
         "cooldown_until",
+        "cooldown_remaining_seconds",
     }
 
 

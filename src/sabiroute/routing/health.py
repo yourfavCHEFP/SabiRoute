@@ -22,6 +22,11 @@ class DeploymentHealth:
     total_failures: int = 0
     last_success: datetime | None = None
     last_failure: datetime | None = None
+    # A4: the classified reason for the most recent failure (CLAUDE.md §7
+    # vocabulary: timeout, transport, auth, rate_limit, server, client,
+    # provider_unavailable). None means either no failure or an unclassified
+    # one; the console renders both as "unclassified", never as a guess.
+    last_failure_class: str | None = None
     cooldown_until: datetime | None = None
     scoring_events: list[tuple[datetime, bool]] = field(default_factory=list, repr=False)
 
@@ -97,7 +102,7 @@ class HealthRegistry:
         health.cooldown_until = None
         self.backend.append_health(model_name, observed_at, True)
 
-    def mark_failure(self, model_name: str) -> None:
+    def mark_failure(self, model_name: str, failure_class: str | None = None) -> None:
         self.register(model_name)
 
         health = self.deployments[model_name]
@@ -106,6 +111,8 @@ class HealthRegistry:
         health.consecutive_failures += 1
         observed_at = utc_now()
         health.last_failure = observed_at
+        if failure_class:
+            health.last_failure_class = failure_class
         health.scoring_events.append((observed_at, False))
         self.backend.append_health(model_name, observed_at, False)
 
@@ -148,14 +155,18 @@ class HealthRegistry:
             max(observed) if observed else None,
         )
 
-    def snapshot(self) -> dict[str, dict[str, bool | int | datetime | None]]:
+    def snapshot(self) -> dict[str, dict[str, bool | int | float | str | datetime | None]]:
         # `observed` is the honesty bit: false means no success or failure has
         # ever been recorded for this deployment, so `healthy` is None (unknown)
         # rather than a claim. The console renders unobserved entries as
         # unknown, never "up".
-        out: dict[str, dict[str, bool | int | datetime | None]] = {}
+        out: dict[str, dict[str, bool | int | float | str | datetime | None]] = {}
+        now = utc_now()
         for name, health in self.deployments.items():
             observed = bool(health.total_successes or health.total_failures)
+            remaining: float | None = None
+            if health.cooldown_until is not None:
+                remaining = max(0.0, (health.cooldown_until - now).total_seconds())
             out[name] = {
                 "healthy": health.healthy,
                 "observed": observed,
@@ -165,6 +176,8 @@ class HealthRegistry:
                 "total_failures": health.total_failures,
                 "last_success": health.last_success,
                 "last_failure": health.last_failure,
+                "last_failure_class": health.last_failure_class,
                 "cooldown_until": health.cooldown_until,
+                "cooldown_remaining_seconds": remaining,
             }
         return out

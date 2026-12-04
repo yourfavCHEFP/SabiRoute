@@ -22,6 +22,7 @@ from .monitoring.usage import UsageTracker
 from .providers.litellm_client import LiteLLMClient
 from .providers.registry import ProviderRegistry, registry_from_config
 from .quotas import QuotaPolicy
+from .routing.combos import ComboRegistry
 from .routing.health import HealthRegistry
 from .routing.policies import PolicyRegistry
 from .routing.router import Router
@@ -38,6 +39,7 @@ from .security.store_executor import BoundedStoreExecutor
 
 DEFAULT_PROXY_URL = "http://127.0.0.1:4000"
 DEFAULT_ROUTES_PATH = Path(__file__).resolve().parents[2] / "config" / "routes"
+DEFAULT_COMBOS_PATH = Path(__file__).resolve().parents[2] / "config" / "combos"
 
 #: Bounded so an unavailable signals store degrades quickly instead of
 #: stalling the background writer (and, at startup, hydration).
@@ -96,6 +98,9 @@ class GatewayState:
     config: SabiRouteConfig
     registry: ProviderRegistry
     policies: PolicyRegistry
+    # A1: named fallback chains. Empty unless config/combos exists, so a
+    # deployment that never wrote one behaves exactly as before.
+    combos: ComboRegistry
     router: Router
     health: HealthRegistry
     metrics: Metrics
@@ -169,10 +174,22 @@ def build_gateway_state(
             DEFAULT_ROUTES_PATH
         )
         policies = PolicyRegistry.from_directory(routes_path, registry)
+        # A1: combos are optional. A missing directory is a supported state
+        # (no combos), but an unreadable or invalid one is not: like routes,
+        # a malformed chain fails startup instead of silently not existing.
+        combos_path = (os.environ.get("SABIROUTE_COMBOS_PATH") or "").strip()
+        combo_dir = Path(combos_path) if combos_path else DEFAULT_COMBOS_PATH
+        combos = (
+            ComboRegistry.from_directory(combo_dir, registry)
+            if combo_dir.is_dir()
+            else ComboRegistry()
+        )
     else:
         # Explicitly injected configs are used by tests and embedders; keep
-        # their policy defaults independent of the repository's production routes.
+        # their policy and combo defaults independent of the repository's
+        # production routes.
         policies = PolicyRegistry()
+        combos = ComboRegistry()
     signals_backend = _signals_backend_from_env(
         config.routing_scoring.max_signal_age_seconds
     )
@@ -276,6 +293,7 @@ def build_gateway_state(
         config=config,
         registry=registry,
         policies=policies,
+        combos=combos,
         router=router,
         health=health,
         metrics=metrics,
@@ -329,6 +347,7 @@ def empty_gateway_state(*, client: LiteLLMClient | None = None) -> GatewayState:
         config=config,
         registry=registry,
         policies=policies,
+        combos=ComboRegistry(),
         router=router,
         health=health,
         metrics=Metrics(),
