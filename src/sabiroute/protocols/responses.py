@@ -1,0 +1,143 @@
+"""OpenAI Responses protocol entry point (``POST /v1/responses``).
+
+Registered only when ``SABIROUTE_OPENAI_RESPONSES_ENABLED`` is truthy. While the
+flag is off the endpoint does not exist and the gateway answers 404, exactly as
+it does for any protocol it does not speak -- the default.
+
+This is the protocol Codex needs. Since February 2026 ``wire_api = "chat"`` is a
+hard error in Codex and ``responses`` is the only value its ``WireApi`` enum has
+(codex discussion #7782), so a gateway that cannot answer ``/v1/responses``
+cannot serve Codex at all.
+
+The handler parses the Responses body, projects it onto a chat-completions body
+and hands that to ``chat_completions`` *in process*, so routing, health,
+settlement and telemetry stay the same policy path as every other protocol
+(FS-001 goal 4). Text only for now; streaming and tools arrive as the remaining
+M3 steps and are refused in the parse layer until then.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Mapping
+from typing import Annotated, Any, Final
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import ValidationError
+
+from ..api.completions import ChatCompletionRequest, chat_completions
+from ..security.auth import require_client_key
+from .errors import ProtocolError
+from .openai_responses import (
+    ResponsesProtocolError,
+    parse_responses_request,
+    to_responses_error,
+    to_responses_response,
+)
+from .projection import to_chat_completions_body
+
+FLAG_ENV: Final = "SABIROUTE_OPENAI_RESPONSES_ENABLED"
+_TRUTHY: Final = frozenset({"1", "true", "yes", "on"})
+
+_bearer = HTTPBearer(auto_error=False)
+
+router = APIRouter(tags=["protocols"])
+
+
+def responses_protocol_enabled() -> bool:
+    """Return True when the OpenAI Responses protocol is switched on."""
+    return os.environ.get(FLAG_ENV, "").strip().lower() in _TRUTHY
+
+
+def _error_body(message: str) -> dict[str, Any]:
+    return ResponsesProtocolError(message).to_body()
+
+
+def _routing_headers(response: Response) -> dict[str, str]:
+    """Carry the gateway's own routing headers onto the Responses response.
+
+    Same names and values as the chat-completions route, so a client or a support
+    transcript can trace a Responses request through the deployment/policy/attempt
+    fields. Provider-controlled headers and ``content-*`` are never copied.
+    """
+    return {
+        name: value
+        for name, value in response.headers.items()
+        if name.lower().startswith("x-sabiroute-")
+    }
+
+
+def _denial(exc: Any) -> JSONResponse:
+    """Render a gateway denial in the OpenAI error envelope (top level)."""
+    detail = getattr(exc, "detail", None)
+    error = detail.get("error") if isinstance(detail, Mapping) else None
+    message = error.get("message") if isinstance(error, Mapping) else None
+    return JSONResponse(
+        status_code=getattr(exc, "status_code", 401),
+        content=_error_body(
+            message if isinstance(message, str) and message else "The gateway denied the request."
+        ),
+        headers=getattr(exc, "headers", None),
+    )
+
+
+@router.post("/v1/responses")
+async def create_response(
+    payload: dict[str, Any],
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> Response:
+    """Responses request -> chat completions -> Responses object."""
+    try:
+        await require_client_key(request, credentials)
+    except HTTPException as exc:
+        return _denial(exc)
+
+    try:
+        internal = parse_responses_request(payload)
+    except ProtocolError as exc:
+        return JSONResponse(status_code=exc.status_code, content=exc.to_body())
+
+    projected = to_chat_completions_body(internal)
+    try:
+        chat_payload = ChatCompletionRequest.model_validate(projected)
+    except ValidationError:
+        # The projection cannot fail validation for a request that parsed, so this
+        # is a defect, not a client error. Say so without echoing the body.
+        return JSONResponse(status_code=400, content=_error_body(
+            "the translated request could not be validated"
+        ))
+
+    chat_response = await chat_completions(chat_payload, request)
+    headers = _routing_headers(chat_response)
+
+    if not isinstance(chat_response, JSONResponse):
+        return JSONResponse(
+            status_code=500,
+            content=_error_body("the gateway returned an unsupported response shape"),
+            headers=headers,
+        )
+
+    body = json.loads(bytes(chat_response.body))
+    if chat_response.status_code != 200:
+        return JSONResponse(
+            status_code=chat_response.status_code,
+            content=to_responses_error(chat_response.status_code, body),
+            headers=headers,
+        )
+
+    try:
+        projected_response = to_responses_response(body, requested_model=internal.model)
+    except ValueError:
+        # A provider tool call this endpoint cannot represent: it does not serve
+        # tools yet, and answering 200 would hide that from the client.
+        return JSONResponse(
+            status_code=502,
+            content=_error_body("The provider returned a tool call this endpoint cannot serve."),
+            headers=headers,
+        )
+
+    return JSONResponse(status_code=200, content=projected_response, headers=headers)
