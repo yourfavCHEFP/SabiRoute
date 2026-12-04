@@ -21,6 +21,8 @@ Owner decisions are D-01 to D-06 in `SCOPE_v1.md` plus anything the owner states
 | `SCOPE_v1.md` | What to build and in what order; adopted decisions; agreed deferrals | owner and agents | Proposed until signed in `APPROVALS.md` |
 | `ADR-001_memory_trust_boundary.md` | How memory is built safely (rules, threat model, tests) | agents | Proposed |
 | `FS-001_agent_protocol_compatibility.md` | Buildable spec for Anthropic/Responses endpoints, setup CLI, cache passthrough, OTel | agents | Proposed |
+| `FS-002_event_webhooks.md` | Buildable spec for signed event webhooks (request failure, budget exhaustion, cooldown) — Tier B | agents | Accepted (2026-12-04) |
+| `FS-003_api_key_lifecycle.md` | Buildable spec for key listing, per-key model allowlist, and `GET /v1/models` — Tier B | agents | Accepted (2026-12-04) |
 | `BUILD_GUIDE.md` | Working manual, templates, definition of done, status tracker | agents | Working document |
 | `BUILD_MAP.md` | Phase-mapped plan (sequencing superseded by `SCOPE_v1.md`) | agents | Working document |
 | `APPROVALS.md` | How and when the owner accepts a document | owner | Open |

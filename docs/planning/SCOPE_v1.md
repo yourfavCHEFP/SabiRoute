@@ -58,6 +58,8 @@ The twelve catalog items total 104 ideal days.
 | A2 | Prompt-cache passthrough | 01, 07 | Kit | 1-2 (my estimate) | Coding agents send very large prompts. Verified at the pinned LiteLLM version: markers ride inside content blocks that are already forwarded, so the cost is our own translation not stripping them — tests, not features. |
 | A3 | OpenTelemetry export | 07, 15 | Kit | 1-2 (my estimate) | Off by default. No prompt content in spans. |
 | A4 | Phase 0 hygiene | 17, 19 | 0 | 1-2 (my estimate) | Pin every third-party Action to a full commit SHA, including `claude.yml`; add a `permissions:` block to `ci.yml`; review the `claude.yml` triggers, write scopes and third-party base URL; pin the `uv` image by digest; raise the LiteLLM floor in `pyproject.toml` (the lockfile already pins 1.110.2). |
+| A5 | Event webhooks (settlement failure, budget exhaustion, cooldown entry) | 05-07, 09, 10, 17, 18 | Tier B | 4 (my estimate) | Specified in FS-002, accepted 2026-12-04. Three named events, signed delivery off the request path, bounded queue, read-only console surface. |
+| A6 | API-key lifecycle: key listing and per-key model allowlist | 04, 09, 11, 15, 18 | Tier B | 5 (my estimate) | Specified in FS-003, accepted 2026-12-04. `GET /admin/api-keys`, nullable `allowed_models` enforced at eligibility, and `GET /v1/models` as its read surface. Resolves the per-key model-access decision left open by the Tier B analysis. |
 
 ## Deferrals: agreed
 
