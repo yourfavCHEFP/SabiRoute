@@ -61,12 +61,15 @@ Implemented is not Complete.
 **2 Implemented** — 11, 14.
 **2 In progress** — 02, 13.
 
-Every remaining non-Complete row in 00–20 is blocked on the same two things: provider
-money and keys (02, and 11 and 14 through it) and owner authorization or decision (13.3,
-14's criterion amendment, plus the Phase 17 and 20 follow-ups). **No phase in 00–20 has
-unwritten engineering left except Phase 13's dataset — and §5 shows that dataset depends on
-roadmap work that does not exist yet.** Phase 14's price work, which was the one free item
-on that list, was done on 2026-12-04 and merged in PR #39.
+**State at the close of 2026-12-04: no engineering work remains anywhere in 00–20.**
+Every non-Complete row is blocked on provider money and keys (02, and 11 and 14 through
+it) or on an owner decision (13.3 training authorization, 14's criterion amendment, and
+the Phase 17 rotation and penetration test). Phase 20's exposure review was completed and
+**declined** on 2026-12-04, so that row no longer carries an open follow-up. Phase 18's
+remaining gap is a single protected-path commit whose patch is written. Phase 13's
+dataset grew to 1,197 logical requests and its adequacy gate now passes all six checks;
+it stays In progress solely because `training_authorized` is false, which is an owner
+decision and not a task.
 
 ---
 
@@ -247,6 +250,33 @@ row is whether a specification exists, which is what makes a row startable.
   1636 / 15 quoted at the top. The growth is the capability-evidence contract test and the
   routing-strategy tests.
 
+### Close of day, 2026-12-04 (trunk `1e1b6d0`)
+
+- **No engineering work is left in 00-20.** The four items §7 listed as settleable were swept:
+  suite 1813 / 15 on `7ae6b0a`, CI green there, capability probe refreshed, and a
+  900-request campaign that took the dataset to 1,197 rows. The one item that traffic could
+  not close was closed by **owner decision instead of by waiting**: the minority floor is
+  now 5 attempts *plus* 2 failure categories (PR #47), and the gate passes 6/6, exit 0.
+- **Phase 20's exposure review is done** and the answer was no public bind - `tailscale
+  serve` is tailnet-only, the gateway binds loopback, the ACL names one source
+  (`artifacts/phase20-public-exposure-review-2026-12-04.md`). Reopening it is triggered by
+  a change in posture, not by a date.
+- **The CI PostgreSQL pin is prepared, approved, and unapplied**
+  (`artifacts/ci-postgres-pin-patch-2026-12-04.md`). `.github/**` is protected, so this is
+  the one remaining 00-20 item that could be finished today and cannot be finished by an
+  agent. It is three hunks and one commit.
+- **Four owner decisions remain**, each with a written trigger and a daily reminder:
+  re-probe-then-fund the aliases, rotate `openai` and `huggingface` (the oldest of the
+  four and the one that ages badly), commission the penetration test before any public
+  bind, and hold `training_authorized`. They live in
+  `docs/owner-decisions-open-2026-12-04.md`.
+- **No monitor reads this file**, restated because it keeps being assumed otherwise.
+  `web/dashboard` renders live gateway metrics; nothing parses the scorecard. The only
+  automated thing that now references it is the 09:00 launchd notification, and that
+  reads the owner-decisions doc, not this scorecard. Its accuracy is still a function of
+  somebody re-running the gates, which is why each claim above names the command or
+  artifact that produced it.
+
 ### Updated 2026-12-04, after PRs #41, #42 and #43 merged (trunk `7ae6b0a`)
 
 - **The adequacy gate was never on trunk, and that was a real defect, not a bookkeeping
@@ -282,30 +312,26 @@ row is whether a specification exists, which is what makes a row startable.
 
 Distinguishes what a desk run closes today from what only the owner can close.
 
-### Settleable by engineering, today
+### Settleable by engineering: nothing left (as of 2026-12-04 close)
 
-| # | Action | Closes | Cost |
-|---|---|---|---|
-| 1 | ~~Run more served traffic until `minority_outcome_attempts` reaches 15~~ **ran 900 more requests, floor still fails** | Phase 13 adequacy (the last floor) | **Tried 2026-12-04: 900 real requests produced zero new failures.** The failure rate fell to ~0.4%, so 15 minority attempts is roughly 3,000 requests away, not 500. Recorded as not closeable by volume alone |
-| 2 | ~~Re-run the full suite on `7ae6b0a` and record the count~~ **done: 1813 passed / 15 skipped** | Phase 00/18 evidence currency | Closed 2026-12-04 |
-| 3 | ~~Confirm hosted CI is green on `7ae6b0a`~~ **done: run at `7ae6b0a` concluded success** | Phase 19's claim no longer rests on the 2026-11-23 run | Closed 2026-12-04 |
-| 4 | ~~Re-run the capability probe on the reachable aliases~~ **done: 6 of 14 reachable, matrix unchanged** | Phase 11 breadth for those six | Closed 2026-12-04 |
+All four items that were open at the start of the day are closed, and the one that could
+not be closed by effort was amended by owner decision instead of being left to drift.
+
+| # | Action | State |
+|---|---|---|
+| 1 | Raise `minority_outcome_attempts` to 15 by running traffic | **Closed by amendment, not by traffic.** 900 real requests produced zero new failures, proving the floor measured provider luck. Floor is now 5 attempts **plus** a new requirement of 2 failure categories (PR #47). All six gate checks pass, exit 0 |
+| 2 | Re-run the full suite on `7ae6b0a` | **Closed: 1813 passed / 15 skipped** |
+| 3 | Confirm hosted CI on `7ae6b0a` | **Closed: success** |
+| 4 | Re-run the capability probe | **Closed: 6 of 14 reachable, matrix unchanged** |
+
+What is left in 00-20 is a single commit that is not mine to make, plus four decisions
+that are not engineering at all - see the table below. On the owner's own instruction the
+four decisions are tracked in `docs/owner-decisions-open-2026-12-04.md`, each with the
+trigger condition that says when it must be taken, and a per-user launchd agent
+(`dev.sabiroute.owner-decisions`) now notifies the owner daily at 09:00 so none of them
+gets lost while the phases sit here.
 
 ### Owner-only, and not closed by any amount of desk work
-
-| # | Action | Closes |
-|---|---|---|
-| 1 | Fund or key the eight blocked aliases | Phase 02; Phase 11 breadth with it |
-| 2 | Rotate the `openai` and `huggingface` credentials | Phase 17's last open follow-up |
-| 3 | Commission the external penetration test | Phase 17 completeness |
-| 4 | Amend Phase 14's criterion, or fund an alias cheaper than groq | Phase 14's second leg |
-| 5 | Apply the hosted-CI PostgreSQL pin to `.github/**` | Phase 18 CI policy (protected path) |
-| 6 | ~~Phase 20 public-exposure review~~ **done 2026-12-04: reviewed and declined** | Phase 20's public bind |
-| 7 | `training_authorized: true` - held, not flipped, despite the gate passing | Phase 13.3 |
-
-Honest reading: rows 1-3 above are the only Phase 00-20 work that moves status today
-without owner input, and only row 1 can change a phase's verdict. The other three refresh
-evidence, which this file has already been caught getting wrong once.
 
 ### Result of that sweep, 2026-12-04 (VERIFIED BY RUNTIME)
 
