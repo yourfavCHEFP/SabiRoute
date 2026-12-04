@@ -38,13 +38,17 @@ from .projection import STOP_REASONS
 _DATA_PREFIX: Final = "data:"
 
 
-def _sse(event: str, payload: Mapping[str, Any]) -> str:
-    """One SSE frame. Compact separators keep the wire form stable for clients."""
+def sse_frame(event: str, payload: Mapping[str, Any]) -> str:
+    """One SSE frame. Compact separators keep the wire form stable for clients.
+
+    Shared with the Responses adapter: both framings wrap the same chunks, so
+    there is one encoder and one decoder for the gateway's SSE dialect.
+    """
     body = json.dumps(dict(payload), separators=(",", ":"))
     return f"event: {event}\ndata: {body}\n\n"
 
 
-def _parse(frame: object) -> Mapping[str, Any] | None:
+def parse_chunk(frame: object) -> Mapping[str, Any] | None:
     """The JSON payload of one provider SSE frame, or None when it carries none.
 
     The iterator yields whole ``data: ...\\n\\n`` frames, but a provider (or a
@@ -109,7 +113,7 @@ class _StreamState:
         self.finished = False
 
     def start(self) -> str:
-        return _sse(
+        return sse_frame(
             "message_start",
             {
                 "type": "message_start",
@@ -133,7 +137,7 @@ class _StreamState:
         self.open_index = self.next_index
         self.next_index += 1
         self.open_kind = kind
-        return _sse(
+        return sse_frame(
             "content_block_start",
             {
                 "type": "content_block_start",
@@ -145,7 +149,7 @@ class _StreamState:
     def close_block(self) -> str | None:
         if self.open_index is None:
             return None
-        event = _sse(
+        event = sse_frame(
             "content_block_stop",
             {"type": "content_block_stop", "index": self.open_index},
         )
@@ -160,7 +164,7 @@ class _StreamState:
             events.append(closing)
         self.finished = True
         events.append(
-            _sse(
+            sse_frame(
                 "message_delta",
                 {
                     "type": "message_delta",
@@ -169,7 +173,7 @@ class _StreamState:
                 },
             )
         )
-        events.append(_sse("message_stop", {"type": "message_stop"}))
+        events.append(sse_frame("message_stop", {"type": "message_stop"}))
         return events
 
 
@@ -184,7 +188,7 @@ def _text_events(state: _StreamState, text: str, *, role_only: bool) -> list[str
     if state.open_index is None:
         events.append(state.open_block("text", {"type": "text", "text": ""}))
     events.append(
-        _sse(
+        sse_frame(
             "content_block_delta",
             {
                 "type": "content_block_delta",
@@ -218,7 +222,7 @@ def _tool_events(state: _StreamState, call: Mapping[str, Any]) -> list[str]:
 
     if isinstance(arguments, str) and arguments and state.open_index is not None:
         events.append(
-            _sse(
+            sse_frame(
                 "content_block_delta",
                 {
                     "type": "content_block_delta",
@@ -244,13 +248,13 @@ async def to_messages_stream(
     yield state.start()
 
     async for frame in frames:
-        chunk = _parse(frame)
+        chunk = parse_chunk(frame)
         if chunk is None:
             continue
 
         error = chunk.get("error")
         if isinstance(error, Mapping):
-            yield _sse("error", _error_event(error))
+            yield sse_frame("error", _error_event(error))
             return
 
         choices = chunk.get("choices")

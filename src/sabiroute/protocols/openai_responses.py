@@ -1,17 +1,18 @@
 """Parse and project the OpenAI Responses protocol (``POST /v1/responses``).
 
-Two directions, both text-only for now:
+Two directions:
 
 * ``parse_responses_request`` turns a Responses body into the protocol-neutral
-  :class:`InternalRequest` the rest of the gateway already reads.
+  :class:`InternalRequest` the rest of the gateway already reads -- messages,
+  ``function_call`` / ``function_call_output`` items, system instructions,
+  sampling parameters, function tools and ``tool_choice``.
 * ``to_responses_response`` turns a chat-completions success body back into the
-  Responses shape.
+  Responses shape, including ``function_call`` output items.
 
-Text only is a deliberate, stated boundary. Streaming and function tools are the
-next two steps of M3; until then a request that needs them is refused with a
-Responses-shaped 400 rather than served as if it were text. Dropping a tool or a
-stream flag and answering 200 would change what the model was asked to do --
-the failure FS-001 names as "never silently dropped".
+Content this layer cannot represent -- images, built-in tool types, unknown item
+or role types -- is refused with a Responses-shaped 400 rather than served as if
+it were text. Dropping it and answering 200 would change what the model was
+asked to do: the failure FS-001 names as "never silently dropped".
 
 ``instructions`` becomes the internal ``system`` field, and a leading ``system``
 or ``developer`` message folds into it, because that is the one representation
@@ -21,13 +22,22 @@ it as a leading message.
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import uuid4
 
 from .errors import ProtocolError
-from .internal import InternalMessage, InternalRequest, TextBlock
+from .internal import (
+    InternalMessage,
+    InternalRequest,
+    TextBlock,
+    ToolChoice,
+    ToolDefinition,
+    ToolResultBlock,
+    ToolUseBlock,
+)
 
 #: Content part types that carry text. Responses names user text ``input_text``
 #: and assistant text ``output_text``; both are plain text to this layer.
@@ -79,6 +89,27 @@ def _text_of_content(content: object) -> str:
     return "\n\n".join(parts)
 
 
+def _arguments_of(raw: object) -> Mapping[str, Any]:
+    """Parse a ``function_call`` item's ``arguments`` string into a mapping.
+
+    Responses sends arguments as a JSON *string*, exactly as chat-completions
+    does. Anything that is not a JSON object is refused rather than forwarded as
+    an empty mapping: a malformed call would otherwise reach the provider as a
+    call with no arguments, which is a different call.
+    """
+    if isinstance(raw, Mapping):
+        return raw
+    if not isinstance(raw, str):
+        raise _refuse("a 'function_call' item's 'arguments' must be a JSON string")
+    try:
+        decoded = json.loads(raw)
+    except ValueError:
+        raise _refuse("a 'function_call' item's 'arguments' must be valid JSON") from None
+    if not isinstance(decoded, Mapping):
+        raise _refuse("a 'function_call' item's 'arguments' must be a JSON object")
+    return decoded
+
+
 def _messages_from_input(
     raw: object,
 ) -> tuple[list[InternalMessage], list[TextBlock]]:
@@ -95,9 +126,46 @@ def _messages_from_input(
         if not isinstance(item, Mapping):
             raise _refuse("each input item must be an object")
         item_type = item.get("type", "message")
+
+        if item_type == "function_call":
+            # An assistant turn that asked for a tool. ``call_id`` is what the
+            # following ``function_call_output`` links back to, so it becomes the
+            # block id rather than a freshly minted one.
+            call_id = item.get("call_id")
+            name = item.get("name")
+            if not isinstance(call_id, str) or not call_id:
+                raise _refuse("a 'function_call' item must carry a 'call_id'")
+            if not isinstance(name, str) or not name:
+                raise _refuse("a 'function_call' item must carry a 'name'")
+            messages.append(
+                InternalMessage(
+                    role="assistant",
+                    blocks=(
+                        ToolUseBlock(
+                            id=call_id, name=name, input=_arguments_of(item.get("arguments"))
+                        ),
+                    ),
+                )
+            )
+            continue
+
+        if item_type == "function_call_output":
+            call_id = item.get("call_id")
+            if not isinstance(call_id, str) or not call_id:
+                raise _refuse("a 'function_call_output' item must carry a 'call_id'")
+            output = item.get("output")
+            text = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
+            messages.append(
+                InternalMessage(
+                    role="user",
+                    blocks=(ToolResultBlock(tool_use_id=call_id, text=text),),
+                )
+            )
+            continue
+
         if item_type != "message":
-            # ``function_call`` / ``function_call_output`` / built-in tools all
-            # arrive as item types; they are M3's remaining steps, not text.
+            # Built-in tools (``web_search_call`` and friends) are item types
+            # this gateway does not execute; refusing by name keeps them visible.
             raise _refuse(f"input item type {item_type!r} is not supported yet")
 
         role = item.get("role")
@@ -123,18 +191,84 @@ def _messages_from_input(
     return messages, system
 
 
+def _tools_of(raw: object) -> tuple[ToolDefinition, ...]:
+    """Project Responses ``tools`` onto the internal tool definitions.
+
+    Responses declares a function flat (``{"type": "function", "name": ...}``),
+    where chat-completions nests it under ``function``; both mean the same tool.
+    A tool type this gateway cannot execute (``web_search``, ``file_search``,
+    ``code_interpreter``) is refused by name rather than dropped.
+    """
+    if raw is None:
+        return ()
+    if not isinstance(raw, Sequence) or isinstance(raw, (bytes, bytearray)):
+        raise _refuse("'tools' must be a list")
+
+    definitions: list[ToolDefinition] = []
+    for tool in raw:
+        if not isinstance(tool, Mapping):
+            raise _refuse("each tool must be an object")
+        kind = tool.get("type")
+        if kind != "function":
+            raise _refuse(f"tool type {kind!r} is not supported yet")
+        name = tool.get("name")
+        if not isinstance(name, str) or not name:
+            raise _refuse("a function tool must carry a non-empty 'name'")
+        parameters = tool.get("parameters")
+        if parameters is not None and not isinstance(parameters, Mapping):
+            raise _refuse(f"tool {name!r} must carry a 'parameters' object")
+        description = tool.get("description")
+        if description is not None and not isinstance(description, str):
+            raise _refuse(f"tool {name!r} must carry a string 'description'")
+        definitions.append(
+            ToolDefinition(
+                name=name,
+                input_schema=parameters or {"type": "object", "properties": {}},
+                description=description,
+            )
+        )
+    return tuple(definitions)
+
+
+#: Responses ``tool_choice`` strings -> the internal vocabulary. ``required``
+#: is what Responses calls "must call some tool"; the internal name is ``any``.
+_TOOL_CHOICE_MODES = {"auto": "auto", "none": "none", "required": "any"}
+
+
+def _tool_choice_of(raw: object, tools: tuple[ToolDefinition, ...]) -> ToolChoice:
+    if raw is None:
+        return ToolChoice()
+    if isinstance(raw, str):
+        mode = _TOOL_CHOICE_MODES.get(raw)
+        if mode is None:
+            raise _refuse(f"tool_choice {raw!r} is not supported yet")
+        return ToolChoice(mode=mode)  # type: ignore[arg-type]
+    if isinstance(raw, Mapping):
+        if raw.get("type") != "function":
+            raise _refuse(
+                f"tool_choice of type {raw.get('type')!r} is not supported yet"
+            )
+        name = raw.get("name")
+        if not isinstance(name, str) or not name:
+            raise _refuse("a function tool_choice must carry a non-empty 'name'")
+        if tools and name not in {tool.name for tool in tools}:
+            raise _refuse(f"tool_choice names {name!r}, which is not in 'tools'")
+        return ToolChoice(mode="tool", name=name)
+    raise _refuse("'tool_choice' must be a string or an object")
+
+
 def parse_responses_request(payload: Mapping[str, Any]) -> InternalRequest:
     """Validate a Responses body and project it onto the internal request."""
     model = payload.get("model")
     if not isinstance(model, str) or not model:
         raise _refuse("'model' is required and must be a non-empty string")
 
-    if payload.get("stream") is not None and payload.get("stream") is not False:
-        raise _refuse("streaming is not supported on this endpoint yet")
+    stream = payload.get("stream")
+    if stream is not None and not isinstance(stream, bool):
+        raise _refuse("'stream' must be a boolean")
 
-    tools = payload.get("tools")
-    if tools:
-        raise _refuse("function tools are not supported on this endpoint yet")
+    tools = _tools_of(payload.get("tools"))
+    tool_choice = _tool_choice_of(payload.get("tool_choice"), tools)
 
     messages, system = _messages_from_input(payload.get("input"))
 
@@ -163,7 +297,9 @@ def parse_responses_request(payload: Mapping[str, Any]) -> InternalRequest:
         max_tokens=max_tokens,
         temperature=float(temperature) if temperature is not None else None,
         top_p=float(top_p) if top_p is not None else None,
-        stream=False,
+        stream=bool(stream),
+        tools=tools,
+        tool_choice=tool_choice,
     )
 
 
@@ -171,6 +307,42 @@ def _response_id(upstream_id: object) -> str:
     if isinstance(upstream_id, str) and upstream_id:
         return f"resp_{upstream_id}"
     return f"resp_{uuid4().hex}"
+
+
+def _function_call_items(raw: object) -> list[dict[str, Any]]:
+    """Project provider ``tool_calls`` onto Responses ``function_call`` items.
+
+    The provider's ``arguments`` string is carried through unchanged rather than
+    re-serialised: re-encoding would reorder keys and change the bytes the model
+    produced. A call missing its name or id raises, because emitting an item a
+    client cannot link back to its result would be worse than a 502.
+    """
+    if not isinstance(raw, list):
+        return []
+    items: list[dict[str, Any]] = []
+    for call in raw:
+        if not isinstance(call, Mapping):
+            raise ValueError("provider returned an unreadable tool call")
+        function = call.get("function")
+        function = function if isinstance(function, Mapping) else {}
+        name = function.get("name")
+        call_id = call.get("id")
+        if not isinstance(name, str) or not name:
+            raise ValueError("provider returned a tool call with no name")
+        if not isinstance(call_id, str) or not call_id:
+            raise ValueError("provider returned a tool call with no id")
+        arguments = function.get("arguments")
+        items.append(
+            {
+                "type": "function_call",
+                "id": f"fc_{call_id}",
+                "call_id": call_id,
+                "name": name,
+                "arguments": arguments if isinstance(arguments, str) else "{}",
+                "status": "completed",
+            }
+        )
+    return items
 
 
 def to_responses_response(
@@ -182,18 +354,16 @@ def to_responses_response(
     the provider's own ``model`` names an upstream deployment, a routing fact the
     client did not ask about.
 
-    A provider tool call raises ``ValueError``: this endpoint does not serve tools
-    yet, so returning a text response that omits the call would misreport what the
-    provider actually answered.
+    A tool call becomes a ``function_call`` output item beside the message item,
+    with the provider's ``arguments`` string carried through byte-for-byte: the
+    client assembles exactly the JSON the provider produced, as it does on the
+    chat-completions and Messages routes.
     """
     choices = body.get("choices")
     first = choices[0] if isinstance(choices, list) and choices else None
     choice: Mapping[str, Any] = first if isinstance(first, Mapping) else {}
     message = choice.get("message")
     message = message if isinstance(message, Mapping) else {}
-
-    if message.get("tool_calls"):
-        raise ValueError("provider returned a tool call")
 
     raw_content = message.get("content")
     text = raw_content if isinstance(raw_content, str) else ""
@@ -209,6 +379,19 @@ def to_responses_response(
     response_id = _response_id(body.get("id"))
     status = "incomplete" if truncated else "completed"
 
+    output: list[dict[str, Any]] = []
+    if text:
+        output.append(
+            {
+                "type": "message",
+                "id": f"msg_{response_id[len('resp_') :]}",
+                "status": status,
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": text, "annotations": []}],
+            }
+        )
+    output.extend(_function_call_items(message.get("tool_calls")))
+
     return {
         "id": response_id,
         "object": "response",
@@ -218,15 +401,7 @@ def to_responses_response(
         "incomplete_details": {"reason": "max_output_tokens"} if truncated else None,
         "instructions": None,
         "model": requested_model,
-        "output": [
-            {
-                "type": "message",
-                "id": f"msg_{response_id[len('resp_') :]}",
-                "status": status,
-                "role": "assistant",
-                "content": [{"type": "output_text", "text": text, "annotations": []}],
-            }
-        ],
+        "output": output,
         "output_text": text,
         "parallel_tool_calls": True,
         "tool_choice": "auto",

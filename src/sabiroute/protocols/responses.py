@@ -12,8 +12,13 @@ cannot serve Codex at all.
 The handler parses the Responses body, projects it onto a chat-completions body
 and hands that to ``chat_completions`` *in process*, so routing, health,
 settlement and telemetry stay the same policy path as every other protocol
-(FS-001 goal 4). Text only for now; streaming and tools arrive as the remaining
-M3 steps and are refused in the parse layer until then.
+(FS-001 goal 4).
+
+Streaming is re-framed from the gateway's chat-completions SSE into Responses
+events by ``responses_streaming.py``, so routing, health, settlement and
+telemetry are the same on both paths. Function tools round-trip too: Responses
+``tools`` project onto chat ``tools``, and a provider ``tool_calls`` reply comes
+back as ``function_call`` output items.
 """
 
 from __future__ import annotations
@@ -24,7 +29,7 @@ from collections.abc import Mapping
 from typing import Annotated, Any, Final
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import ValidationError
 
@@ -38,6 +43,7 @@ from .openai_responses import (
     to_responses_response,
 )
 from .projection import to_chat_completions_body
+from .responses_streaming import to_responses_stream
 
 FLAG_ENV: Final = "SABIROUTE_OPENAI_RESPONSES_ENABLED"
 _TRUTHY: Final = frozenset({"1", "true", "yes", "on"})
@@ -114,6 +120,18 @@ async def create_response(
     chat_response = await chat_completions(chat_payload, request)
     headers = _routing_headers(chat_response)
 
+    if isinstance(chat_response, StreamingResponse):
+        headers["Cache-Control"] = "no-cache"
+        headers["X-Accel-Buffering"] = "no"
+        return StreamingResponse(
+            to_responses_stream(
+                chat_response.body_iterator, requested_model=internal.model
+            ),
+            status_code=200,
+            media_type="text/event-stream",
+            headers=headers,
+        )
+
     if not isinstance(chat_response, JSONResponse):
         return JSONResponse(
             status_code=500,
@@ -132,11 +150,11 @@ async def create_response(
     try:
         projected_response = to_responses_response(body, requested_model=internal.model)
     except ValueError:
-        # A provider tool call this endpoint cannot represent: it does not serve
-        # tools yet, and answering 200 would hide that from the client.
+        # A provider tool call missing the name or id a client needs to link it
+        # to its result. Answering 200 would hide an unusable call.
         return JSONResponse(
             status_code=502,
-            content=_error_body("The provider returned a tool call this endpoint cannot serve."),
+            content=_error_body("The provider returned a tool call this endpoint could not read."),
             headers=headers,
         )
 

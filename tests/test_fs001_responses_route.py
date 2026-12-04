@@ -12,6 +12,7 @@ Mirrors the Messages conformance file. Two layers are pinned:
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -24,6 +25,7 @@ from conftest import (
 from fastapi.testclient import TestClient
 
 from sabiroute.config.models import SabiRouteConfig
+from sabiroute.config.validation import validate_config
 from sabiroute.gateway import build_gateway_state
 from sabiroute.main import create_app
 from sabiroute.protocols.responses import FLAG_ENV, responses_protocol_enabled
@@ -75,6 +77,151 @@ def _client(
 
 def _auth(key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
+
+
+def _tools_config() -> SabiRouteConfig:
+    """A config whose only deployment is verified for tool use.
+
+    Health and capability eligibility are hard constraints (CLAUDE.md §6), so a
+    tool request only routes where the catalog says the deployment serves it.
+    """
+    return validate_config(
+        SabiRouteConfig.from_mapping(
+            {
+                "model_list": [
+                    {
+                        "model_name": "primary",
+                        "capabilities": {
+                            "chat": True,
+                            "streaming": True,
+                            "tool_use": True,
+                        },
+                        "litellm_params": {
+                            "model": "openai/gpt-4o-mini",
+                            "api_key": "os.environ/OPENAI_API_KEY",
+                        },
+                    }
+                ]
+            }
+        )
+    )
+
+
+TOOLS = [
+    {
+        "type": "function",
+        "name": "lookup",
+        "description": "Look something up",
+        "parameters": {"type": "object", "properties": {"q": {"type": "string"}}},
+    }
+]
+
+
+class _EventStream:
+    """Mirrors the execution client's stream handle, whose ``events`` is called."""
+
+    def __init__(self, events: Any) -> None:
+        self._events = events
+
+    def events(self) -> Any:
+        return self._events
+
+    async def aclose(self) -> None:
+        return None
+
+
+class StreamingStub(StubLiteLLMClient):
+    """Emits supplied chat-completions SSE frames for a streamed request."""
+
+    def __init__(self, frames: list[Any]) -> None:
+        super().__init__()
+        self.frames = frames
+
+    async def start_chat_completion_stream(
+        self, decision: Any, messages: Any, **extra: Any
+    ) -> Any:
+        self.calls.append(decision.deployment)
+
+        async def _frames() -> Any:
+            for frame in self.frames:
+                if isinstance(frame, bytes):
+                    yield frame
+                elif isinstance(frame, str) and frame.startswith("data:"):
+                    yield frame.encode()
+                elif isinstance(frame, str):
+                    yield f"data: {frame}\n\n".encode()
+                else:
+                    yield f"data: {json.dumps(frame)}\n\n".encode()
+
+        return _EventStream(_frames())
+
+
+def _events(payload: str) -> list[str]:
+    return [
+        line[len("event: ") :]
+        for line in payload.splitlines()
+        if line.startswith("event: ")
+    ]
+
+
+def _chunk(**fields: Any) -> dict[str, Any]:
+    return {
+        "id": "chatcmpl-1",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "primary",
+        **fields,
+    }
+
+
+STREAM_TEXT_FRAMES: list[Any] = [
+    _chunk(choices=[{"delta": {"role": "assistant", "content": ""}, "finish_reason": None}]),
+    _chunk(choices=[{"delta": {"content": "hello"}, "finish_reason": None}]),
+    _chunk(choices=[{"delta": {"content": " world"}, "finish_reason": None}]),
+    _chunk(
+        choices=[{"delta": {}, "finish_reason": "stop"}],
+        usage={"prompt_tokens": 4, "completion_tokens": 2},
+    ),
+    "[DONE]",
+]
+
+STREAM_TOOL_FRAMES: list[Any] = [
+    _chunk(
+        choices=[
+            {
+                "delta": {
+                    "role": "assistant",
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "lookup", "arguments": ""},
+                        }
+                    ],
+                },
+                "finish_reason": None,
+            }
+        ]
+    ),
+    _chunk(
+        choices=[
+            {
+                "delta": {
+                    "tool_calls": [
+                        {"index": 0, "function": {"arguments": '{"q":"x"}'}}
+                    ]
+                },
+                "finish_reason": None,
+            }
+        ]
+    ),
+    _chunk(
+        choices=[{"delta": {}, "finish_reason": "tool_calls"}],
+        usage={"prompt_tokens": 4, "completion_tokens": 3},
+    ),
+    "[DONE]",
+]
 
 
 # --- the flag gate ----------------------------------------------------------
@@ -192,34 +339,18 @@ def test_routing_headers_are_carried(monkeypatch: pytest.MonkeyPatch) -> None:
 # --- refusals ---------------------------------------------------------------
 
 
-def test_streaming_is_refused_until_it_is_built(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    client, key = _client(monkeypatch)
-    response = client.post(
-        "/v1/responses", json={**TEXT_BODY, "stream": True}, headers=_auth(key)
-    )
-
-    assert response.status_code == 400
-    assert "streaming" in response.json()["error"]["message"]
-    assert response.json()["error"]["type"] == "invalid_request_error"
-
-
-def test_tools_are_refused_until_they_are_built(
+def test_builtin_tool_type_is_refused_by_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, key = _client(monkeypatch)
     response = client.post(
         "/v1/responses",
-        json={
-            **TEXT_BODY,
-            "tools": [{"type": "function", "name": "lookup", "parameters": {}}],
-        },
+        json={**TEXT_BODY, "tools": [{"type": "web_search"}]},
         headers=_auth(key),
     )
 
     assert response.status_code == 400
-    assert "tools" in response.json()["error"]["message"]
+    assert "web_search" in response.json()["error"]["message"]
 
 
 def test_image_content_part_is_refused_by_name(
@@ -280,7 +411,102 @@ def test_gateway_refusal_keeps_the_openai_envelope(
     }
 
 
-def test_provider_tool_call_is_a_502_not_a_silent_text_reply(
+# --- M3 step 2: function tools ---------------------------------------------
+
+
+def test_tools_are_projected_onto_chat_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = RecordingStub()
+    client, key = _client(monkeypatch, stub, _tools_config())
+    client.post(
+        "/v1/responses",
+        json={
+            "model": "primary",
+            "input": "hi",
+            "tools": TOOLS,
+            "tool_choice": "required",
+        },
+        headers=_auth(key),
+    )
+
+    sent = stub.requests[0]
+    assert sent["tools"] == [
+        {
+            "type": "function",
+            "function": {
+                "name": "lookup",
+                "description": "Look something up",
+                "parameters": {"type": "object", "properties": {"q": {"type": "string"}}},
+            },
+        }
+    ]
+    # Responses' ``required`` is chat's ``required`` too: "must call some tool".
+    assert sent["tool_choice"] == "required"
+
+
+def test_named_tool_choice_selects_that_tool(monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = RecordingStub()
+    client, key = _client(monkeypatch, stub, _tools_config())
+    client.post(
+        "/v1/responses",
+        json={
+            "model": "primary",
+            "input": "hi",
+            "tools": TOOLS,
+            "tool_choice": {"type": "function", "name": "lookup"},
+        },
+        headers=_auth(key),
+    )
+
+    assert stub.requests[0]["tool_choice"] == {
+        "type": "function",
+        "function": {"name": "lookup"},
+    }
+
+
+def test_function_call_items_round_trip_as_tool_messages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub = RecordingStub()
+    client, key = _client(monkeypatch, stub, _tools_config())
+    client.post(
+        "/v1/responses",
+        json={
+            "model": "primary",
+            "input": [
+                {"role": "user", "content": "look it up"},
+                {
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "lookup",
+                    "arguments": '{"q":"x"}',
+                },
+                {
+                    "type": "function_call_output",
+                    "call_id": "call_1",
+                    "output": "result",
+                },
+            ],
+            "tools": TOOLS,
+        },
+        headers=_auth(key),
+    )
+
+    messages = stub.requests[0]["messages"]
+    assert messages[1] == {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "lookup", "arguments": '{"q": "x"}'},
+            }
+        ],
+    }
+    assert messages[2] == {"role": "tool", "tool_call_id": "call_1", "content": "result"}
+
+
+def test_provider_tool_call_becomes_function_call_items(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     stub = RecordingStub(
@@ -295,8 +521,52 @@ def test_provider_tool_call_is_a_502_not_a_silent_text_reply(
                             {
                                 "id": "call_1",
                                 "type": "function",
-                                "function": {"name": "lookup", "arguments": "{}"},
+                                "function": {"name": "lookup", "arguments": '{"q":"x"}'},
                             }
+                        ],
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 4},
+        }
+    )
+    client, key = _client(monkeypatch, stub, _tools_config())
+    response = client.post(
+        "/v1/responses",
+        json={"model": "primary", "input": "hi", "tools": TOOLS},
+        headers=_auth(key),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "completed"
+    assert body["output_text"] == ""
+    assert body["output"] == [
+        {
+            "type": "function_call",
+            "id": "fc_call_1",
+            "call_id": "call_1",
+            "name": "lookup",
+            "arguments": '{"q":"x"}',
+            "status": "completed",
+        }
+    ]
+
+
+def test_provider_tool_call_without_a_name_is_a_502(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub = RecordingStub(
+        {
+            "id": "chatcmpl-tools",
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {"id": "call_1", "type": "function", "function": {}}
                         ],
                     },
                     "finish_reason": "tool_calls",
@@ -304,8 +574,98 @@ def test_provider_tool_call_is_a_502_not_a_silent_text_reply(
             ],
         }
     )
-    client, key = _client(monkeypatch, stub)
-    response = client.post("/v1/responses", json=TEXT_BODY, headers=_auth(key))
+    client, key = _client(monkeypatch, stub, _tools_config())
+    response = client.post(
+        "/v1/responses",
+        json={"model": "primary", "input": "hi", "tools": TOOLS},
+        headers=_auth(key),
+    )
 
     assert response.status_code == 502
     assert "tool call" in response.json()["error"]["message"]
+
+
+# --- M3 step 2: streaming ---------------------------------------------------
+
+
+def test_stream_returns_the_responses_event_sequence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub = StreamingStub(STREAM_TEXT_FRAMES)
+    client, key = _client(monkeypatch, stub, _tools_config())
+
+    response = client.post(
+        "/v1/responses",
+        json={"model": "primary", "input": "hi", "stream": True},
+        headers=_auth(key),
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert _events(response.text) == [
+        "response.created",
+        "response.in_progress",
+        "response.output_item.added",
+        "response.content_part.added",
+        "response.output_text.delta",
+        "response.output_text.delta",
+        "response.output_text.done",
+        "response.content_part.done",
+        "response.output_item.done",
+        "response.completed",
+    ]
+    assert '"delta":"hello"' in response.text
+    assert '"delta":" world"' in response.text
+    assert '"text":"hello world"' in response.text
+    assert '"status":"completed"' in response.text
+    assert '"output_tokens":2' in response.text
+
+
+def test_stream_tool_call_emits_function_call_arguments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub = StreamingStub(STREAM_TOOL_FRAMES)
+    client, key = _client(monkeypatch, stub, _tools_config())
+
+    response = client.post(
+        "/v1/responses",
+        json={"model": "primary", "input": "hi", "stream": True, "tools": TOOLS},
+        headers=_auth(key),
+    )
+
+    assert response.status_code == 200
+    assert _events(response.text) == [
+        "response.created",
+        "response.in_progress",
+        "response.output_item.added",
+        "response.function_call_arguments.delta",
+        "response.function_call_arguments.done",
+        "response.output_item.done",
+        "response.completed",
+    ]
+    assert '"delta":"{\\"q\\":\\"x\\"}"' in response.text
+    assert '"call_id":"call_1"' in response.text
+    assert '"name":"lookup"' in response.text
+
+
+def test_stream_error_ends_without_a_completed_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub = StreamingStub(
+        [
+            _chunk(choices=[{"delta": {"content": "hi"}, "finish_reason": None}]),
+            {"error": {"message": "provider exploded"}},
+        ]
+    )
+    client, key = _client(monkeypatch, stub, _tools_config())
+
+    response = client.post(
+        "/v1/responses",
+        json={"model": "primary", "input": "hi", "stream": True},
+        headers=_auth(key),
+    )
+
+    events = _events(response.text)
+    assert events[-1] == "error"
+    assert "response.completed" not in events
+    assert "provider exploded" in response.text
