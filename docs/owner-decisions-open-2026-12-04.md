@@ -17,7 +17,7 @@ Everything else in 00-20 is done.
 | # | Decision | Trigger | State |
 |---|---|---|---|
 | 1 | Rotate the `openai` and `huggingface` credentials | **now** | open |
-| 2 | Fund or key the eight blocked aliases | when breadth is worth money | open, re-probe first |
+| 2 | Fund or key the eight blocked aliases | when breadth is worth money | open, re-probe first; also clears the two LiteLLM startup warnings |
 | 3 | Commission the external penetration test | before any public bind | open, deferred safely |
 | 4 | Set `training_authorized: true` | after a human review of real data | hold |
 
@@ -64,6 +64,18 @@ minimax 402, huggingface 402, cerebras 402.
 **Done when:** a re-probe shows how many of the eight are still blocked, and the
 decision is made per alias against that number rather than against the original
 eight.
+
+**Also parked here, to clear in the same sitting** - two LiteLLM startup warnings
+seen on 2026-12-05, both harmless while every funded alias is reachable, neither
+of which is worth a session of its own:
+
+| Warning | Consequence | Action |
+|---|---|---|
+| `trusted_proxy_ranges is not set` | failed admin sign-ins throttled per address+username, not per address across usernames | set it to `[]` - clients connect directly on loopback |
+| `Prisma Client Exception connect(): 'Prisma' object has no attribute '_Prisma__engine'` | LiteLLM's own DB spend logging may be degraded; the proxy serves normally and SabiRoute's usage ledger is unaffected | confirm whether spend rows are still written; if not, decide whether it matters |
+
+Both were left alone deliberately on the owner's instruction ("leave it, we will
+come back to it when i fund all keys").
 
 ---
 
