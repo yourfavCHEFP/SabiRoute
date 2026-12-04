@@ -106,9 +106,9 @@ Recommended: leave it Implemented and honest. It closes the day Phase 02 breadth
 
 13.1 and 13.2 are done. What is left is the only genuine engineering gap in 00–20:
 
-1. **A dataset.** The dataset is now real and near the floors: 297 logical requests in the
-   kept Postgres volume, schema 1.1 throughout, no missing snapshots, split 238 train /
-   59 eval, 6 deployments, 2 distinct outcomes
+1. **A dataset.** The dataset is now large: 1197 logical requests in the kept Postgres
+   volume, schema 1.1 throughout, no missing snapshots, split 958 train / 239 eval,
+   6 deployments, 2 distinct outcomes
    (`artifacts/phase13-observation-campaign-2026-12-04.md`, PR #41, merged `f6209f8`).
    `SampleAdequacyPolicy` **is on `main`** as of `7ae6b0a` (PR #42, 8 tests). The live gate
    run on those 297 rows exits 3 with **four of five floors passing** and one failing:
@@ -278,10 +278,10 @@ Distinguishes what a desk run closes today from what only the owner can close.
 
 | # | Action | Closes | Cost |
 |---|---|---|---|
-| 1 | Run more served traffic until `minority_outcome_attempts` reaches 15 | Phase 13 adequacy (the last floor) | At the observed ~1.7% failure rate, roughly 500-900 more requests; ~45-75 min of campaign at 2.5 s spacing |
-| 2 | Re-run the full suite on `7ae6b0a` and record the count | Phase 00/18 evidence currency (the 1770 figure predates three merges and the gate's 8 tests) | ~5 min |
-| 3 | Confirm hosted CI is green on `7ae6b0a` | Phase 19's claim currently rests on a 2026-11-23 run at `117082f` | ~1 min |
-| 4 | Re-run the capability probe for `streaming`/`json`/`tool_use` on the six reachable aliases if any config changed | Phase 11 breadth for those six | Needs the gateway and keys, not money |
+| 1 | ~~Run more served traffic until `minority_outcome_attempts` reaches 15~~ **ran 900 more requests, floor still fails** | Phase 13 adequacy (the last floor) | **Tried 2026-12-04: 900 real requests produced zero new failures.** The failure rate fell to ~0.4%, so 15 minority attempts is roughly 3,000 requests away, not 500. Recorded as not closeable by volume alone |
+| 2 | ~~Re-run the full suite on `7ae6b0a` and record the count~~ **done: 1813 passed / 15 skipped** | Phase 00/18 evidence currency | Closed 2026-12-04 |
+| 3 | ~~Confirm hosted CI is green on `7ae6b0a`~~ **done: run at `7ae6b0a` concluded success** | Phase 19's claim no longer rests on the 2026-11-23 run | Closed 2026-12-04 |
+| 4 | ~~Re-run the capability probe on the reachable aliases~~ **done: 6 of 14 reachable, matrix unchanged** | Phase 11 breadth for those six | Closed 2026-12-04 |
 
 ### Owner-only, and not closed by any amount of desk work
 
@@ -298,3 +298,20 @@ Distinguishes what a desk run closes today from what only the owner can close.
 Honest reading: rows 1-3 above are the only Phase 00-20 work that moves status today
 without owner input, and only row 1 can change a phase's verdict. The other three refresh
 evidence, which this file has already been caught getting wrong once.
+
+### Result of that sweep, 2026-12-04 (VERIFIED BY RUNTIME)
+
+| item | outcome |
+|---|---|
+| suite on `7ae6b0a` | **1813 passed / 15 skipped** (up from 1770; the gate's 8 tests and the campaign's are included) |
+| hosted CI on `7ae6b0a` | **success**, so Phase 19's claim is current rather than a 2026-11-23 run |
+| capability probe, 6 reachable aliases | refreshed, matrix unchanged: streaming and tool_use supported everywhere; `json` 400s on groq, cohere and most others; long context 429 on groq |
+| campaign volume | 1,197 logical requests, 6 deployments, 2 outcomes, 958 train / 239 eval, zero missing snapshots, zero integrity issues |
+| adequacy gate | **BLOCKED on one floor: minority-outcome attempts 5/15.** Four of five pass |
+
+The 900-request sweep is the important negative result: it produced **zero** new failures,
+dropping the observed failure rate from ~1.7% to ~0.4%. Phase 13's last floor therefore
+cannot be cleared by running more traffic against healthy free-tier aliases - it needs
+either a genuinely flaky provider, a longer horizon of real usage, or an explicit owner
+decision that five observed failures across one known upstream incident is enough
+evidence of a minority class for this dataset's purpose.
