@@ -11,6 +11,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from collections.abc import Sequence
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -31,6 +32,111 @@ _SENSITIVE_FIELD = re.compile(
     r"(?i)^(?:authorization|api[_-]?key|access[_-]?token|password|secret|credential|"
     r"database[_-]?url|db[_-]?url|redis[_-]?url)$"
 )
+
+
+@dataclass(frozen=True)
+class SampleAdequacyPolicy:
+    """Explicit floors that turn "enough data" into a checkable verdict.
+
+    These are engineering floors, not a derivation from learning theory. They
+    exist so that a confident answer cannot be given from a handful of rows, and
+    so that the reason a dataset is not ready is a named number rather than an
+    opinion. Meeting them advances the dataset to human review; it never
+    authorizes training, and ``training_authorized`` stays false either way.
+
+    The floors are deliberately modest and per-dimension:
+
+    - ``min_training_logical_requests`` 150 and
+      ``min_evaluation_logical_requests`` 50 keep a leakage-safe chronological
+      split large enough that the evaluation slice is not one request.
+    - ``min_distinct_outcomes`` 2 requires contrast: a dataset where everything
+      succeeded teaches nothing.
+    - ``min_minority_outcome_attempts`` 15 stops a single blip from counting as
+      the rare class.
+    - ``min_selected_deployments`` 3 stops the choice dimension itself from
+      being degenerate, which is the defect Phase 14 records.
+    """
+
+    min_training_logical_requests: int = 150
+    min_evaluation_logical_requests: int = 50
+    min_distinct_outcomes: int = 2
+    min_minority_outcome_attempts: int = 15
+    min_selected_deployments: int = 3
+
+    def __post_init__(self) -> None:
+        for name in (
+            "min_training_logical_requests",
+            "min_evaluation_logical_requests",
+            "min_distinct_outcomes",
+            "min_minority_outcome_attempts",
+            "min_selected_deployments",
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
+
+
+def evaluate_sample_adequacy(
+    audit: dict[str, Any],
+    time_split: dict[str, Any],
+    policy: SampleAdequacyPolicy,
+) -> dict[str, Any]:
+    """Compare one audit against the policy, check by check.
+
+    Read-only. Returns the observed value and the required floor for each
+    dimension, so a reader can see which number failed rather than a bare
+    verdict.
+    """
+    outcome_counts = audit.get("success_failure_counts") or {}
+    observed_outcomes = {
+        name: count for name, count in outcome_counts.items() if count
+    }
+    minority_attempts = min(observed_outcomes.values()) if observed_outcomes else 0
+    selection = audit.get("deployment_selection_and_eligibility") or {}
+    selected_deployments = sum(
+        1
+        for deployment in selection.values()
+        if (deployment.get("selected_attempts") or 0) > 0
+    )
+    observations: dict[str, int] = {
+        "training_logical_requests": int(
+            time_split.get("training_logical_requests") or 0
+        ),
+        "evaluation_logical_requests": int(
+            time_split.get("evaluation_logical_requests") or 0
+        ),
+        "distinct_outcomes": len(observed_outcomes),
+        "minority_outcome_attempts": int(minority_attempts),
+        "selected_deployments": int(selected_deployments),
+    }
+    floors: dict[str, int] = {
+        "training_logical_requests": policy.min_training_logical_requests,
+        "evaluation_logical_requests": policy.min_evaluation_logical_requests,
+        "distinct_outcomes": policy.min_distinct_outcomes,
+        "minority_outcome_attempts": policy.min_minority_outcome_attempts,
+        "selected_deployments": policy.min_selected_deployments,
+    }
+    checks = {
+        name: {
+            "required": floors[name],
+            "observed": observations[name],
+            "passed": observations[name] >= floors[name],
+        }
+        for name in floors
+    }
+    failed = [name for name, check in checks.items() if not check["passed"]]
+    return {
+        "configured": True,
+        "policy": asdict(policy),
+        "checks": checks,
+        "adequate": not failed,
+        "failed_checks": failed,
+        "interpretation": (
+            "Adequacy means a human review is warranted. It is not a training "
+            "authorization and it is not evidence of model utility."
+        ),
+    }
+
 
 
 class HistoricalCandidateFeatures(BaseModel):
@@ -599,9 +705,17 @@ def diagnostic_export_rows(events: Sequence[dict[str, Any]]) -> list[dict[str, A
 
 
 def readiness_report(
-    events: Sequence[dict[str, Any]], *, low_sample_threshold: int | None = None
+    events: Sequence[dict[str, Any]],
+    *,
+    low_sample_threshold: int | None = None,
+    adequacy_policy: SampleAdequacyPolicy | None = None,
 ) -> dict[str, Any]:
-    """Build the read-only audit, split result, and Phase 13 readiness decision."""
+    """Build the read-only audit, split result, and Phase 13 readiness decision.
+
+    When ``adequacy_policy`` is provided the readiness verdict also carries an
+    explicit sample-adequacy check; when it is omitted the report records that
+    no threshold was applied, which is the historical behaviour.
+    """
     audit = audit_dataset(events, low_sample_threshold=low_sample_threshold)
     rows = diagnostic_export_rows(events)
     split_rows = [
@@ -638,7 +752,9 @@ def readiness_report(
                 {row["logical_request_id"] for row in evaluation_rows}
             ),
         }
-    readiness = assess_phase13_readiness(audit, time_split)
+    readiness = assess_phase13_readiness(
+        audit, time_split, adequacy_policy=adequacy_policy
+    )
     return {
         "audit": audit,
         "diagnostic_rows": rows,
@@ -665,12 +781,16 @@ def diagnostic_export(
 
 def training_candidate_export(
     events: Sequence[dict[str, Any]],
+    *,
+    adequacy_policy: SampleAdequacyPolicy | None = None,
 ) -> dict[str, Any]:
     """Return a review candidate only when every current readiness gate passes.
 
-    The result is not authorization to train; it must receive human review.
+    Passing ``adequacy_policy`` applies the sample-adequacy floors to the export
+    gate as well, so a dataset that is too small or has no outcome contrast
+    cannot be exported as a training candidate.
     """
-    result = readiness_report(events)
+    result = readiness_report(events, adequacy_policy=adequacy_policy)
     readiness = result["readiness"]
     rows = result["diagnostic_rows"]
     if readiness["status"] != "READY_FOR_HUMAN_REVIEW" or any(
@@ -714,10 +834,13 @@ def _write_json_export(payload: dict[str, Any], path: Path) -> None:
 
 
 def write_training_candidate_export(
-    events: Sequence[dict[str, Any]], path: Path
+    events: Sequence[dict[str, Any]],
+    path: Path,
+    *,
+    adequacy_policy: SampleAdequacyPolicy | None = None,
 ) -> dict[str, Any]:
     """Write only a readiness-gated human-review candidate export."""
-    payload = training_candidate_export(events)
+    payload = training_candidate_export(events, adequacy_policy=adequacy_policy)
     _write_json_export(payload, path)
     return payload
 
@@ -1075,12 +1198,18 @@ def audit_dataset(
 
 
 def assess_phase13_readiness(
-    audit: dict[str, Any], time_split: dict[str, Any]
+    audit: dict[str, Any],
+    time_split: dict[str, Any],
+    *,
+    adequacy_policy: SampleAdequacyPolicy | None = None,
 ) -> dict[str, Any]:
-    """Summarize data-readiness blockers without imposing a sample-count threshold.
+    """Summarize data-readiness blockers, optionally under an adequacy policy.
 
-    A structurally clean report only advances the dataset to human review; it
-    never authorizes model training by itself.
+    Without ``adequacy_policy`` this imposes no sample-count threshold, which is
+    the historical behaviour. With a policy, an unmet floor adds the
+    ``sample_adequacy_unmet`` blocker and the report states the number that
+    failed. A structurally clean report only advances the dataset to human
+    review; it never authorizes model training by itself.
     """
     integrity = audit["integrity_checks"]
     temporal = integrity["temporal_provenance"]
@@ -1100,6 +1229,19 @@ def assess_phase13_readiness(
     if not time_split.get("available", False):
         blockers.append("chronological_split_unavailable")
 
+    if adequacy_policy is None:
+        sample_adequacy: dict[str, Any] = {
+            "configured": False,
+            "reason": (
+                "no sample-adequacy policy was supplied, so no floor was "
+                "applied; pass SampleAdequacyPolicy() to enable the check"
+            ),
+        }
+    else:
+        sample_adequacy = evaluate_sample_adequacy(audit, time_split, adequacy_policy)
+        if not sample_adequacy["adequate"]:
+            blockers.append("sample_adequacy_unmet")
+
     status = "BLOCKED" if blockers else "READY_FOR_HUMAN_REVIEW"
     return {
         "status": status,
@@ -1108,7 +1250,8 @@ def assess_phase13_readiness(
             "Passing structural checks advances the dataset to human review; "
             "it is not approval to train or evidence of model utility."
         ),
-        "minimum_sample_threshold_applied": False,
+        "minimum_sample_threshold_applied": adequacy_policy is not None,
+        "sample_adequacy": sample_adequacy,
         "blockers": blockers,
         "feature_outcome_pairing": {
             "integrity_valid": integrity["valid"],
