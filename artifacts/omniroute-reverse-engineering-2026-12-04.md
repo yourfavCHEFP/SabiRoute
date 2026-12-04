@@ -138,3 +138,46 @@ Tier A was written from route names. This tier is what the pages *actually rende
 4. **A4** must not sum concurrency gates. Each gate is a row with its own limit and its own count.
 5. **A5** gains a measurable acceptance criterion: a `compatibility %` over a fixed scenario set. That is the FS-001 conformance harness, and it is the reason A5 stays first.
 6. **A7** result shape is per-branch: `{deployment, status, latency_ms, tokens, cost, output}`, with the branches run in parallel and metered individually.
+
+## 8. Tier A — completion record (2026-12-04)
+
+Every Tier A surface is built, tested at the HTTP boundary, and rendered in the
+console. This table is the evidence, one row per item, with the deviation that
+matters where there is one.
+
+| Item | Endpoint | Module | Console view | Evidence |
+|---|---|---|---|---|
+| A1 | `GET /admin/combos` | `routing/combos.py` | Chains | 9 tests in `tests/test_combos.py`; cascade renders hop order, per-hop health and last failure |
+| A2 | `GET /admin/requests` | `monitoring/request_log.py` | Traces | level / since / q / limit / **pause** over one ring, plus a pause watermark test that proves the list stops moving |
+| A3 | `GET /admin/pricing`, `GET /admin/costs` | `api/admin.py` | Spend | unknown price and unknown cost both render as words, never `0` |
+| A4 | `GET /admin/routing/health` | `routing/health.py` | Cooldowns | four status counts; `last_failure_class` and `cooldown_remaining_seconds` per row |
+| A5 | `POST /admin/translate`, `GET /admin/translate/scenarios` | `protocols/translator.py` | Protocol | 8/8 scenarios, `compatibility_percent` = 100.0 |
+| A6 | `POST /admin/transform/preview`, `GET /admin/transform/policy` | `request_transform/preview.py` | Protocol | preview measures without applying; the policy reports itself disabled |
+| A7 | `POST /admin/chaos` | `benchmarks/chaos.py` | Compare | per-branch `{deployment, status, latency_ms, tokens, cost, output}`, run in parallel, metered individually |
+
+### 8.1 The two deviations, and why
+
+1. **A1 ships two combo fields, not three.** §7.3 asked for per-hop `timeout`,
+   `retries` and `provider_override`. Per-hop timeouts and retry counts are
+   deliberately not modelled: `LiteLLMClient.chat_completion` forwards `**extra`
+   into the request body and takes no per-attempt timeout, so the field would be
+   accepted and then ignored — a setting that lies. `strategy` and
+   `max_attempts` are honoured by `RoutingPolicy` today. A field that does
+   nothing is worse than an absent one, and the module documents the rejection
+   next to the dataclass.
+2. **A7 is a command builder in the console, not a button that fires.** The
+   console is pinned read-only by `test_dashboard_issues_no_mutating_requests`,
+   and the brand line says so. Compare is the one Tier A surface that needs a
+   mutating request, so the console names the branches, builds the exact `curl`,
+   and offers it to copy. The run belongs in a terminal, where a benchmark's
+   result is a file worth keeping. §4's rule — the console reads; writes go
+   through validated config — is unchanged.
+
+### 8.2 What the console now proves
+
+`scripts/phase15_a11y_tree_verify.mjs` gained **A16**: each of the six Tier A
+views is visited by hash, and the check requires the titles *that view* owns to
+be present. The first version of A16 waited only for "a panel rendered" and
+passed against a deliberately bogus view id, because the console falls back to
+its first view; it was rewritten to assert a specific title set and then
+re-broken to confirm it fails. The census now runs 18 checks.

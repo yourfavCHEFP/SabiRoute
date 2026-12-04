@@ -910,13 +910,77 @@ async function main() {
       { running: stillRunning },
     );
 
+    /* ---- A16: every Tier A view renders a panel with a title ----
+       The Tier A surfaces shipped as endpoints before they shipped as views,
+       so "the console can see it" needed its own check. A view that renders
+       nothing is worse than a missing nav entry: it looks like an empty
+       reading. Each one is visited by hash, the way the rail links navigate. */
+    // Each view is checked against the titles it is supposed to own. Waiting
+    // only for "some panel rendered" would pass on a broken hash: the console
+    // falls back to its first view, which renders panels of its own, and the
+    // check would go green on a view that never appeared.
+    const TIER_A_VIEWS = [
+      { view: "chains", titles: ["Fallback chains"] },
+      { view: "traces", titles: ["Request traces"] },
+      { view: "spend", titles: ["Price table", "Observed spend"] },
+      { view: "cooldowns", titles: ["Health and cooldowns"] },
+      { view: "protocol", titles: ["Protocol compatibility", "Compression policy"] },
+      { view: "compare", titles: ["Parallel compare"] },
+    ];
+    const tierA = [];
+    for (const spec of TIER_A_VIEWS) {
+      await evaluate(
+        cdp,
+        sessionId,
+        `window.location.hash = ${JSON.stringify("#" + spec.view)}; true`,
+      );
+      // The rail marks the current view, so this also proves the nav entry
+      // exists and that the view is reachable by keyboard-free navigation.
+      const current = await waitFor(
+        cdp,
+        sessionId,
+        `(function () {
+           var a = document.querySelector('[data-a11y-key="nav:${spec.view}"]');
+           return Boolean(a) && a.getAttribute("aria-current") === "page";
+         })()`,
+        10000,
+      );
+      const titled = current
+        ? await evaluate(
+            cdp,
+            sessionId,
+            `Array.prototype.map.call(
+               document.querySelectorAll("main section.panel h2.panel-title"),
+               function (h) { return (h.textContent || "").trim(); }
+             )`,
+          )
+        : [];
+      const missing = spec.titles.filter((title) => !titled.includes(title));
+      tierA.push({
+        view: spec.view,
+        ok: Boolean(current) && missing.length === 0,
+        missing,
+        titles: titled,
+      });
+    }
+    // Leave the console where it started, so the evidence record describes the
+    // default view rather than whichever one the loop ended on.
+    await evaluate(cdp, sessionId, `window.location.hash = "#overview"; true`);
+    await waitFor(cdp, sessionId, `window.location.hash === "#overview"`, 5000);
+    record(
+      "A16",
+      "every Tier A view renders a panel with its own title",
+      tierA.every((v) => v.ok),
+      { views: tierA },
+    );
+
     // The census asserts its own size. A check that silently disappears — a
     // rename, an early return, a swallowed exception — leaves the run green
     // with less coverage than it claims, which is the exact failure this suite
     // exists to catch (a11y-test-attack-2026-12-04 §2). EXPECTED_CHECKS is
     // deliberately a literal: bumping it is a conscious act, and forgetting to
     // is the thing being made impossible.
-    const EXPECTED_CHECKS = 17;
+    const EXPECTED_CHECKS = 18;
     if (results.length + 1 !== EXPECTED_CHECKS) {
       results.push({
         id: "Z0",

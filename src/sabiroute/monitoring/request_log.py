@@ -156,6 +156,7 @@ class RequestLog:
         *,
         level: str = "all",
         since: datetime | None = None,
+        until: datetime | None = None,
         q: str | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
@@ -163,6 +164,8 @@ class RequestLog:
 
         ``q`` matches deployment, requested model, request id and failure
         category. It never matches content, because content is never stored.
+        ``until`` is the pause watermark: an upper bound on entry time, so a
+        paused view stops moving while new requests keep arriving behind it.
         """
         threshold = _LEVEL_RANK.get(level, 0)
         needle = (q or "").strip().lower()
@@ -171,6 +174,8 @@ class RequestLog:
             if threshold and _LEVEL_RANK[entry["level"]] < threshold:
                 continue
             if since is not None and entry["ts"] < since:
+                continue
+            if until is not None and entry["ts"] > until:
                 continue
             if needle:
                 haystack = " ".join(
