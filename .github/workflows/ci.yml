@@ -1,9 +1,12 @@
 # SabiRoute CI: tests, lint, types, frontend syntax, container build.
 #
-# No provider credentials, no secrets, no deployments. Redis runs as a
-# service so the environment-gated rate-limit tests execute here instead of
-# skipping (local runs without SABIROUTE_TEST_REDIS_URL still skip them —
-# the suite reports skips explicitly, never as passes).
+# No provider credentials, no secrets, no deployments. Redis and PostgreSQL run
+# as services so the environment-gated rate-limit and row-locking tests execute
+# here instead of skipping (local runs without SABIROUTE_TEST_REDIS_URL or
+# SABIROUTE_TEST_PG_URL still skip them — the suite reports skips explicitly,
+# never as passes). The credentials below are disposable CI-only values, not
+# secrets: the containers live on a throwaway runner with no route to anything
+# real.
 
 name: CI
 
@@ -26,8 +29,26 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sabiroute
+          POSTGRES_PASSWORD: sabiroute
+          # The name must carry a disposable marker: the R3 real-service
+          # controls refuse to run against a database that does not
+          # advertise itself as throwaway (tests/test_r3_real_service_controls.py).
+          POSTGRES_DB: sabiroute_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sabiroute"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     env:
       SABIROUTE_TEST_REDIS_URL: redis://localhost:6379/0
+      SABIROUTE_TEST_PG_URL: postgresql://sabiroute:sabiroute@localhost:5432/sabiroute_test
 
     steps:
       - name: Check out repository
