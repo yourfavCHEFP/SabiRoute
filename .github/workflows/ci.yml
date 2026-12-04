@@ -34,7 +34,10 @@ jobs:
         env:
           POSTGRES_USER: sabiroute
           POSTGRES_PASSWORD: sabiroute
-          POSTGRES_DB: sabiroute
+          # The name must carry a disposable marker: the R3 real-service
+          # controls refuse to run against a database that does not
+          # advertise itself as throwaway (tests/test_r3_real_service_controls.py).
+          POSTGRES_DB: sabiroute_test
         ports:
           - 5432:5432
         options: >-
@@ -45,7 +48,7 @@ jobs:
 
     env:
       SABIROUTE_TEST_REDIS_URL: redis://localhost:6379/0
-      SABIROUTE_TEST_PG_URL: postgresql://sabiroute:sabiroute@localhost:5432/sabiroute
+      SABIROUTE_TEST_PG_URL: postgresql://sabiroute:sabiroute@localhost:5432/sabiroute_test
 
     steps:
       - name: Check out repository
