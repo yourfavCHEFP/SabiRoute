@@ -13,6 +13,7 @@ from dotenv import dotenv_values
 from sabiroute.intelligence.dataset import (
     FEATURE_SCHEMA_VERSION,
     DatasetExportBlocked,
+    SampleAdequacyPolicy,
     read_usage_events,
     readiness_report,
     write_diagnostic_export,
@@ -43,6 +44,23 @@ def main() -> None:
         "--low-sample-threshold",
         type=int,
         help="optional caller-chosen descriptive threshold; none is assumed by default",
+    )
+    parser.add_argument(
+        "--no-sample-adequacy",
+        action="store_true",
+        help=(
+            "disable the dataset-level sample-adequacy check, which is applied by "
+            "default with SampleAdequacyPolicy's floors; disabling it reports that "
+            "no floor was applied rather than passing the check"
+        ),
+    )
+    parser.add_argument(
+        "--fail-on-inadequate",
+        action="store_true",
+        help=(
+            "exit 3 when the sample-adequacy floors are unmet, so a scheduled audit "
+            "can fail loudly instead of only printing the verdict"
+        ),
     )
     parser.add_argument(
         "--exclude-pre-instrumentation",
@@ -98,8 +116,11 @@ def main() -> None:
                 "temporal provenance"
             ),
         )
+    adequacy_policy = None if args.no_sample_adequacy else SampleAdequacyPolicy()
     assessment = readiness_report(
-        events, low_sample_threshold=args.low_sample_threshold
+        events,
+        low_sample_threshold=args.low_sample_threshold,
+        adequacy_policy=adequacy_policy,
     )
     report = assessment["audit"]
     report["time_split"] = assessment["time_split"]
@@ -110,7 +131,7 @@ def main() -> None:
     if args.export is not None:
         try:
             payload = write_training_candidate_export(
-                events, args.export
+                events, args.export, adequacy_policy=adequacy_policy
             )
         except DatasetExportBlocked as exc:
             report["export"] = {
@@ -143,6 +164,13 @@ def main() -> None:
             ),
             "training_authorized": False,
         }
+    adequacy = report["phase13_readiness"]["sample_adequacy"]
+    if (
+        args.fail_on_inadequate
+        and adequacy.get("configured")
+        and not adequacy.get("adequate")
+    ):
+        exit_code = 3 if exit_code == 0 else exit_code
     print(json.dumps(report, indent=2, sort_keys=True, default=str))
     if exit_code:
         raise SystemExit(exit_code)
