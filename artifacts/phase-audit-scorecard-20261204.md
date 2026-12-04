@@ -43,7 +43,7 @@ Implemented is not Complete.
 | 10 | Complete | Budget and rate-limit admission/rejection; `Retry-After` asserted on 429 only | no real billing period exercised | maintain |
 | 11 | Implemented | Capability matrix for 6 reachable aliases, 72 calls, `artifacts/phase11-capability-matrix-2026-12-03.md`; contract test fails on a false claim | breadth: 8 of 14 aliases stay unknown, so their other capabilities are UNVERIFIED | none to write; completes when Phase 02 breadth lands |
 | 12 | Complete | `deterministic-v1` on measured signals, persisted to Redis, hydrated on restart, live-verified | none | maintain |
-| 13 | In progress | 13.1 committed; 13.2 closed by its exclusion rule; a real dataset now exists (4 logical requests, schema 1.1, 3 train / 1 eval) and an adequacy gate rejects it at all five floors (exit 3) | volume: 150 training and 50 evaluation requests required, 4 present; `training_authorized` false | grow the dataset via the 13.2 campaign, then authorization (§3) |
+| 13 | In progress | 13.1 committed; 13.2 closed by its exclusion rule; an observation campaign now gives 249 logical requests, schema 1.1, 200 train / 49 eval, 6 deployments, 2 outcomes (PR #41); the adequacy gate is written and tested but **not on trunk** (PR #42) | with the gate applied: evaluation 49/50 and minority-outcome attempts 5/15 fail; `training_authorized` false | merge PR #42, then more served traffic to clear the two failed floors, then authorization (§3) |
 | 14 | Implemented | Four strategies over one measured set of 72 calls; all 14 deployments now declare input and output prices, so `cost` ranks instead of reporting `cost_undeclared` (`artifacts/phase14-prices-declared-2026-12-04.md`, merged in PR #39) | first selection still matches for `priority`, `measured` and `latency`: groq is first in order, fastest and 12/12 reliable. `cost` now diverges by construction (200/200 attempts to the free alias, no fallback) | §3 |
 | 15 | Complete (owner-owned) | Browser-verified dashboard, 53 tests, accessibility-tree pass | excluded from this audit by owner instruction | owner |
 | 16 | Complete | Loopback bind, tailnet-only serve, `AllowFunnel` empty, node tagged, ACL narrowed to one source; posture check 5/5 PASS exit 0 run by owner | only permitted peer is offline 129 days | bring a client online when access is actually wanted |
@@ -105,16 +105,17 @@ Recommended: leave it Implemented and honest. It closes the day Phase 02 breadth
 
 13.1 and 13.2 are done. What is left is the only genuine engineering gap in 00–20:
 
-1. **A dataset.** A dataset now exists but is far too small: four logical requests in the
-   kept Postgres volume, schema 1.1 throughout, no missing snapshots, split 3 train / 1 eval,
-   all four successes (`artifacts/phase13-dataset-capture-verified-2026-12-04.md`, PR #36).
-   An adequacy gate was added on 2026-12-04 (`SampleAdequacyPolicy`, five floors: 150
-   training requests, 50 evaluation requests, 2 distinct outcomes, 15 minority-outcome
-   attempts, 3 selected deployments) and its live run on those four rows exits 3 with all
-   five floors failing
-   (`artifacts/phase13-sample-adequacy-gate-2026-12-04.md`). The observation-campaign design
-   from 13.2 (`artifacts/phase13-2-observation-campaign-2026-12-03.md`) is the way to grow
-   it.
+1. **A dataset.** A dataset now exists and is no longer trivially small, but it is
+   still short of the floors: 249 logical requests in the kept Postgres volume, schema 1.1
+   throughout, no missing snapshots, split 200 train / 49 eval, 6 deployments, 2 distinct
+   outcomes (`artifacts/phase13-observation-campaign-2026-12-04.md`, PR #41).
+   An adequacy gate exists as `SampleAdequacyPolicy` (five floors: 150 training requests,
+   50 evaluation requests, 2 distinct outcomes, 15 minority-outcome attempts, 3 selected
+   deployments) with 8 passing tests, but it is **not on `main`**: the commit that adds it
+   was pushed to the PR #36 branch after that PR merged, so `git grep SampleAdequacyPolicy
+   origin/main` finds nothing and the live audit reports `configured: false` only because
+   trunk has no policy to configure. It is reopened as PR #42. Run against the campaign
+   data it exits 3 on two floors, evaluation 49/50 and minority-outcome attempts 5/15.
 2. **Outcome capture.** Recording whether a route decision was good needs real served
    traffic and a feedback path. This is roadmap Phase 42 (§5), which is not built and
    depends on 35 → 34 → 33 → 26/23.
