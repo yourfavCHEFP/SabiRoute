@@ -89,6 +89,15 @@ _REQUEST_USAGE = Table(
     Column("feature_schema_version", String(16), nullable=True, default="1.0"),
     Column("pre_routing_features", JSON, nullable=False, default=list),
     Column("usage_source", String(16), nullable=True),
+    Column("cost_source", String(32), nullable=False, server_default="unknown"),
+    Column("currency", String(3), nullable=True),
+    Column("price_version", String(64), nullable=True),
+    Column("provider_reported_cost_usd", Numeric(18, 8), nullable=True),
+)
+Index(
+    "ix_sabiroute_request_usage_created_cost_source",
+    _REQUEST_USAGE.c.created_at,
+    _REQUEST_USAGE.c.cost_source,
 )
 Index("ix_sabiroute_request_usage_key_time", _REQUEST_USAGE.c.key_id, _REQUEST_USAGE.c.created_at)
 #: Date-leading index. Serves two different query shapes for opposite reasons:
@@ -270,6 +279,11 @@ SCHEMA_MIGRATIONS: tuple[tuple[str, str], ...] = (
         "Add sabiroute_deployment_capability, sabiroute_route_decision, "
         "sabiroute_decision_event.",
     ),
+    (
+        "0008-fs003-cost-provenance",
+        "Add sabiroute_request_usage cost_source, currency, price_version and "
+        "provider_reported_cost_usd; backfill cost_source only.",
+    ),
 )
 
 
@@ -342,7 +356,18 @@ def _migrate_usage_columns(connection: Any, engine: Engine) -> None:
         "feature_schema_version": "VARCHAR(16)",
         "pre_routing_features": "JSON NOT NULL DEFAULT '[]'",
         "usage_source": "VARCHAR(16)",
+        # FS-003. Only cost_source carries a default; currency has none, so
+        # existing rows read NULL (unknown unit) rather than an implied USD.
+        "cost_source": "VARCHAR(32) NOT NULL DEFAULT 'unknown'",
+        "currency": "VARCHAR(3)",
+        "price_version": "VARCHAR(64)",
+        "provider_reported_cost_usd": "NUMERIC(18, 8)",
     }
+    # FS-003 backfill runs exactly once: at the moment cost_source is created.
+    # Re-running it on every startup would relabel rows written after this
+    # release, which is why it is keyed to the column's first appearance rather
+    # than to the migration revision alone.
+    backfill_cost_source = "cost_source" not in existing
     dialect = connection.dialect.name or engine.dialect.name
     for name, sql_type in additions.items():
         if name not in existing:
@@ -355,6 +380,21 @@ def _migrate_usage_columns(connection: Any, engine: Engine) -> None:
             connection.exec_driver_sql(
                 f"ALTER TABLE {_REQUEST_USAGE.name} ADD COLUMN {name} {sql_type}"
             )
+
+
+def _backfill_cost_source(connection: Any) -> None:
+    """Label pre-existing usage rows once, on the run that adds the column.
+
+    Only the new column is written; no existing cost column is touched. A row
+    with a real actual cost is labelled ``actual_config_price``; everything else
+    keeps the column default ``unknown``. Null stays null -- the backfill never
+    manufactures a zero.
+    """
+    connection.exec_driver_sql(
+        f"UPDATE {_REQUEST_USAGE.name} "
+        "SET cost_source = 'actual_config_price' "
+        "WHERE actual_cost_usd IS NOT NULL AND cost_source = 'unknown'"
+    )
 
 
 def migrate_usage_columns(engine: Engine) -> None:
@@ -1857,6 +1897,10 @@ def _usage_values(event: RequestUsageEvent) -> dict[str, Any]:
         "feature_schema_version": event.feature_schema_version,
         "pre_routing_features": list(event.pre_routing_features),
         "usage_source": event.usage_source,
+        "cost_source": event.cost_source,
+        "currency": event.currency,
+        "price_version": event.price_version,
+        "provider_reported_cost_usd": event.provider_reported_cost_usd,
     }
 
 
@@ -1883,6 +1927,10 @@ def _usage_from_row(row: Any) -> RequestUsageEvent:
         # Legacy rows predate the column (NULL): they stay "unknown".
         # Attribution is never backfilled or invented.
         usage_source=row.get("usage_source") or "unknown",
+        cost_source=row.get("cost_source") or "unknown",
+        currency=row.get("currency"),
+        price_version=row.get("price_version"),
+        provider_reported_cost_usd=row.get("provider_reported_cost_usd"),
     )
 
 

@@ -46,6 +46,11 @@ from ..request_transform import run as run_transform
 from ..routing.policies import RoutingPolicy
 from ..routing.router import NoCapableDeploymentError, NoHealthyDeploymentError
 from ..security.auth import require_client_key
+from ..cost import (
+    COST_SOURCE_ACTUAL_CONFIG_PRICE,
+    COST_SOURCE_UNKNOWN,
+    effective_currency,
+)
 from ..security.budgets import UnsupportedBudgetRequest, estimate_input_tokens, estimated_cost_usd
 from ..security.keys import (
     MAX_USER_ID_CHARS,
@@ -813,6 +818,7 @@ async def chat_completions(
             estimated_cost_usd=estimated_cost,
             actual_cost_usd=actual_cost,
             routing_decisions=tuple(_rd),
+            **_cost_fields(state, deployment, actual_cost),
             feature_schema_version=FEATURE_SCHEMA_VERSION if _prf else None,
             pre_routing_features=tuple(_prf),
         )
@@ -985,6 +991,7 @@ async def chat_completions(
             estimated_cost_usd=estimated_cost,
             actual_cost_usd=None,
             routing_decisions=tuple(routing_decisions),
+            **_cost_fields(state, None, None),
             feature_schema_version=FEATURE_SCHEMA_VERSION if pre_routing_features else None,
             pre_routing_features=tuple(pre_routing_features),
         )
@@ -2349,6 +2356,39 @@ def _persist_decision_record(
         events=events_from_attempts(routing_decisions),
     )
     return write_decision(engine, record)
+
+
+def _cost_fields(
+    state: GatewayState,
+    deployment: str | None,
+    actual_cost: Decimal | None,
+) -> dict[str, Any]:
+    """FS-003 provenance columns for one finalized usage row.
+
+    The label is mechanical rather than inferred: a null cost is ``unknown``,
+    any computed cost is ``actual_config_price``. Currency and price_version
+    come from the deployment's config entry; a missing one leaves them null
+    rather than guessing a unit. ``provider_reported`` is never written (Q2).
+    """
+    if actual_cost is None:
+        return {
+            "cost_source": COST_SOURCE_UNKNOWN,
+            "currency": None,
+            "price_version": None,
+        }
+    entry = None
+    for candidate in getattr(state.config, "model_list", ()):  # type: ignore[union-attr]
+        if getattr(candidate, "model_name", None) == deployment:
+            entry = candidate
+            break
+    return {
+        "cost_source": COST_SOURCE_ACTUAL_CONFIG_PRICE,
+        "currency": effective_currency(
+            config_default=getattr(state.config, "currency", None),
+            deployment_currency=getattr(entry, "currency", None),
+        ),
+        "price_version": getattr(entry, "price_version", None),
+    }
 
 
 def _routing_attempt_event(
