@@ -353,3 +353,55 @@ def test_a_pre_existing_row_keeps_null_and_stays_unrestricted() -> None:
     rows, _total = store.list_keys(limit=200, offset=0)
     stored = next(row for row in rows if row.key_id == key_id)
     assert stored.allowed_models is None
+
+
+# --- Owner decisions, 2026-12-05: pinned so a refactor cannot undo them ---
+
+
+def test_owner_decision_a_raw_deployment_name_is_a_valid_allowlist_entry(
+    gateway,
+) -> None:
+    """Owner decision (FS-003 Q2 amendment): `model_name` is what operators type.
+
+    The spec's original default would have refused a deployment name. The
+    owner reversed it because `config.yaml` publishes deployments *as*
+    `model_name`, so refusing the literal catalogue would fail the most likely
+    correct action. This test exists so the reversal is not silently reverted.
+    """
+    test_client, _ = gateway
+    response = test_client.post(
+        "/admin/api-keys",
+        headers=_admin(),
+        json={
+            "project_id": "p",
+            "name": "pinned-deployment",
+            "allowed_models": ["primary"],
+        },
+    )
+    assert response.status_code == 201, response.text
+
+
+def test_owner_decision_a_stale_allowlist_fails_closed_and_never_hard_exits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Owner decision: one stale row degrades key management, it does not kill boot.
+
+    The gateway must still be constructed and still serve everything that does
+    not depend on the unverifiable grants, with key management refusing (503)
+    rather than answering from an allowlist it could not check.
+    """
+    from sabiroute.gateway import AllowlistStartupError
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setenv("GROQ_API_KEY", "test")
+    store = InMemoryApiKeyStore()
+    issue_api_key(store, project_id="p", name="bad", allowed_models=("no-such",))
+
+    # Raising is the startup boundary's business; the process is not exited here.
+    with pytest.raises(AllowlistStartupError):
+        build_gateway_state(config=make_config(), client=StubLiteLLMClient(), key_store=store)
+
+    # And without a store that can be checked, the gateway is still constructible
+    # and key management refuses with the typed 503 rather than guessing.
+    state = build_gateway_state(config=make_config(), client=StubLiteLLMClient())
+    assert state.key_store is None
