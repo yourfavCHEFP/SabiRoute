@@ -38,4 +38,13 @@ class ManifestLoadError(HarnessManifestError):
     never understood, so there is nothing to validate. It also covers a
     registry path that does not exist, which is a configuration fault rather
     than an empty registry.
+
+    ``sha256`` is set whenever the bytes were actually read — a file that
+    parses badly is still a file whose exact content can be named, and
+    FS-007:84 quarantines a failing manifest by that digest. It is ``None``
+    only when there were no bytes to digest (unreadable file, bad path).
     """
+
+    def __init__(self, message: str, *, sha256: str | None = None) -> None:
+        self.sha256 = sha256
+        super().__init__(message)

@@ -15,6 +15,7 @@ the boundary between what the schema accepts and what the validator refuses.
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import subprocess
@@ -566,6 +567,29 @@ class TestUserRegistryPaths:
         assert registry.ids() == ("claude-code", "codex", "opencode")
         assert len(registry.rejected) == 1
         assert "cannot parse manifest YAML" in registry.rejected[0].errors[0]
+        # FS-007:84 quarantines by sha256, so a file that will not even parse
+        # must still be identified by its own bytes. Computed here from the
+        # file rather than compared to a constant, so deleting the digest on
+        # the parse path fails this test instead of passing a non-empty check.
+        assert registry.rejected[0].sha256 == hashlib.sha256(
+            broken.read_bytes()
+        ).hexdigest()
+
+    def test_parse_error_from_load_manifest_carries_the_digest(
+        self, tmp_path: Path
+    ) -> None:
+        broken = tmp_path / "broken.harness.yaml"
+        broken.write_text("format: [unclosed\n")
+        with pytest.raises(ManifestLoadError) as raised:
+            load_manifest(broken)
+        assert raised.value.sha256 == hashlib.sha256(broken.read_bytes()).hexdigest()
+
+    def test_unreadable_bytes_carry_no_digest(self, tmp_path: Path) -> None:
+        """Nothing was read, so there is nothing to name — None, not a fake."""
+
+        with pytest.raises(ManifestLoadError) as raised:
+            load_manifest(tmp_path / "absent.harness.yaml")
+        assert raised.value.sha256 is None
 
     def test_duplicate_id_across_sources_is_an_error(self, tmp_path: Path) -> None:
         document = load_example("opencode.harness.yaml")
@@ -594,6 +618,39 @@ class TestUserRegistryPaths:
 
         typed = registry_from_config(HarnessPlaneSettings(registry_paths=[str(tmp_path)]))
         assert "cfg-harness" in typed.ids()
+
+    def test_registry_from_config_reads_the_whole_config_object(
+        self, tmp_path: Path
+    ) -> None:
+        """A SabiRouteConfig carries the block one level down, not on itself."""
+
+        _write_user_manifest(tmp_path, "whole-config")
+        config = SabiRouteConfig.from_mapping(
+            {"harness_plane": {"registry_paths": [str(tmp_path)]}}
+        )
+        registry = registry_from_config(config)
+        assert "whole-config" in registry.ids()
+        assert registry.user_paths == (str(tmp_path),)
+
+    def test_registry_from_config_reads_a_whole_config_mapping(
+        self, tmp_path: Path
+    ) -> None:
+        _write_user_manifest(tmp_path, "mapping-config")
+        registry = registry_from_config(
+            {"harness_plane": {"registry_paths": [str(tmp_path)]}}
+        )
+        assert "mapping-config" in registry.ids()
+
+    def test_registry_from_config_refuses_an_object_it_cannot_read(
+        self,
+    ) -> None:
+        """Silently returning built-in only would drop every user manifest."""
+
+        with pytest.raises(ManifestLoadError) as raised:
+            registry_from_config(object())
+        assert "cannot read harness_plane.registry_paths from object" in str(
+            raised.value
+        )
 
     def test_registry_from_config_default_is_builtin_only(self) -> None:
         assert registry_from_config(None).ids() == (

@@ -138,7 +138,13 @@ def read_manifest_document(path: Path) -> tuple[object, str]:
     try:
         document = yaml.safe_load(data)
     except yaml.YAMLError as exc:
-        raise ManifestLoadError(f"{path}: cannot parse manifest YAML: {exc}") from exc
+        # The bytes exist even though they do not parse, so carry the digest:
+        # FS-007:84 quarantines a failing manifest by its sha256, and an
+        # unparseable file is exactly the case where the path may be the only
+        # other stable handle.
+        raise ManifestLoadError(
+            f"{path}: cannot parse manifest YAML: {exc}", sha256=digest
+        ) from exc
     return document, digest
 
 
@@ -259,7 +265,12 @@ def _add(
         return
     except ManifestLoadError as exc:
         registry.rejected.append(
-            RejectedManifest(path=str(path), sha256="", errors=(str(exc),), source=source)
+            RejectedManifest(
+                path=str(path),
+                sha256=exc.sha256 or "",
+                errors=(str(exc),),
+                source=source,
+            )
         )
         return
 
@@ -275,18 +286,40 @@ def _add(
 def registry_from_config(config: Any) -> ManifestRegistry:
     """Build a registry from the ``harness_plane`` config block.
 
-    Accepts the typed ``HarnessPlaneSettings`` (``.registry_paths``) or a plain
-    mapping, so the loader stays usable before the config object exists.
-    The flag is deliberately not consulted: loading a registry has no
-    behaviour of its own, and the gate belongs to whoever would launch a seat.
+    Accepts the whole ``SabiRouteConfig``, the typed ``HarnessPlaneSettings``,
+    a mapping of the settings, or a mapping of the whole config, so the loader
+    stays usable before the config object exists and after it does.
+
+    Passing the wrong object is an error, not an empty registry: an object
+    with neither ``harness_plane`` nor ``registry_paths`` used to read as
+    "no user paths" and silently drop every user manifest. The flag is
+    deliberately not consulted — loading a registry has no behaviour of its
+    own, and the gate belongs to whoever would launch a seat.
     """
 
     if config is None:
         return load_registry()
+
     if isinstance(config, Mapping):
+        if "harness_plane" in config:
+            config = config.get("harness_plane") or {}
+            if not isinstance(config, Mapping):
+                raise ManifestLoadError(
+                    "harness_plane must be a mapping when building a registry"
+                )
         paths = config.get("registry_paths") or ()
     else:
-        paths = getattr(config, "registry_paths", ())
+        # The whole config object first, then the settings object.
+        settings = getattr(config, "harness_plane", None)
+        holder = settings if settings is not None else config
+        if not hasattr(holder, "registry_paths"):
+            raise ManifestLoadError(
+                "cannot read harness_plane.registry_paths from "
+                f"{type(config).__name__}: expected SabiRouteConfig, "
+                "HarnessPlaneSettings or a mapping"
+            )
+        paths = getattr(holder, "registry_paths") or ()
+
     if not isinstance(paths, (list, tuple)):
         raise ManifestLoadError("harness_plane.registry_paths must be a list of paths")
     return load_registry(paths)
