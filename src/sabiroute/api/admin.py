@@ -103,6 +103,10 @@ class CreateApiKeyRequest(BaseModel):
     project_id: str = Field(min_length=1, max_length=128)
     name: str = Field(min_length=1, max_length=128)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    # FS-003: omit for an unrestricted key, which is the pre-existing
+    # behaviour and what every legacy key means. An explicit empty list would
+    # issue a key that can call nothing, so it is refused instead.
+    allowed_models: list[str] | None = None
 
 
 class ApiKeyRateLimitRequest(BaseModel):
@@ -277,6 +281,20 @@ async def metrics_snapshot(request: Request, response: Response) -> dict[str, An
 async def latency_snapshot(request: Request, response: Response) -> dict[str, Any]:
     declare_freshness(response, AGGREGATE_MAX_AGE_SECONDS)
     return cast(dict[str, Any], _state(request).latency.snapshot())
+
+
+@router.get("/webhooks")
+async def webhook_delivery_state(
+    request: Request, response: Response
+) -> dict[str, Any]:
+    """FS-002: read-only delivery state for configured webhook receivers.
+
+    ``enabled: false`` is reported as ``enabled: false`` with empty lists —
+    never as a healthy-looking empty success. The receiver's secret is never
+    read here, and no endpoint URL is ever a credential.
+    """
+    declare_freshness(response, COUNTER_MAX_AGE_SECONDS)
+    return _state(request).webhooks.snapshot()
 
 
 @router.get("/errors")
@@ -958,18 +976,151 @@ async def gateway_capabilities(request: Request, response: Response) -> dict[str
     return {"restart": allowed, "shutdown": allowed, "reason": reason or ""}
 
 
+def _validated_allowlist(
+    state: GatewayState, requested: list[str] | None
+) -> tuple[str, ...] | None:
+    """Reject an allowlist that names something no request could resolve.
+
+    A typo must fail here, at issuance, where the operator can see it. An
+    allowlist naming a name that later disappears is not an error: the request
+    path still refuses it honestly with ``unknown_alias``.
+    """
+    if requested is None:
+        return None
+    cleaned = tuple(dict.fromkeys(name.strip() for name in requested if name.strip()))
+    if not cleaned:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": {
+                    "message": "allowed_models must name at least one model.",
+                    "type": "invalid_request_error",
+                }
+            },
+        )
+    from .model_discovery import resolvable_models
+
+    resolvable = set(resolvable_models(state))
+    unknown = sorted(name for name in cleaned if name not in resolvable)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": {
+                    "message": f"Unknown models in allowed_models: {unknown}.",
+                    "type": "invalid_request_error",
+                    "available_models": sorted(resolvable),
+                }
+            },
+        )
+    return cleaned
+
+
+@router.get("/api-keys")
+async def list_client_api_keys(
+    request: Request,
+    response: Response,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Paginated key inventory. Secrets and hashes are never returned."""
+    if limit < 1 or limit > 200:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": {
+                    "message": "limit must be between 1 and 200.",
+                    "type": "invalid_request_error",
+                }
+            },
+        )
+    if offset < 0:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": {
+                    "message": "offset must be zero or greater.",
+                    "type": "invalid_request_error",
+                }
+            },
+        )
+    store = _key_store(request)
+    records, total = await _run_store(
+        _state(request), store.list_keys, limit=limit, offset=offset
+    )
+    items = []
+    for record in records:
+        rate_limit = await _run_store(
+            _state(request), store.get_rate_limit, record.key_id
+        )
+        budget = await _run_store(_state(request), store.get_budget, record.key_id)
+        usage = await _run_store(
+            _state(request), store.get_budget_usage, record.key_id, datetime.now(UTC)
+        )
+        items.append(
+            {
+                "key_id": record.key_id,
+                "project_id": record.project_id,
+                "name": record.name,
+                "created_at": record.created_at,
+                "revoked_at": record.revoked_at,
+                "lineage_id": record.lineage_id,
+                "allowed_models": (
+                    list(record.allowed_models)
+                    if record.allowed_models is not None
+                    else None
+                ),
+                # FS-003 goal 6: the console's Keys view reads budget usage and
+                # rate-limit state from here. Absent policy reads as null, not
+                # as a zero ceiling.
+                "rate_limit": (
+                    None
+                    if rate_limit is None
+                    else {
+                        "requests_per_minute": rate_limit.requests_per_minute,
+                        "burst_capacity": rate_limit.burst_capacity,
+                    }
+                ),
+                "budget": (
+                    None
+                    if budget is None
+                    else {
+                        "daily_tokens": budget.daily_tokens,
+                        "monthly_tokens": budget.monthly_tokens,
+                        "daily_cost_usd": (
+                            str(budget.daily_cost_usd)
+                            if budget.daily_cost_usd is not None
+                            else None
+                        ),
+                        "monthly_cost_usd": (
+                            str(budget.monthly_cost_usd)
+                            if budget.monthly_cost_usd is not None
+                            else None
+                        ),
+                    }
+                ),
+                "budget_usage": usage,
+            }
+        )
+    declare_freshness(response, COUNTER_MAX_AGE_SECONDS)
+    return {"items": items, "count": total, "limit": limit, "offset": offset}
+
+
 @router.post("/api-keys", status_code=201)
 async def create_client_api_key(
     payload: CreateApiKeyRequest,
     request: Request,
 ) -> dict[str, Any]:
+    state = _state(request)
+    allowlist = _validated_allowlist(state, payload.allowed_models)
     record, plaintext = await _run_store(
-        _state(request),
+        state,
         issue_api_key,
         _key_store(request),
         project_id=payload.project_id,
         name=payload.name,
         metadata=payload.metadata,
+        allowed_models=allowlist,
     )
     return _issued_response(record, plaintext)
 

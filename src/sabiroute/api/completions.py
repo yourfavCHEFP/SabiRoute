@@ -854,6 +854,19 @@ async def chat_completions(
                 latency_ms=(time.perf_counter() - request_started) * 1000.0,
                 attempts=_rd,
             )
+            # FS-002: `request.failed` fires from this same terminal point.
+            # Server-side failures only: a 4xx is the caller's problem, not
+            # an operator event. `emit` appends to a deque and never does
+            # I/O, so the request path cannot be slowed by a receiver.
+            if final_status >= 500 and failure_category != "client":
+                state.webhooks.emit(
+                    "request.failed",
+                    request_id=request_id,
+                    deployment=deployment,
+                    status=final_status,
+                    failure_class=failure_category,
+                    protocol="chat_completions",
+                )
         if not persisted:
             failed = _error_response(
                 500 if validation_failed else 503,
@@ -1074,6 +1087,21 @@ async def chat_completions(
                 "sabiroute_not_configured",
             ),
             failure_category="no_deployments",
+        )
+
+    # FS-003 eligibility: a key restricted to an allowlist may only reach
+    # names in that allowlist. Refused before resolution, health lookup and
+    # scoring, so no upstream is contacted and no candidate is consumed.
+    allowed_models = getattr(identity, "allowed_models", None)
+    if allowed_models is not None and payload.model not in allowed_models:
+        return await finish(
+            _error_response(
+                403,
+                f"This API key may not use model {payload.model!r}.",
+                "model_not_allowed",
+                allowed_models=sorted(allowed_models),
+            ),
+            failure_category="model_not_allowed",
         )
 
     try:
@@ -1490,6 +1518,16 @@ async def chat_completions(
                     ),
                     failure_category="budget_pricing_unavailable",
                 )
+            # FS-002: a budget ceiling refusal is an operator event; a rate
+            # limit is not (it is transient and self-clearing). Emitted
+            # before the response so the event exists even if settlement is
+            # cancelled; `emit` is a deque append and cannot block.
+            state.webhooks.emit(
+                "budget.exhausted",
+                key_id=identity.key_id,
+                window=denial.split("_", 1)[0],
+                request_id=request_id,
+            )
             return await finish(
                 _error_response(
                     429,

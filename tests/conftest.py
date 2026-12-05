@@ -55,6 +55,16 @@ class InMemoryApiKeyStore:
         with self._lock:
             return self.records.get(key_id)
 
+    def list_keys(
+        self, *, limit: int, offset: int
+    ) -> tuple[list[ApiKeyRecord], int]:
+        with self._lock:
+            # Same stable order as PostgresApiKeyStore.list_keys.
+            ordered = sorted(
+                self.records.values(), key=lambda r: (r.created_at, r.key_id)
+            )
+            return ordered[offset : offset + limit], len(ordered)
+
     def revoke(self, key_id: str, at: datetime) -> bool:
         with self._lock:
             record = self.records.get(key_id)

@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .models import SabiRouteConfig
 
 _ENV_REFERENCE_PATTERN = re.compile(r"^os\.environ/[A-Za-z_][A-Za-z0-9_]*$")
+_ENV_REFERENCE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class ConfigValidationError(ValueError):
@@ -69,7 +70,61 @@ def validate_config(config: SabiRouteConfig) -> SabiRouteConfig:
             "litellm_settings.request_timeout must be greater than zero."
         )
 
+    _validate_webhooks(getattr(config, "webhooks", None))
+
     return config
+
+
+#: The only events the dispatcher can emit (FS-002). A typo in config is a
+#: startup error, not an endpoint that silently never receives anything.
+WEBHOOK_EVENTS = frozenset(
+    {"request.failed", "budget.exhausted", "deployment.cooldown"}
+)
+
+
+def _validate_webhooks(webhooks: object) -> None:
+    """Validate the webhooks section. Never echoes a URL or secret value."""
+
+    endpoints = getattr(webhooks, "endpoints", ())
+    enabled = bool(getattr(webhooks, "enabled", False))
+
+    if enabled and not endpoints:
+        raise ConfigValidationError(
+            "webhooks.enabled is true but no endpoints are configured."
+        )
+
+    seen: set[str] = set()
+
+    for endpoint in endpoints:
+        name = endpoint.name
+
+        if name in seen:
+            raise ConfigValidationError(f"Duplicate webhook endpoint name: {name!r}")
+
+        seen.add(name)
+
+        if not endpoint.url.startswith("https://") or len(endpoint.url) <= len(
+            "https://"
+        ):
+            # The URL is not echoed: it may carry a token in its path.
+            raise ConfigValidationError(
+                f"Webhook endpoint {name!r} must use an https:// URL."
+            )
+
+        if not _ENV_REFERENCE_NAME.match(endpoint.secret_env):
+            raise ConfigValidationError(
+                f"Webhook endpoint {name!r} has an invalid secret_env; it must "
+                "name an environment variable (A-Z, digits and underscores)."
+            )
+
+        unknown = sorted(set(endpoint.events) - WEBHOOK_EVENTS)
+
+        if unknown:
+            raise ConfigValidationError(
+                f"Webhook endpoint {name!r} subscribes to unknown event(s): "
+                f"{', '.join(unknown)}. Known events: "
+                f"{', '.join(sorted(WEBHOOK_EVENTS))}."
+            )
 
 
 def _is_test_credential(value: str) -> bool:

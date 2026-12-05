@@ -53,6 +53,11 @@ _API_KEYS = Table(
     Column("revoked_at", DateTime(timezone=True), nullable=True),
     Column("metadata_json", JSON, nullable=False, default=dict),
     Column("lineage_id", String(36), nullable=True),
+    # FS-003: nullable model allowlist. NULL means unrestricted, which is
+    # how every pre-existing row reads; no row is ever backfilled.
+    # Stored as JSON rather than text[] so the SQLite test backend keeps
+    # working; the semantics are identical for a list of strings.
+    Column("allowed_models", JSON, nullable=True),
 )
 _API_KEY_RATE_LIMITS = Table(
     "sabiroute_api_key_rate_limits",
@@ -194,6 +199,24 @@ def _migrate_lineage_columns(connection: Any, engine: Engine) -> None:
                 )
 
 
+def _migrate_api_key_columns(connection: Any, engine: Engine) -> None:
+    """Add FS-003's nullable allowlist column to an existing key table.
+
+    Additive and never backfilled: an existing key keeps full access because
+    NULL reads as unrestricted. JSON rather than text[] so the SQLite backend
+    behaves identically to production.
+    """
+    from sqlalchemy import inspect
+
+    key_columns = {
+        column["name"] for column in inspect(connection).get_columns(_API_KEYS.name)
+    }
+    if "allowed_models" not in key_columns:
+        connection.exec_driver_sql(
+            f"ALTER TABLE {_API_KEYS.name} ADD COLUMN allowed_models JSON"
+        )
+
+
 def _migrate_usage_columns(connection: Any, engine: Engine) -> None:
     """Add nullable accounting and routing telemetry fields to usage tables."""
     from sqlalchemy import inspect
@@ -235,6 +258,7 @@ def migrate_usage_columns(engine: Engine) -> None:
         _acquire_migration_lock(connection, engine)
         _migrate_usage_columns(connection, engine)
         _migrate_lineage_columns(connection, engine)
+        _migrate_api_key_columns(connection, engine)
 
 
 def _apply_schema_migrations(connection: Any) -> None:
@@ -373,6 +397,7 @@ def ensure_schema_in_connection(
     )
     _migrate_usage_columns(connection, engine)
     _migrate_lineage_columns(connection, engine)
+    _migrate_api_key_columns(connection, engine)
     check_schema(connection)
     if resolved == SCHEMA_GROUP_FULL:
         check_sabichat_schema(connection)
@@ -897,6 +922,26 @@ class PostgresApiKeyStore:
             if record.lineage_id is not None and get_lineage(connection, record.lineage_id) is None:
                 return None
             return record
+
+    def list_keys(
+        self, *, limit: int, offset: int
+    ) -> tuple[list[ApiKeyRecord], int]:
+        """Paginated key listing, newest first. Never returns key_hash."""
+        with self._engine.connect() as connection:
+            total = connection.execute(
+                select(func.count()).select_from(_API_KEYS)
+            ).scalar_one()
+            rows = (
+                connection.execute(
+                    select(_API_KEYS)
+                    .order_by(_API_KEYS.c.created_at, _API_KEYS.c.key_id)
+                    .limit(limit)
+                    .offset(offset)
+                )
+                .mappings()
+                .all()
+            )
+        return [_from_row(row) for row in rows], int(total)
 
     def revoke(self, key_id: str, at: datetime) -> bool:
         with self._engine.begin() as connection:
@@ -1659,6 +1704,11 @@ def _record_values(record: ApiKeyRecord) -> dict[str, Any]:
         "revoked_at": record.revoked_at,
         "metadata_json": record.metadata or {},
         "lineage_id": record.lineage_id,
+        "allowed_models": (
+            list(record.allowed_models)
+            if record.allowed_models is not None
+            else None
+        ),
     }
 
 
@@ -1722,4 +1772,9 @@ def _from_row(row: Any) -> ApiKeyRecord:
         revoked_at=row["revoked_at"],
         metadata=row["metadata_json"] or {},
         lineage_id=row["lineage_id"] if "lineage_id" in row else None,
+        allowed_models=(
+            tuple(row["allowed_models"])
+            if "allowed_models" in row and row["allowed_models"] is not None
+            else None
+        ),
     )

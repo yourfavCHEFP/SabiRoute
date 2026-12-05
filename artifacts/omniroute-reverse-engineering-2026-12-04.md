@@ -181,3 +181,68 @@ be present. The first version of A16 waited only for "a panel rendered" and
 passed against a deliberately bogus view id, because the console falls back to
 its first view; it was rewritten to assert a specific title set and then
 re-broken to confirm it fails. The census now runs 18 checks.
+
+## 9. Tier B — completion record (2026-12-05)
+
+Tier B has ten rows in §3. **Two of them are buildable and are built.** The
+other eight are not blocked on effort; each is blocked on a verdict this table
+already carries, or on a decision only the owner can make. "Tier B 100% done"
+is not a reachable state without those decisions, so this record states what
+was built, what was deliberately not built, and who each remaining row waits
+on.
+
+| Row | State | Evidence, or what it waits on |
+|---|---|---|
+| **Webhooks on events** | **Built** (FS-002, A5) | `monitoring/webhooks.py`; three sources (`request.failed`, `budget.exhausted`, `deployment.cooldown`); HMAC over exact bytes; emit never performs I/O on the request path. 26 tests across `tests/test_fs002_webhooks.py` and `tests/test_fs002_webhook_events.py`. Console view **Webhooks**. |
+| **API key lifecycle UI** | **Built** (FS-003, A6) | `GET /admin/api-keys` (paginated, never returns a hash or plaintext, carries rate limit / budget / usage), `GET /v1/models` (caller's own allowlist), per-key `allowed_models` enforced at eligibility. 21 tests in `tests/test_fs003_key_lifecycle.py`, including real-PostgreSQL migration. Console view **Keys**. |
+| Endpoint/alias management per protocol | Not built | §3 itself says "follows FS-001; build after the translator". FS-001 is not closed, so this row has no accepted spec to build against. |
+| Batch / file jobs | Not built, correctly | Explicit FS-001 non-goal for the first release. |
+| MCP server + agent protocols | Not built, correctly | §3: "out of scope until FS-001 closes". |
+| CLI-agent fleet | Not built, correctly | §3: "this is a product of its own. Do not absorb it." |
+| Free-tier discovery / rankings | Not built | §3 assigns it to a read-only workstream under CLAUDE.md §10. Phase 02 is 3-of-14 live; discovery ranks a catalogue that is not yet measured. |
+| Caching (response and media) | Not built, correctly | Prompt-cache passthrough is FS-001 M5a; response caching is a separate feature with a correctness cost. §3 defers it. |
+| Conversations | Not built | §3: "requires durable message storage — a privacy decision before an engineering one". Not an engineering call. |
+| Playground / radar / search-tools / memory | Not built | Memory is ADR-001 and belongs after FS-001; playground follows A1. |
+
+### 9.1 Deviations recorded, not hidden
+
+1. **The allowlist column is `JSON`, not the `text[]` FS-003 specifies.** The
+   SQLite schema-group tests build `sabiroute_api_keys`, so a `text[]` type
+   would make those tests diverge from production. Semantics are identical for
+   a list of strings, and the value reads back as a list of strings either way.
+   Recorded in `docs/security.md`.
+2. **FS-003 asks for allowlist validation in `config/validation.py` against
+   `config.yaml`.** Allowlists are not in `config.yaml` — they are issued
+   through the admin API and stored per key — so validation happens in the two
+   places the names actually enter: at **issuance** (422, naming the unknown
+   entries) and at **startup** (a persisted allowlist naming an unknown model
+   fails startup, naming the key, the model and the config file). The
+   acceptance criterion — "a startup error, not a runtime 404 an operator
+   discovers later" — holds. Reading `config.yaml` for a key store it does not
+   contain would have been the lie.
+3. **The unknown-allowlist startup check reads the key table.** For a large
+   deployment this is one paginated scan at boot. It is a read, it runs once,
+   and it never mutates or prunes.
+
+### 9.2 What is verified by running it, not just by testing it
+
+- A real `uvicorn` process against a real PostgreSQL database: a restricted key
+  receives `403 model_not_allowed` for a model outside its list **and reaches
+  the upstream** for one inside it (observed 502 from a deliberately invalid
+  provider credential — proof the gate opened rather than a stub short-circuit).
+- `GET /v1/models` returns exactly the caller's allowlist over HTTP.
+- `GET /admin/api-keys` returns the inventory with `x-snapshot-max-age`, and
+  neither `sr_live_` nor `key_hash` appears anywhere in the body.
+- The migration is exercised against PostgreSQL in both directions: a fresh
+  database gets the column, and a table with the column dropped gets it
+  re-added additively with existing rows left `NULL`.
+- The a11y census (`scripts/phase15_a11y_tree_verify.mjs`) ran against that
+  live server: **18/18 checks passed**, with A16 confirming every Tier A view
+  renders the title it owns — `chains`, `traces`, `spend`, `cooldowns`,
+  `protocol`, `webhooks`, **`keys`**, `compare`.
+- Startup validation was observed refusing to boot, not merely unit-tested: a
+  database holding a key whose allowlist named `primary` (correct for the test
+  config, absent from `config.yaml`) produced
+  `Gateway startup failed: API key '8572329…' ('restricted') allows ['primary',
+  'secondary'], which config.yaml does not define`, and key management then
+  failed closed with 503 rather than serving grants it could not verify.

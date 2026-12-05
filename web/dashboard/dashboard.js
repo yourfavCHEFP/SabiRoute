@@ -51,6 +51,11 @@
     latency: "/admin/latency",
     errors: "/admin/errors",
     usage: "/admin/usage",
+    webhooks: "/admin/webhooks",
+    // FS-003. Read-only: issuing and rotating a key are mutating calls, and
+    // this console never sends one. The page shows the inventory; the
+    // commands to change it are printed, not fired.
+    keys: "/admin/api-keys",
     // §3 Region 3: the request list shows the 10 most recent, full width. The
     // server default is 20, so the page asks for the number the spec names
     // rather than inheriting it.
@@ -70,6 +75,7 @@
   // Sources whose last good payload is kept so a failed cycle can still show
   // the reading it marks STALE. The rest must read current or not at all.
   var RETAINED = {
+    webhooks: true, keys: 1,
     health: 1, latency: 1, errors: 1, usage: 1, recent: 1,
     // Tier A readings are worth keeping too: a failed poll must mark the last
     // chain health, the last spend, or the last trace stale rather than blank.
@@ -91,6 +97,8 @@
     { id: "spend",     group: "Tier A", title: "Spend",     sub: "Price and cost",      icon: "coins" },
     { id: "cooldowns", group: "Tier A", title: "Cooldowns", sub: "Exclusion reasons",   icon: "shield" },
     { id: "protocol",  group: "Tier A", title: "Protocol",  sub: "Translation score",   icon: "pulse" },
+    { id: "webhooks",  group: "Tier A", title: "Webhooks",  sub: "Event delivery",     icon: "bell" },
+    { id: "keys",      group: "Tier A", title: "Keys",      sub: "Model allowlists",   icon: "key" },
     { id: "compare",   group: "Tier A", title: "Compare",   sub: "Parallel branches",   icon: "alert" }
   ];
 
@@ -124,7 +132,8 @@
     search: "M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM21 21l-4.3-4.3",
     hub: "M12 3v4M12 17v4M3 12h4M17 12h4M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
     server: "M4 5h16v6H4zM4 15h16v4H4zM8 8h.01M8 17h.01",
-    clockup: "M12 7v5l4 2M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18z"
+    clockup: "M12 7v5l4 2M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18z",
+    key: "M14 7a4 4 0 1 0-3.5 5.9L4 19.4V21h2.6l1-1v-1.6h1.6l1-1V16h1.6l1.3-1.3A4 4 0 0 0 14 7zM15 8h.01"
   };
   function icon(name, size) {
     var s = document.createElementNS(SVGNS, "svg");
@@ -753,6 +762,8 @@
     else if (state.view === "spend") { renderSpend(); }
     else if (state.view === "cooldowns") { renderCooldowns(); }
     else if (state.view === "protocol") { renderProtocol(); }
+    else if (state.view === "webhooks") { renderWebhooks(); }
+    else if (state.view === "keys") { renderKeys(); }
     else if (state.view === "compare") { renderCompare(); }
     else { renderTokens(); }
 
@@ -2775,6 +2786,151 @@
      the console's job here is to name the branches and hand the operator the
      exact command, not to fire it. The run itself belongs in a terminal, where
      a benchmark's result is a file worth keeping. */
+  function renderWebhooks() { stageEl.appendChild(buildWebhooksPanel()); }
+
+  function buildWebhooksPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Event webhooks",
+      "Delivery state only. Receivers are configured in config.yaml; this page never sends.",
+      "webhooks"
+    );
+    var data = readDisplay("webhooks");
+    if (!data) {
+      tierEmpty(panel, "No webhook reading",
+        "Enable webhooks in config.yaml and set each endpoint's secret_env variable.");
+      return panel;
+    }
+    if (data.enabled === false) {
+      panel.appendChild(el("p", "panel-note",
+        "Webhooks are disabled. Nothing is queued and nothing is sent, " +
+        "so an empty table here is not a healthy system — it is an unconfigured one."));
+      return panel;
+    }
+    var strip = el("div", "count-strip");
+    [["Queued", data.queue_depth], ["Dropped", data.dropped]].forEach(function (pair) {
+      var cell = el("div", "count");
+      cell.appendChild(el("span", "count-k", pair[0]));
+      cell.appendChild(el("span", "count-v num", pair[1] === null || pair[1] === undefined ? DASH : String(pair[1])));
+      strip.appendChild(cell);
+    });
+    panel.appendChild(strip);
+    var endpoints = Array.isArray(data.endpoints) ? data.endpoints : [];
+    endpoints.forEach(function (endpoint) {
+      var block = el("div", "hop-list");
+      block.appendChild(el("h3", "panel-subtitle", endpoint.name + " — " + endpoint.url));
+      var t = el("table", "data"), thead = el("thead"), htr = el("tr");
+      ["Event", "Status", "Attempts", "Last error", "Last attempt"].forEach(function (title, index) {
+        htr.appendChild(el("th", index === 2 ? "num" : null, title));
+      });
+      thead.appendChild(htr);
+      t.appendChild(thead);
+      var tbody = el("tbody");
+      (endpoint.deliveries || []).forEach(function (row) {
+        var tr = el("tr");
+        tr.appendChild(el("td", null, row.event));
+        tr.appendChild(el("td", null, row.status));
+        tr.appendChild(el("td", "num", String(row.attempts)));
+        tr.appendChild(el("td", null, row.error_class || DASH));
+        tr.appendChild(el("td", null, row.last_at ? when(row.last_at) : "never"));
+        tbody.appendChild(tr);
+      });
+      t.appendChild(tbody);
+      block.appendChild(t);
+      panel.appendChild(block);
+    });
+    return panel;
+  }
+
+  /* FS-003 Keys: what each key may call, and nothing secret. The panel is the
+     inventory only. Issuing and rotating are mutating calls and this console
+     sends none, so the operator is given the exact command instead. */
+  function renderKeys() { stageEl.appendChild(buildKeysPanel()); }
+
+  // The configured ceilings, or "none" per axis. Never renders a missing
+  // ceiling as zero: "0 tokens allowed" would read as a broken key.
+  function budgetSummary(budget) {
+    var parts = [];
+    if (budget.daily_tokens !== null && budget.daily_tokens !== undefined) {
+      parts.push(fmt(budget.daily_tokens) + " tok/day");
+    }
+    if (budget.monthly_tokens !== null && budget.monthly_tokens !== undefined) {
+      parts.push(fmt(budget.monthly_tokens) + " tok/mo");
+    }
+    if (budget.daily_cost_usd) { parts.push("$" + budget.daily_cost_usd + "/day"); }
+    if (budget.monthly_cost_usd) { parts.push("$" + budget.monthly_cost_usd + "/mo"); }
+    return parts.length ? parts.join(", ") : "none";
+  }
+
+  function buildKeysPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "API keys",
+      "Model allowlists per key. Secrets are returned once, at issuance, and never here.",
+      "keys"
+    );
+    var data = readDisplay("keys");
+    if (!data) {
+      tierEmpty(panel, "No key inventory",
+        "The key store did not answer. Grants are unknown, not unrestricted.");
+      return panel;
+    }
+    var rows = Array.isArray(data.items) ? data.items : [];
+    if (!rows.length) {
+      tierEmpty(panel, "No keys issued",
+        "An empty inventory means no client can authenticate, not that access is open.");
+      return panel;
+    }
+    var strip = el("div", "count-strip");
+    [["Keys", data.count], ["Showing", rows.length]].forEach(function (pair) {
+      var cell = el("div", "count");
+      cell.appendChild(el("span", "count-k", pair[0]));
+      cell.appendChild(el("span", "count-v num",
+        pair[1] === null || pair[1] === undefined ? DASH : String(pair[1])));
+      strip.appendChild(cell);
+    });
+    panel.appendChild(strip);
+
+    var t = el("table", "data"), thead = el("thead"), htr = el("tr");
+    ["Key", "Project", "Name", "Models", "Rate limit", "Budget", "State", "Created"].forEach(function (title, index) {
+      htr.appendChild(el("th", index === 7 ? "num" : null, title));
+    });
+    thead.appendChild(htr);
+    t.appendChild(thead);
+    var tbody = el("tbody");
+    rows.forEach(function (row) {
+      var tr = el("tr");
+      tr.appendChild(el("td", null, String(row.key_id || DASH)));
+      tr.appendChild(el("td", null, String(row.project_id || DASH)));
+      tr.appendChild(el("td", null, String(row.name || DASH)));
+      // null is the honest reading for a key with no allowlist: it means
+      // unrestricted, which is not the same as "no models".
+      tr.appendChild(el("td", null,
+        row.allowed_models === null || row.allowed_models === undefined
+          ? "unrestricted"
+          : row.allowed_models.join(", ")));
+      // A limit or budget that is not configured reads as "none", which is a
+      // different claim from a ceiling of zero.
+      tr.appendChild(el("td", null, row.rate_limit
+        ? String(row.rate_limit.requests_per_minute) + "/min"
+        : "none"));
+      tr.appendChild(el("td", null, row.budget
+        ? budgetSummary(row.budget)
+        : "none"));
+      tr.appendChild(el("td", null, row.revoked_at ? "revoked" : "active"));
+      tr.appendChild(el("td", "num", row.created_at ? when(row.created_at) : DASH));
+      tbody.appendChild(tr);
+    });
+    t.appendChild(tbody);
+    panel.appendChild(t);
+
+    panel.appendChild(el("p", "panel-note",
+      "Restriction is set when a key is issued, through the admin allowlist " +
+      "field. An unknown name is refused at issuance rather than accepted and " +
+      "failing later at request time."));
+    return panel;
+  }
+
   function renderCompare() { stageEl.appendChild(buildComparePanel()); }
 
   function buildComparePanel() {

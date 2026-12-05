@@ -88,6 +88,46 @@ class RoutingScoringConfig(BaseModel):
         return self
 
 
+class WebhookEndpointConfig(BaseModel):
+    """One operator-configured webhook receiver.
+
+    ``secret_env`` names an environment variable; a literal ``secret`` key
+    is rejected by ``extra="forbid"`` so configuration can never carry a
+    credential (CLAUDE.md §9).
+    """
+
+    name: str
+    url: str
+    secret_env: str
+    events: tuple[str, ...]
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("webhook endpoint name must not be empty")
+        return value
+
+    @field_validator("events")
+    @classmethod
+    def validate_events(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if not value:
+            raise ValueError("a webhook endpoint must subscribe to at least one event")
+        return value
+
+
+class WebhooksConfig(BaseModel):
+    """Event webhooks. Off by default: no outbound traffic until enabled."""
+
+    enabled: bool = False
+    endpoints: tuple[WebhookEndpointConfig, ...] = ()
+    timeout_seconds: float = Field(default=5.0, gt=0)
+    max_attempts: int = Field(default=4, ge=1, le=10)
+    queue_capacity: int = Field(default=1000, ge=1)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
 class SabiRouteConfig(BaseModel):
     """The full configuration shape used by SabiRoute."""
 
@@ -95,6 +135,7 @@ class SabiRouteConfig(BaseModel):
     litellm_settings: LiteLLMSettings = Field(default_factory=LiteLLMSettings)
     general_settings: GeneralSettings = Field(default_factory=GeneralSettings)
     routing_scoring: RoutingScoringConfig = Field(default_factory=RoutingScoringConfig)
+    webhooks: WebhooksConfig = Field(default_factory=WebhooksConfig)
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @classmethod

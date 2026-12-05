@@ -141,6 +141,7 @@ Clients request a virtual route instead of hard-coding provider/model pairs — 
 Authentication, budgets, and rate limits run on the real request path, not in side configuration (Phase 09 exercised on the documented live run; Phase 10 unit- and API-tested):
 
 - client API keys with create / rotate / revoke lifecycle, stored as SHA-256 digests only;
+- per-key model allowlists enforced at eligibility, before any upstream call, with `GET /v1/models` reporting exactly what a key may call (FS-003);
 - a separate admin bootstrap credential for `/admin/*`;
 - per-key token-bucket rate limits (atomic in Redis, fail-closed when Redis is unsafe);
 - per-key daily and monthly token/cost budgets with transactional reservation.

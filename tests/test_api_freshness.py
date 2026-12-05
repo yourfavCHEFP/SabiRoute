@@ -53,6 +53,10 @@ CONSOLE_SOURCES = {
     "/admin/requests": RECENT_MAX_AGE_SECONDS,
     "/admin/pricing": CAPABILITIES_MAX_AGE_SECONDS,
     "/admin/costs": AGGREGATE_MAX_AGE_SECONDS,
+    # FS-002: webhook delivery state.
+    "/admin/webhooks": COUNTER_MAX_AGE_SECONDS,
+    # FS-003: key inventory.
+    "/admin/api-keys": COUNTER_MAX_AGE_SECONDS,
     "/admin/translate/scenarios": CAPABILITIES_MAX_AGE_SECONDS,
     "/admin/transform/policy": CAPABILITIES_MAX_AGE_SECONDS,
 }

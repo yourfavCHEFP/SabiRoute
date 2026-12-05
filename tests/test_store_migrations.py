@@ -20,6 +20,7 @@ from sabiroute.security.store import (
     _connect,
     _group_tables,
     _lineage_for_key,
+    _migrate_api_key_columns,
     _migrate_lineage_columns,
     _migrate_usage_columns,
     apply_schema_migrations,
@@ -104,6 +105,33 @@ def test_migrate_lineage_columns_adds_the_column_on_postgres(
     assert all("lineage_id VARCHAR(36)" in sql for sql in connection.driver_sql)
 
 
+def test_migrate_api_key_columns_adds_the_allowlist_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sqlalchemy, "inspect", _fake_inspect([], set()))
+    connection = _Connection("postgresql")
+
+    _migrate_api_key_columns(connection, _Engine("postgresql"))
+
+    assert connection.driver_sql == [
+        "ALTER TABLE sabiroute_api_keys ADD COLUMN allowed_models JSON"
+    ]
+
+
+def test_migrate_api_key_columns_is_a_no_op_when_the_column_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Re-running the migration must not attempt a second ALTER."""
+    monkeypatch.setattr(
+        sqlalchemy, "inspect", _fake_inspect([{"name": "allowed_models"}], set())
+    )
+    connection = _Connection("postgresql")
+
+    _migrate_api_key_columns(connection, _Engine("postgresql"))
+
+    assert connection.driver_sql == []
+
+
 def test_migrate_usage_columns_adds_missing_columns_on_postgres(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -129,10 +157,13 @@ def test_migrate_usage_columns_wrapper_locks_before_migrating(
     monkeypatch.setattr(
         store_module, "_migrate_lineage_columns", lambda c, e: calls.append("lineage")
     )
+    monkeypatch.setattr(
+        store_module, "_migrate_api_key_columns", lambda c, e: calls.append("api_keys")
+    )
 
     migrate_usage_columns(_Engine())
 
-    assert calls == ["lock", "usage", "lineage"]
+    assert calls == ["lock", "usage", "lineage", "api_keys"]
 
 
 def test_apply_schema_migrations_locks_before_recording(
