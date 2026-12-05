@@ -24,6 +24,17 @@ from .model import (
     parse_argv,
     template_variables,
 )
+from .render import (
+    Journal,
+    RenderRefused,
+    RenderResult,
+    SeatContext,
+    atomic_write,
+    render_manifest,
+    render_text,
+    resolve_target,
+    seat_environment,
+)
 from .schema import MANIFEST_SCHEMA, export_schema
 from .validator import EXTRA_RULES, validate_manifest
 
@@ -37,8 +48,17 @@ __all__ = [
     "HarnessManifestError",
     "ManifestLoadError",
     "ManifestRegistry",
+    "Journal",
     "ManifestValidationError",
+    "RenderRefused",
+    "RenderResult",
+    "SeatContext",
+    "atomic_write",
     "export_schema",
+    "render_manifest",
+    "render_text",
+    "resolve_target",
+    "seat_environment",
     "load_manifest",
     "load_registry",
     "parse_argv",
