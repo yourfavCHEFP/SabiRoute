@@ -840,6 +840,16 @@ async def chat_completions(
             _rd = list(routing_decisions)
         except (UnboundLocalError, NameError):
             _rd = []
+        try:
+            _cls = classification
+        except (UnboundLocalError, NameError):
+            _cls = None
+        try:
+            _rid = request_id
+        except (UnboundLocalError, NameError):
+            _rid = ""
+        if not _persist_decision_record(store, _rid, _cls, _rd):
+            state.metrics.record_decision_record_write_failure()
         n_features = len(_prf)
         n_outcomes = len(_rd)
         if n_features < n_outcomes:
@@ -1022,6 +1032,20 @@ async def chat_completions(
                 await done.wait()  # pragma: no cover
             except asyncio.CancelledError:  # pragma: no cover
                 continue  # pragma: no cover
+        try:
+            _final_decisions = list(routing_decisions)
+        except (UnboundLocalError, NameError):
+            _final_decisions = []
+        try:
+            _fcls = classification
+        except (UnboundLocalError, NameError):
+            _fcls = None
+        try:
+            _frid = request_id
+        except (UnboundLocalError, NameError):
+            _frid = ""
+        if not _persist_decision_record(store, _frid, _fcls, _final_decisions):
+            state.metrics.record_decision_record_write_failure()
         final_event = replace(
             event,
             final_deployment=None,
@@ -2350,6 +2374,58 @@ def _actual_cost(
             + Decimal(completion) * Decimal(str(output_price))
         ) / Decimal(1_000_000)
     return total
+
+
+def _persist_decision_record(
+    store: Any,
+    request_id: str,
+    classification: Any,
+    routing_decisions: list[dict[str, Any]],
+) -> bool:
+    """Write the normalized decision record for this logical request.
+
+    FS-002 Part 2. Called once per request, after the attempt list is final.
+
+    Fail-soft by contract: the spec states that a debugging surface must not be
+    able to fail the traffic it observes. Any failure here is swallowed, and the
+    JSON column on the usage row still carries the same facts, so the record is
+    degraded rather than lost. A store with no engine (the in-memory test
+    double) is a normal absence, not an error, and returns silently.
+    """
+    engine = getattr(store, "_engine", None)
+    if engine is None or not routing_decisions:
+        return True
+    # Imported here rather than at module scope: sabiroute.decisions pulls in
+    # security.store, and importing that during completions' own module load
+    # perturbs the exception identity other tests rely on.
+    from ..decisions import (
+        DecisionRecord,
+        events_from_attempts,
+        redacted_candidates,
+        write_decision,
+    )
+
+    last = routing_decisions[-1]
+    first = routing_decisions[0]
+    explanation = first.get("capability_excluded_deployments") or {}
+    record = DecisionRecord(
+        logical_request_id=request_id,
+        request_type=first.get("request_type"),
+        policy_id=first.get("policy_id"),
+        policy_version=first.get("policy_version"),
+        scoring_policy_version=first.get("scoring_policy_version"),
+        classifier_source=getattr(classification, "source", None),
+        requirements=tuple(first.get("required_capabilities") or ()),
+        candidates=redacted_candidates(
+            explanation,
+            eligible=first.get("capability_eligible_deployments"),
+            unhealthy=first.get("unhealthy_deployments"),
+        ),
+        selected_deployment=last.get("deployment"),
+        selection_reason=last.get("selection_reason"),
+        events=events_from_attempts(routing_decisions),
+    )
+    return write_decision(engine, record)
 
 
 def _routing_attempt_event(
