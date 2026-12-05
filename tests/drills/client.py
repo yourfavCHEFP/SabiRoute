@@ -27,7 +27,8 @@ class DrillMode:
       status         raise LiteLLMClientError with `status`
       timeout        raise a timeout error (status None, no HTTP code)
       disconnect     raise a transport error with no HTTP status
-      malformed      return a body the caller cannot parse as a completion
+      invalid_json   raise the error production raises when the body is not JSON
+      malformed      return valid JSON the caller cannot use as a completion
       stream_cut     begin a stream and end it mid-frame
       slow_then_ok   wait `delay_s`, then succeed
     """
@@ -71,9 +72,15 @@ class DrillClient:
             )
         if mode.kind == "disconnect":
             raise LiteLLMClientError("drill connection reset before headers")
+        if mode.kind == "invalid_json":
+            # Production parses JSON inside the client, so a body that is not
+            # JSON surfaces exactly here, as LiteLLMClientError.
+            raise LiteLLMClientError(
+                "drill body was not JSON: Expecting value at line 1"
+            )
         if mode.kind == "malformed":
-            # A 200 whose body is not a completion: the shape a caller must not
-            # mistake for a clean answer.
+            # Valid JSON, unusable content: an empty choices list. Kept separate
+            # from invalid_json because it is a different observation.
             return {"id": "drill", "choices": []}
 
         return {

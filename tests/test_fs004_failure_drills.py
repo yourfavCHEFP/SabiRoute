@@ -7,6 +7,8 @@ turns red here rather than in the artifact.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from sabiroute.routing.health import HealthRegistry
@@ -76,7 +78,7 @@ def test_every_matrix_scenario_produces_a_result() -> None:
     results = run_request_drills()
     assert {r["scenario"] for r in results} == {s["id"] for s in SCENARIOS}
     for result in results:
-        assert result["verdict"] in {"pass", "fail", "unknown"}
+        assert result["verdict"] in {"pass", "fail", "unknown", "observed"}
         assert result["attempts_per_request"] >= 1
 
 
@@ -118,8 +120,16 @@ def test_second_run_produces_identical_verdicts() -> None:
 
 
 def test_drill_client_records_every_call() -> None:
+    """Drive a real scripted call and assert it was recorded, not a fresh client's silence."""
+
+    class _Decision:
+        deployment = "primary"
+
     client = DrillClient(script={"primary": [DrillMode(kind="status", status=500)]})
-    assert client.calls == []
+    with pytest.raises(Exception):
+        asyncio.run(client.chat_completion(_Decision(), []))
+
+    assert client.calls == ["primary"]
 
 
 def test_cooldown_substitution_shortens_the_shipped_value() -> None:

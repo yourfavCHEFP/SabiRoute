@@ -55,6 +55,10 @@ def main() -> int:
         "fixture_sha256": fixture_digest(),
         "cooldown_substitution_s": DRILL_COOLDOWN_SECONDS,
         "environment": "in-process, no network",
+        "machine": platform.platform(),
+        "config": "conftest.make_config(): primary -> secondary fallback chain",
+        "seed": results.get("seed"),
+        "seed_note": results.get("seed_note"),
         "claim_boundary": "synthetic drill, not live-provider evidence",
         **results,
     }

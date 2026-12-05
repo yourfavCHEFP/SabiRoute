@@ -137,13 +137,17 @@ def _verdicts() -> dict[str, Any]:
         # A cut stream must terminate, never present as a clean finish: the
         # [DONE] frame is the marker a client reads as "complete answer".
         "interrupted_stream": lambda r: r["stream_reported_error"] is True,
-        # Observed 200 with an empty `choices` list and the request marked
-        # success. That is not what the spec predicted, so it is recorded as an
-        # observation rather than scored either way.
-        "malformed_body": lambda r: None,
-        # 401/403 measured, not judged: either answer is a legitimate record.
-        "auth_failure_401": lambda r: True,
-        "auth_failure_403": lambda r: True,
+        # Invalid JSON must be classified and must not crash: either it falls
+        # back to a healthy deployment or it terminates with a server error.
+        "malformed_body": lambda r: r["http_status"] == 200
+        or r["http_status"] >= 500,
+        # A slow first token must terminate with a recorded status, never hang.
+        "slow_first_token": lambda r: r["http_status"] in {200, 503, 504},
+        # Valid JSON with no completion content: measured, not judged.
+        "empty_choices": lambda r: None,
+        # 401/403 measured, not judged: the verdict is the recorded fact.
+        "auth_failure_401": "observed",
+        "auth_failure_403": "observed",
         "exhaustion": exhausted,
     }
 
@@ -155,10 +159,15 @@ def run_request_drills() -> list[dict[str, Any]]:
         result = _run_request_drill(spec)
         check = checks.get(spec["id"])
         try:
-            outcome = check(result) if check else None
-            result["verdict"] = (
-                "unknown" if outcome is None else ("pass" if outcome else "fail")
-            )
+            if check == "observed":
+                # Measured, not judged: published as a fact, never as a pass.
+                result["verdict"] = "observed"
+                result["fell_back"] = len(result["deployments_attempted"]) > 1
+            else:
+                outcome = check(result) if check else None
+                result["verdict"] = (
+                    "unknown" if outcome is None else ("pass" if outcome else "fail")
+                )
         except Exception as exc:  # a drill must never fail the suite itself
             result["verdict"] = "unknown"
             result["verdict_reason"] = f"{type(exc).__name__}: {exc}"
@@ -237,8 +246,15 @@ def run_breaker_drills() -> list[dict[str, Any]]:
 def run_all() -> dict[str, Any]:
     request_results = run_request_drills()
     breaker_results = run_breaker_drills()
+    from tests.drills.scenarios import fixture_digest as _digest
+
     return {
-        "fixture_sha256": fixture_digest(),
+        "fixture_sha256": _digest(),
+        "seed": None,
+        "seed_note": (
+            "the matrix is deterministic: it scripts outcomes rather than drawing "
+            "random samples, so no seed is consumed and this field is vacuous"
+        ),
         "cooldown_substitution_s": DRILL_COOLDOWN_SECONDS,
         "claim_boundary": "synthetic drill, not live-provider evidence",
         "scenarios": request_results,

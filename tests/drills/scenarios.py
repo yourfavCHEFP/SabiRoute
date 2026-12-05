@@ -48,9 +48,19 @@ SCENARIOS: list[dict[str, Any]] = [
         "expected": "client sees a terminated stream, not a clean finish",
     },
     {
+        "id": "slow_first_token",
+        "injected": {"kind": "slow_then_ok", "delay_s": 0.05},
+        "expected": "deadline behaviour measured; category recorded; no hung request",
+    },
+    {
         "id": "malformed_body",
-        "injected": {"kind": "malformed"},
+        "injected": {"kind": "invalid_json"},
         "expected": "classified failure; no crash",
+    },
+    {
+        "id": "empty_choices",
+        "injected": {"kind": "malformed"},
+        "expected": "recorded separately: valid JSON with no completion content",
     },
     {
         "id": "auth_failure_401",
