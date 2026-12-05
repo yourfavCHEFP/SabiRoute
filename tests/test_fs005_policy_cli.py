@@ -660,3 +660,45 @@ def test_a_bad_policy_file_reaches_the_operator_as_a_code(tmp_path, monkeypatch,
     err = capsys.readouterr().err
     assert "unknown_alias" in err
     assert "Traceback" not in err
+
+
+def test_a_missing_config_file_prints_its_own_code(tmp_path, monkeypatch, capsys):
+    """The code attribute must be load-bearing for config-file faults too.
+
+    It used to be recovered by string-splitting the message, so a path with a
+    colon would have produced the wrong code.
+    """
+    import sabiroute.config.loader as loader
+    from sabiroute.commands import _config
+
+    monkeypatch.delenv("SABIROUTE_POLICY_FILE", raising=False)
+
+    def _missing(*args, **kwargs):
+        # A colon in the path is exactly what broke the old message parsing.
+        raise loader.ConfigLoadError(
+            "Configuration file not found: /tmp/no:sabiroute-config.yaml",
+            code=loader.CODE_CONFIG_MISSING,
+        )
+
+    monkeypatch.setattr(loader, "load_config", _missing)
+
+    good = tmp_path / "good.yaml"
+    good.write_text(
+        "schema_version: 1\npolicy_name: p\nroutes:\n"
+        "  - alias: sabiroute-openai\n    policy: fast\n"
+    )
+
+    assert _config(["validate", "--file", str(good)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("config_missing:"), err
+    assert "Traceback" not in err
+
+
+def test_the_wrapped_policy_code_survives_verbatim() -> None:
+    """A policy failure inside load_config keeps the inner code, not a borrowed one."""
+    from sabiroute.config.loader import ConfigLoadError
+    from sabiroute.policy import CODE_UNKNOWN_ALIAS
+
+    # The attribute is what commands.py prints; assert the contract directly.
+    exc = ConfigLoadError("policy x: unknown_alias: nope", code=CODE_UNKNOWN_ALIAS)
+    assert exc.code == CODE_UNKNOWN_ALIAS

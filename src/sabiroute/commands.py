@@ -7,6 +7,7 @@ so these paths can be exercised without importing uvicorn's runtime.
 from __future__ import annotations
 
 import sys
+import os
 from pathlib import Path
 
 from .policy import PolicyError
@@ -98,7 +99,9 @@ def _config(args: list[str]) -> int:
     try:
         from .config.loader import ConfigLoadError, load_config
 
-        payload = load_config()
+        # A start reads SABIROUTE_CONFIG_PATH when it is set (gateway.py:231),
+        # so the cross-check must read the same file the service would.
+        payload = load_config(os.environ.get("SABIROUTE_CONFIG_PATH") or None)
         base = config_routing_table(payload)
         cross = {
             "config_aliases": set(base),
@@ -108,9 +111,7 @@ def _config(args: list[str]) -> int:
     except (ConfigLoadError, PolicyError) as exc:
         # The same refusal a start gives: a clean code and exit 2, not a
         # traceback. A bad SABIROUTE_POLICY_FILE lands here.
-        message = str(exc)
-        code = message.split(":")[1].strip() if message.count(":") >= 2 else "config"
-        print(f"{code}: {message}", file=sys.stderr)
+        print(f"{exc.code}: {exc}", file=sys.stderr)
         return EXIT_POLICY
 
     try:

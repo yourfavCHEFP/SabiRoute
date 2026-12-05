@@ -17,8 +17,25 @@ DEFAULT_CONFIG_PATH = REPO_ROOT / "config" / "config.yaml"
 DEFAULT_ENV_PATH = REPO_ROOT / ".env"
 
 
+#: Config-file faults get their own codes rather than borrowing a policy code
+#: that does not fit. A wrapped policy failure carries the inner code verbatim.
+CODE_CONFIG_MISSING = "config_missing"
+CODE_CONFIG_SCHEMA = "config_schema"
+CODE_CONFIG_ENV = "config_env"
+
+
 class ConfigLoadError(ValueError):
-    """Raised when a configuration file cannot be loaded or parsed."""
+    """Raised when a configuration file cannot be loaded or parsed.
+
+    Carries its own `code` so callers print it directly instead of parsing a
+    code out of the message, which broke as soon as a path or message held a
+    colon.
+    """
+
+    def __init__(self, message: str, *, code: str = CODE_CONFIG_SCHEMA) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
 
 
 def _load_environment_file() -> None:
@@ -46,12 +63,15 @@ def _resolve_os_environ_value(value: Any) -> Any:
 
     env_name = value.removeprefix(prefix)
     if not env_name:
-        raise ConfigLoadError("Environment references must include a variable name.")
+        raise ConfigLoadError(
+            "Environment references must include a variable name.", code=CODE_CONFIG_ENV
+        )
 
     resolved = os.getenv(env_name)
     if resolved is None:
         raise ConfigLoadError(
-            f"Environment variable '{env_name}' is not set but is required by the config."
+            f"Environment variable '{env_name}' is not set but is required by the config.",
+            code=CODE_CONFIG_ENV,
         )
 
     return resolved
@@ -91,20 +111,25 @@ def load_raw_config(
 
     config_file = Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
     if not config_file.exists():
-        raise ConfigLoadError(f"Configuration file not found: {config_file}")
+        raise ConfigLoadError(
+            f"Configuration file not found: {config_file}", code=CODE_CONFIG_MISSING
+        )
 
     with config_file.open("r", encoding="utf-8") as file:
         raw_config = yaml.safe_load(file) or {}
 
     if not isinstance(raw_config, dict):
         raise ConfigLoadError(
-            "Configuration file must contain a YAML mapping at the root."
+            "Configuration file must contain a YAML mapping at the root.",
+            code=CODE_CONFIG_SCHEMA,
         )
 
     if resolve_env:
         resolved = _resolve_environment_variables(raw_config)
         if not isinstance(resolved, dict):
-            raise ConfigLoadError("Resolved configuration must remain a mapping.")
+            raise ConfigLoadError(
+                "Resolved configuration must remain a mapping.", code=CODE_CONFIG_SCHEMA
+            )
         return cast(dict[str, Any], resolved)
 
     return raw_config
@@ -149,7 +174,9 @@ def load_config(config_path: str | Path | None = None) -> SabiRouteConfig:
         )
         merged = policy_routing_table(loaded, base)
     except PolicyError as exc:
-        raise ConfigLoadError(f"policy {path}: {exc.code}: {exc.message}") from exc
+        raise ConfigLoadError(
+            f"policy {path}: {exc.code}: {exc.message}", code=exc.code
+        ) from exc
 
     object.__setattr__(config, "policy", loaded)
     object.__setattr__(config, "effective_routes", merged)
