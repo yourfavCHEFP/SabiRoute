@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..capabilities import Capability, RequestType
+from ..evidence import ELIGIBLE_SOURCES, CapabilityEvidence
 from ..monitoring.latency import LatencyTracker
 from ..providers.registry import ProviderRegistry
 from .health import HealthRegistry
@@ -85,12 +86,18 @@ class Router:
         policies: PolicyRegistry | None = None,
         scoring_settings: ScoringSettings | None = None,
         latency: LatencyTracker | None = None,
+        evidence: CapabilityEvidence | None = None,
     ) -> None:
         self.registry = registry
         self.health = health or HealthRegistry()
         self.policies = policies or PolicyRegistry()
         self.scorer = DeterministicScorer(scoring_settings)
         self.latency = latency or LatencyTracker()
+        # FS-002. An empty set means "evidence layer not configured", which
+        # leaves the capability filter exactly as it was: declarations only.
+        # Configuring any evidence switches required capabilities onto the
+        # stricter rule (declaration AND live evidence).
+        self.evidence = evidence or CapabilityEvidence()
 
     def choose_deployment(
         self,
@@ -259,8 +266,16 @@ class Router:
         *,
         required_capabilities: Iterable[Capability] = (),
         attempted: Iterable[str] | None = None,
+        evidence_now: datetime | None = None,
     ) -> CandidateEvaluation:
-        """Filter in order: explicit capabilities, then health, then attempts."""
+        """Filter in order: explicit capabilities, then health, then attempts.
+
+        FS-002 adds a second condition to the capability filter and nothing
+        else. When evidence is configured, a required capability must be both
+        declared supported *and* backed by a live evidence row; a declaration
+        alone is no longer sufficient. When no evidence is configured the
+        filter is byte-for-byte the previous behaviour.
+        """
         candidate_list = list(candidates)
         if not candidate_list:
             raise ValueError("At least one routing candidate is required.")
@@ -286,7 +301,14 @@ class Router:
                 )
                 excluded[name] = tuple(reasons)
             else:
-                capability_eligible.append(name)
+                # Declared: now require evidence for each required capability.
+                evidence_reasons = self._evidence_exclusions(
+                    name, required, evidence_now
+                )
+                if evidence_reasons:
+                    excluded[name] = evidence_reasons
+                else:
+                    capability_eligible.append(name)
 
         unhealthy: list[str] = []
         available: list[str] = []
@@ -308,6 +330,38 @@ class Router:
             remaining_deployments=tuple(remaining),
             available_deployments=tuple(available),
         )
+
+    def _evidence_exclusions(
+        self,
+        name: str,
+        required: frozenset[Capability],
+        evidence_now: datetime | None,
+    ) -> tuple[str, ...]:
+        """Reason codes for required capabilities lacking live evidence.
+
+        Returns an empty tuple when evidence is unconfigured, which is what
+        keeps legacy behaviour intact. ``evidence_missing`` is used for both
+        "no row" and "row with no expiry", matching ``evidence.py``: the
+        operator-visible fact is the same in both cases.
+        """
+        if not self.evidence or not required:
+            return ()
+        reasons: list[str] = []
+        for capability in sorted(required, key=lambda item: item.value):
+            resolution = self.evidence.resolve(
+                name, capability.value, now=evidence_now
+            )
+            if resolution.status == "verified":
+                continue
+            if resolution.status == "unsupported":
+                # Already covered by a declaration path, but an explicit
+                # evidence denial is evidence too and must not be dropped.
+                reasons.append(f"unsupported:{capability.value}")
+                continue
+            reasons.append(resolution.reason_code)
+        # Distinct codes in a stable order: two capabilities blocked for the
+        # same reason are one fact about the deployment, not two.
+        return tuple(dict.fromkeys(reasons))
 
     def route(
         self,
