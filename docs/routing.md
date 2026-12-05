@@ -72,6 +72,28 @@ for aliases is `GET /admin/api-endpoints`, which lists every config alias with
 its target, what it resolves to, whether its protocol is enabled, and the shared
 names it may shadow.
 
+## Prompt-cache markers on the protocol routes (FS-001 M5a)
+
+Clients such as Claude Code attach `cache_control` markers to the prompt prefix
+they want the provider to cache. SabiRoute carries the marker on the exact bytes
+the client marked and never invents one:
+
+- **Forwarded** when the marker still covers the same prefix. In practice that
+  is the marker on the **final system block**: the joined system prompt is sent
+  as the system message, bytes unchanged. `/v1/messages` and `/v1/responses`
+  send it as a `{"type": "text", "text": …, "cache_control": {"type": …}}`
+  content part on that message.
+- **Dropped** when translation moves the bytes, because the internal form joins
+  blocks with `\n\n`. A marker on one text block, a tool result or a tool call
+  would point at a prefix the provider never sees, so it is dropped rather than
+  re-pointed at different text.
+
+A request that carried markers gets `X-Sabiroute-Cache-Markers:
+forwarded=<n>,dropped=<n>` on its response. The header is absent when the
+client sent none, so its presence alone means the request asked for caching.
+`POST /admin/translate` reports the same three counts (`cache_markers`,
+`cache_markers_forwarded`, `cache_markers_dropped`) next to the upstream body.
+
 ## Appendix: provider-health architecture decision (2026-10-11)
 
 **Status:** decided and implemented — passive `HealthRegistry` is the single

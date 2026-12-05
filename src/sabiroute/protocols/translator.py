@@ -38,7 +38,7 @@ from .internal import (
     ToolUseBlock,
 )
 from .openai_responses import parse_responses_request
-from .projection import to_chat_completions_body
+from .projection import projection_stats, to_chat_completions_body
 
 #: Inbound protocols this repository actually implements.
 SUPPORTED_PROTOCOLS: dict[str, Any] = {
@@ -141,17 +141,16 @@ def translate(protocol: str, body: Mapping[str, Any]) -> dict[str, Any]:
         raise UnknownProtocol(protocol)
 
     internal = parser(body)
+    upstream = to_chat_completions_body(internal)
+    markers = projection_stats(internal, upstream)
     return {
         "protocol": protocol,
         "internal": internal_to_dict(internal),
-        "upstream": to_chat_completions_body(internal),
+        "upstream": upstream,
         "required_capabilities": required_capabilities(internal),
-        "cache_markers": sum(
-            1
-            for message in internal.messages
-            for block in message.blocks
-            if block.cache_control is not None
-        ),
+        "cache_markers": markers["cache_markers_sent"],
+        "cache_markers_forwarded": markers["cache_markers_forwarded"],
+        "cache_markers_dropped": markers["cache_markers_dropped"],
     }
 
 

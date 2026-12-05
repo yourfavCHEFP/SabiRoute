@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import uuid4
 
 from .internal import (
+    CacheControl,
     ContentBlock,
     InternalMessage,
     InternalRequest,
@@ -42,8 +43,15 @@ def to_chat_completions_body(request: InternalRequest) -> dict[str, Any]:
     lets the provider apply its own default; sending an invented one would change
     behaviour the client never asked for.
     """
-    messages: list[dict[str, Any]] = []
+    messages, passthrough = _project_with_markers(request)
+    return _body_from(request, messages, passthrough)
 
+
+def _project_with_markers(
+    request: InternalRequest,
+) -> tuple[list[dict[str, Any]], CachePassthrough]:
+    """The chat message list, with each client cache marker that survives."""
+    messages: list[dict[str, Any]] = []
     system_text = "\n\n".join(block.text for block in request.system)
     if system_text:
         messages.append({"role": "system", "content": system_text})
@@ -51,6 +59,15 @@ def to_chat_completions_body(request: InternalRequest) -> dict[str, Any]:
     for message in request.messages:
         messages.extend(_project_message(message))
 
+    return messages, _carry_markers(messages, request)
+
+
+def _body_from(
+    request: InternalRequest,
+    messages: list[dict[str, Any]],
+    passthrough: CachePassthrough,
+) -> dict[str, Any]:
+    """The parameters the client set, over a message list already built."""
     body: dict[str, Any] = {
         "model": request.model,
         "messages": messages,
@@ -81,7 +98,29 @@ def to_chat_completions_body(request: InternalRequest) -> dict[str, Any]:
         ]
         body["tool_choice"] = _project_tool_choice(request)
 
+    body[PROJECTION_STATS_KEY] = {
+        "cache_markers_sent": len(cache_markers(request)),
+        "cache_markers_forwarded": len(passthrough.marked),
+        "cache_markers_dropped": passthrough.dropped,
+    }
     return body
+
+
+#: Key ``to_chat_completions_body`` uses to report what its projection did.
+#: ``projection_stats`` removes it, so the body an edge route hands the gateway
+#: carries no marker of ours that could be mistaken for a client parameter.
+PROJECTION_STATS_KEY = "sabiroute_projection"
+
+
+def projection_stats(request: InternalRequest, projected: dict[str, Any]) -> dict[str, int]:
+    """Remove the projection's own bookkeeping from the body it is given.
+
+    The edge routes call this between projecting and validating, so the chat
+    request the gateway sees is exactly the client's parameters plus the
+    messages — nothing of ours.
+    """
+    stats: dict[str, int] = projected.pop(PROJECTION_STATS_KEY, {})
+    return stats
 
 
 def _project_tool_choice(request: InternalRequest) -> Any:
@@ -149,13 +188,76 @@ def cache_markers(request: InternalRequest) -> list[ContentBlock]:
     """Blocks that carried a cache marker, in request order.
 
     Used by the conformance tests to prove translation did not strip
-    ``cache_control``. A future cache-passthrough stage (FS-001 M5a) consumes the
-    same helper rather than re-walking the tree.
+    ``cache_control``. ``cache_control_for_gateway`` (FS-001 M5a) consumes the same
+    helper rather than re-walking the tree.
     """
     marked: list[ContentBlock] = [block for block in request.system if block.cache_control]
     for message in request.messages:
         marked.extend(block for block in message.blocks if block.cache_control)
     return marked
+
+
+class CachePassthrough(NamedTuple):
+    """What a client's cache markers became in the outbound body.
+
+    ``marked`` are the message indices whose content now carries a marker, and
+    ``dropped`` is how many markers could not be carried faithfully.
+    """
+
+    marked: tuple[int, ...]
+    dropped: int
+
+
+def _marked_text(text: str, marker: CacheControl) -> dict[str, Any]:
+    """The chat-completions content part that carries a cache marker.
+
+    The marker is a sibling of ``text`` inside the content part, which is the shape
+    the OpenAI content-part scheme defines. It is never moved to the top level of
+    the body: cache semantics differ per provider, and a key the provider did not
+    expect would either be ignored or change what it caches.
+    """
+    return {"type": "text", "text": text, "cache_control": {"type": marker.type}}
+
+
+def _carry_markers(
+    messages: list[dict[str, Any]], request: InternalRequest
+) -> CachePassthrough:
+    """Carry the one client marker whose prompt prefix survived projection.
+
+    FS-001 M5a. The projection joins blocks with ``"\\n\\n"`` and collapses a turn
+    into one chat message, so a marker on a single text block marks a prefix the
+    provider never sees; those are dropped and counted rather than faked. The one
+    marker that still covers the same bytes is on the final system block: the
+    joined system prompt *is* the outbound system message, so the mark is carried
+    on its content part. Savvy coding agents mark exactly that.
+    """
+    marked: dict[int, str] = {}
+    markers = [block for block in request.system if block.cache_control]
+    if markers and messages[0]["role"] == "system":
+        # Only the final marked block can cover the whole joined prefix, and only
+        # if nothing unmarked follows it.
+        final = request.system[-1]
+        if final.cache_control is not None:
+            marked[0] = final.cache_control.type
+        dropped = len(markers) - len(marked)
+    else:
+        dropped = len(markers)
+
+    # Every marker outside the system prompt marks a block that the join moved.
+    dropped += sum(
+        1
+        for message in request.messages
+        for block in message.blocks
+        if block.cache_control is not None
+    )
+
+    for position, cache_type in marked.items():
+        part = _marked_text(
+            messages[position]["content"], CacheControl(type=cache_type)
+        )
+        messages[position]["content"] = [part]
+
+    return CachePassthrough(marked=tuple(sorted(marked)), dropped=dropped)
 
 
 # --- the response direction -------------------------------------------------

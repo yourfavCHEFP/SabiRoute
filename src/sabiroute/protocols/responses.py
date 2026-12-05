@@ -42,7 +42,7 @@ from .openai_responses import (
     to_responses_error,
     to_responses_response,
 )
-from .projection import to_chat_completions_body
+from .projection import projection_stats, to_chat_completions_body
 from .responses_streaming import to_responses_stream
 
 FLAG_ENV: Final = "SABIROUTE_OPENAI_RESPONSES_ENABLED"
@@ -60,6 +60,23 @@ def responses_protocol_enabled() -> bool:
 
 def _error_body(message: str) -> dict[str, Any]:
     return ResponsesProtocolError(message).to_body()
+
+
+def _cache_marker_headers(stats: dict[str, int]) -> dict[str, str]:
+    """FS-001 M5a: say what happened to the client's cache markers.
+
+    Same contract as the Messages route: present only when markers were sent,
+    ``forwarded`` are markers still on the same prompt prefix, ``dropped`` are
+    those the projection collapsed away and that could never have hit.
+    """
+    if not stats.get("cache_markers_sent"):
+        return {}
+    return {
+        "X-Sabiroute-Cache-Markers": (
+            f"forwarded={stats['cache_markers_forwarded']},"
+            f"dropped={stats['cache_markers_dropped']}"
+        )
+    }
 
 
 def _routing_headers(response: Response) -> dict[str, str]:
@@ -108,6 +125,7 @@ async def create_response(
         return JSONResponse(status_code=exc.status_code, content=exc.to_body())
 
     projected = to_chat_completions_body(internal)
+    marker_stats = projection_stats(internal, projected)
     try:
         chat_payload = ChatCompletionRequest.model_validate(projected)
     except ValidationError:
@@ -123,6 +141,7 @@ async def create_response(
     request.state.sabiroute_protocol = "responses"
     chat_response = await chat_completions(chat_payload, request)
     headers = _routing_headers(chat_response)
+    headers.update(_cache_marker_headers(marker_stats))
 
     if isinstance(chat_response, StreamingResponse):
         headers["Cache-Control"] = "no-cache"
