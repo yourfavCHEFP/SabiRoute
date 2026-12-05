@@ -179,6 +179,10 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
                 for _name in ("key_store", "chat_store"):
                     setattr(gateway, _name, None)
             app.state.gateway = gateway
+            # FS-005: report the policy that was actually loaded, not one a
+            # caller injected, so the endpoint is a consequence of the load.
+            app.state.policy = getattr(gateway, "policy", None)
+            app.state.policy_loaded_at = None
         else:
             try:
                 app.state.gateway = build_gateway_state()

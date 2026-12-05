@@ -144,6 +144,10 @@ class GatewayState:
     # config enables it, so an unconfigured gateway builds no receivers and
     # performs no outbound I/O.
     webhooks: WebhookDispatcher = field(default_factory=disabled_dispatcher)
+    #: FS-005: the policy file this config was loaded from, if any. Carried on
+    #: the state so the admin endpoint reports what actually loaded rather than
+    #: a value a caller injected.
+    policy: Any = None
 
 
 class AllowlistStartupError(RuntimeError):
@@ -378,6 +382,7 @@ def build_gateway_state(
         config=config,
         registry=registry,
         policies=policies,
+        policy=getattr(config, "policy", None),
         combos=combos,
         router=router,
         health=health,
@@ -439,6 +444,7 @@ def empty_gateway_state(*, client: LiteLLMClient | None = None) -> GatewayState:
         config=config,
         registry=registry,
         policies=policies,
+        policy=getattr(config, "policy", None),
         combos=ComboRegistry(),
         router=router,
         health=health,

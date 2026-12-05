@@ -83,7 +83,7 @@ A developer or small team (D-01) points a coding agent at SabiRoute by setting a
 | M1 | Anthropic Messages, non-streaming, text and system prompts | 3-5 | Complete | A stub-upstream conformance suite passes; the **policy decision** is identical to the chat path (refuse, no provider attempt, no settlement) while the **error surface is protocol-appropriate** — pinned: 503 `api_error` on Messages, 400 `invalid_request_error` on Responses |
 | M2 | Anthropic streaming and tool use | 4-6 | Complete | Event ordering, tool ids and argument fragments correct; mid-stream error event |
 | M3 | OpenAI Responses (text, streaming, function tools) | 5-8 | Complete | Conformance suite passes against a stub upstream |
-| M4 | Setup CLI | 2-4 (inside feature 9) | Planned | Dry run prints valid config; write mode backs up and never writes secrets |
+| M4 | Setup CLI (`src/sabiroute/setup_cli.py`, `src/sabiroute/commands.py`, delivered by phase 27 — see `docs/planning/reports/PHASE27-2026-12-05.md`) | 2-4 (inside feature 9) | Planned | Dry run prints valid config; write mode backs up and never writes secrets |
 | M5 | Prompt-cache passthrough and OpenTelemetry export | 3-5 | Planned | Cache fields populated; no sensitive attribute in any span |
 
 **Evidence for the completed rows (verified by runtime, 2026-12-04):**

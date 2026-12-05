@@ -24,7 +24,13 @@ router = APIRouter(
 @router.get("/admin/config/policy")
 def config_policy(request: Request) -> dict[str, Any]:
     """Report the loaded policy's identity, never its contents."""
+    # Prefer the policy the config load produced. Reading through the gateway
+    # keeps this true even when the lifespan did not run (a bare TestClient),
+    # so the value is never a side object a caller injected.
     policy = getattr(request.app.state, "policy", None)
+    if policy is None:
+        gateway = getattr(request.app.state, "gateway", None)
+        policy = getattr(gateway, "policy", None)
     if policy is None:
         return {
             "policy_name": None,

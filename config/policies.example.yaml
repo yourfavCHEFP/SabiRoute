@@ -3,12 +3,18 @@
 # Precedence: this file is merged OVER config.yaml. A conflict between a route
 # here and a route in config.yaml is an ERROR in v1, not a silent override
 # (spec Q1's safe default). Credential references only: never a key value.
+#
+# The routes below agree with config.yaml exactly, so adopting this file changes
+# no routing. Phase 27's Contract test compares the effective table with this
+# file present against the same table with it absent, and requires them equal.
 schema_version: 1
 policy_name: example
 routes:
-  - alias: primary
+  - alias: sabiroute-openai
     policy: balanced
-  - alias: fast
+    deployment: openai/gpt-4o-mini
+  - alias: sabiroute-groq
     policy: cost-first
+    deployment: groq/openai/gpt-oss-120b
 defaults:
   fallback: true

@@ -172,3 +172,61 @@ def unified_diff(before: dict[str, str], after: dict[str, str]) -> list[str]:
         if new is not None:
             lines.append(f"+ route {alias}  policy={new}")
     return lines
+
+
+# --- startup integration ---------------------------------------------------
+
+#: Where the runtime looks for a policy file when none is named.
+POLICY_ENV_VAR = "SABIROUTE_POLICY_FILE"
+
+
+def configured_policy_path(default: Path | None = None) -> Path | None:
+    """The policy file the runtime should load, or None when there is none.
+
+    Absent is a legitimate state: a deployment that has not adopted
+    config-as-code keeps working exactly as before.
+    """
+    import os
+
+    named = os.environ.get(POLICY_ENV_VAR, "").strip()
+    if named:
+        return Path(named)
+    return default
+
+
+def config_routing_table(config: Any) -> dict[str, str]:
+    """The alias -> deployment table a gateway gets from `config.yaml` alone."""
+    table: dict[str, str] = {}
+    for deployment in getattr(config, "model_list", ()) or ():
+        params = getattr(deployment, "litellm_params", None)
+        route = getattr(params, "model", None) or getattr(deployment, "model_name", "")
+        table[deployment.model_name] = str(route)
+    return table
+
+
+def policy_routing_table(loaded: LoadedPolicy, base: dict[str, str]) -> dict[str, str]:
+    """The effective table after the policy is merged over `config.yaml`.
+
+    v1 precedence (spec Q1's safe default): the policy may add an alias only for
+    a deployment that already exists, and a conflicting redefinition is an
+    error, never a silent override.
+    """
+    merged = dict(base)
+    for route in loaded.document.routes:
+        if route.deployment is None:
+            continue
+        if route.deployment not in base.values():
+            raise PolicyError(
+                CODE_MISSING_DEPLOYMENT,
+                f"route {route.alias!r} names deployment {route.deployment!r}, "
+                "which config.yaml does not declare",
+            )
+        existing = merged.get(route.alias)
+        if existing is not None and existing != route.deployment:
+            raise PolicyError(
+                CODE_CONFLICT,
+                f"route {route.alias!r} is {existing!r} in config.yaml but "
+                f"{route.deployment!r} in the policy file; conflicts are errors in v1",
+            )
+        merged[route.alias] = route.deployment
+    return merged

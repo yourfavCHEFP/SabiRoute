@@ -111,11 +111,56 @@ def load_raw_config(
 
 
 def load_config(config_path: str | Path | None = None) -> SabiRouteConfig:
-    """Load and validate the application config from YAML."""
+    """Load and validate the application config from YAML.
+
+    FS-005: a policy file, when one is configured, is validated and merged here
+    rather than read by a side tool. An unusable policy refuses the start
+    through `ConfigLoadError`, the same surface invalid YAML already uses, so a
+    broken policy cannot be introspected but silently ignored.
+    """
 
     raw_config = load_raw_config(config_path)
     config = SabiRouteConfig.from_mapping(raw_config)
-    return validate_config(config)
+    config = validate_config(config)
+
+    from ..policy import (
+        PolicyError,
+        config_routing_table,
+        configured_policy_path,
+        load_policy,
+        policy_routing_table,
+    )
+
+    path = configured_policy_path(_default_policy_path())
+    if path is None or not path.exists():
+        # No policy file configured: the effective table is config.yaml's own.
+        return config
+
+    base = config_routing_table(config)
+    try:
+        loaded = load_policy(
+            path,
+            config_aliases=set(base),
+            known_deployments=set(base.values()),
+        )
+        merged = policy_routing_table(loaded, base)
+    except PolicyError as exc:
+        raise ConfigLoadError(f"policy {path}: {exc.code}: {exc.message}") from exc
+
+    object.__setattr__(config, "policy", loaded)
+    object.__setattr__(config, "effective_routes", merged)
+    return config
+
+
+def _default_policy_path() -> Path | None:
+    """The repo's policy file, if the caller did not override it."""
+    from ..policy import POLICY_ENV_VAR
+    import os
+
+    if os.environ.get(POLICY_ENV_VAR, "").strip():
+        return None
+    candidate = DEFAULT_CONFIG_PATH.parent / "policies.yaml"
+    return candidate if candidate.exists() else None
 
 
 __all__ = [

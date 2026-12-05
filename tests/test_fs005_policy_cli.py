@@ -237,57 +237,143 @@ def test_cli_setup_dry_run_is_the_default_and_starts_no_traffic() -> None:
     assert "Next steps" in completed.stdout
 
 
-# --- admin read endpoint --------------------------------------------------
+# --- admin read endpoint ------------------------------------------------
 
 
-def test_non_admin_cannot_read_the_policy_endpoint(monkeypatch) -> None:
-    from conftest import InMemoryApiKeyStore, StubLiteLLMClient, make_config
+def _app_with_real_policy(monkeypatch, policy_path: Path):
+    """An app whose policy came from the real load, not an injected attribute."""
+    from conftest import InMemoryApiKeyStore, StubLiteLLMClient
     from fastapi.testclient import TestClient
 
+    from sabiroute.config.loader import load_config
     from sabiroute.gateway import build_gateway_state
     from sabiroute.main import create_app
 
     monkeypatch.setenv("SABIROUTE_ADMIN_KEY", "fs005-admin-key")
+    monkeypatch.setenv("SABIROUTE_POLICY_FILE", str(policy_path))
+    config = load_config()
     state = build_gateway_state(
-        config=make_config(),
+        config=config,
         client=StubLiteLLMClient(),
         key_store=InMemoryApiKeyStore(),
     )
-    client = TestClient(create_app(state=state))
+    return TestClient(create_app(state=state))
 
-    anonymous = client.get("/admin/config/policy")
-    assert anonymous.status_code in {401, 403}
 
+def _deployment_policy(tmp_path: Path, alias: str, deployment: str) -> Path:
+    path = tmp_path / "policies.yaml"
+    path.write_text(
+        "schema_version: 1\npolicy_name: from-disk\n"
+        f"routes:\n  - alias: {alias}\n    policy: balanced\n"
+        f"    deployment: {deployment}\n"
+    )
+    return path
+
+
+def _first_alias(monkeypatch) -> tuple[str, str]:
+    """The first real alias and its route, from this repo's config.yaml."""
+    from sabiroute.config.loader import load_config
+    from sabiroute.policy import config_routing_table
+
+    monkeypatch.delenv("SABIROUTE_POLICY_FILE", raising=False)
+    table = config_routing_table(load_config())
+    alias = next(iter(table))
+    return alias, table[alias]
+
+
+def test_non_admin_cannot_read_the_policy_endpoint(monkeypatch, tmp_path) -> None:
+    alias, route = _first_alias(monkeypatch)
+    client = _app_with_real_policy(monkeypatch, _deployment_policy(tmp_path, alias, route))
+
+    assert client.get("/admin/config/policy").status_code in {401, 403}
     wrong = client.get(
         "/admin/config/policy", headers={"Authorization": "Bearer not-the-key"}
     )
     assert wrong.status_code in {401, 403}
 
 
-def test_policy_endpoint_returns_identity_and_no_credentials(monkeypatch) -> None:
-    from conftest import InMemoryApiKeyStore, StubLiteLLMClient, make_config
-    from fastapi.testclient import TestClient
+def test_policy_endpoint_reports_the_digest_of_the_file_actually_loaded(
+    monkeypatch, tmp_path
+) -> None:
+    alias, route = _first_alias(monkeypatch)
+    path = _deployment_policy(tmp_path, alias, route)
 
-    from sabiroute.gateway import build_gateway_state
-    from sabiroute.main import create_app
-    from sabiroute.policy import load_policy
+    client = _app_with_real_policy(monkeypatch, path)
 
-    monkeypatch.setenv("SABIROUTE_ADMIN_KEY", "fs005-admin-key")
-    state = build_gateway_state(
-        config=make_config(),
-        client=StubLiteLLMClient(),
-        key_store=InMemoryApiKeyStore(),
+    response = client.get(
+        "/admin/config/policy", headers={"Authorization": "Bearer fs005-admin-key"}
     )
-    app = create_app(state=state)
-    app.state.policy = load_policy(EXAMPLE)
-
-    response = TestClient(app).get(
-        "/admin/config/policy",
-        headers={"Authorization": "Bearer fs005-admin-key"},
-    )
-
     assert response.status_code == 200
     body = response.json()
+
+    # The digest must be the file on disk, computed the same way load_policy does.
+    assert body["digest"] == load_policy(path).digest
+    assert body["policy_name"] == "from-disk"
     assert set(body) == {"policy_name", "schema_version", "digest", "loaded_at"}
     assert "routes" not in body
     assert "sk-" not in response.text
+
+
+def test_an_invalid_policy_refuses_the_start(monkeypatch, tmp_path) -> None:
+    """The same error surface invalid YAML already uses."""
+    from sabiroute.config.loader import ConfigLoadError, load_config
+
+    path = tmp_path / "policies.yaml"
+    path.write_text("schema_version: 99\npolicy_name: x\nroutes: []\n")
+    monkeypatch.setenv("SABIROUTE_POLICY_FILE", str(path))
+
+    with pytest.raises(ConfigLoadError) as exc:
+        load_config()
+    assert CODE_SCHEMA_VERSION in str(exc.value)
+
+
+def test_an_unknown_alias_refuses_the_start(monkeypatch, tmp_path) -> None:
+    from sabiroute.config.loader import ConfigLoadError, load_config
+
+    path = tmp_path / "policies.yaml"
+    path.write_text(
+        "schema_version: 1\npolicy_name: x\n"
+        "routes:\n  - alias: ghost\n    policy: balanced\n"
+    )
+    monkeypatch.setenv("SABIROUTE_POLICY_FILE", str(path))
+
+    with pytest.raises(ConfigLoadError) as exc:
+        load_config()
+    assert CODE_UNKNOWN_ALIAS in str(exc.value)
+
+
+# --- the Contract row -----------------------------------------------------
+
+
+def test_effective_table_matches_config_alone_when_policy_agrees(monkeypatch, tmp_path) -> None:
+    """Compare the table WITH the merge against the same table WITHOUT it."""
+    from sabiroute.config import loader as loader_module
+    from sabiroute.config.loader import load_config
+    from sabiroute.policy import config_routing_table
+
+    without = load_config()
+    baseline = config_routing_table(without)
+
+    path = tmp_path / "policies.yaml"
+    path.write_text(
+        "schema_version: 1\npolicy_name: agrees\n"
+        + "".join(
+            f"routes:\n" if index == 0 else ""
+            for index in [0]
+        )
+    )
+    # Build one route per existing alias, all agreeing with config.yaml.
+    routes = "".join(
+        f"  - alias: {alias}\n    policy: balanced\n    deployment: {route}\n"
+        for alias, route in baseline.items()
+    )
+    path.write_text(
+        "schema_version: 1\npolicy_name: agrees\nroutes:\n" + routes
+        .replace("routes:\n", "")
+    )
+    monkeypatch.setenv("SABIROUTE_POLICY_FILE", str(path))
+
+    with_merge = load_config()
+
+    assert config_routing_table(with_merge) == baseline
+    assert with_merge.effective_routes == baseline
