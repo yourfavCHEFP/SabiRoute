@@ -80,7 +80,7 @@ A developer or small team (D-01) points a coding agent at SabiRoute by setting a
 | ID | Milestone | Ideal days (estimate) | Status | Done when |
 |---|---|---|---|---|
 | M0 | `GET /v1/models` | 2-3 | Planned | Lists only the virtual models the key may use; no provider secrets or hidden deployments. **Open:** `ApiKeyRecord` carries no model allowlist, so "may use" needs a definition (a new field, or project quota plus capability derivation) before this is a one-day job. |
-| M1 | Anthropic Messages, non-streaming, text and system prompts | 3-5 | Complete | A stub-upstream conformance suite passes; policies identical to chat path |
+| M1 | Anthropic Messages, non-streaming, text and system prompts | 3-5 | Complete | A stub-upstream conformance suite passes; the **policy decision** is identical to the chat path (refuse, no provider attempt, no settlement) while the **error surface is protocol-appropriate** — pinned: 503 `api_error` on Messages, 400 `invalid_request_error` on Responses |
 | M2 | Anthropic streaming and tool use | 4-6 | Complete | Event ordering, tool ids and argument fragments correct; mid-stream error event |
 | M3 | OpenAI Responses (text, streaming, function tools) | 5-8 | Complete | Conformance suite passes against a stub upstream |
 | M4 | Setup CLI | 2-4 (inside feature 9) | Planned | Dry run prints valid config; write mode backs up and never writes secrets |
@@ -90,8 +90,8 @@ A developer or small team (D-01) points a coding agent at SabiRoute by setting a
 
 | Milestone | Where | Tests | Commit |
 |---|---|---|---|
-| M1 | `protocols/anthropic_messages.py`, `protocols/projection.py`, `protocols/messages.py` | `tests/test_fs001_messages_route.py` | on `phase15-followups-20261203` |
-| M2 | `protocols/streaming.py` (Anthropic event re-framing) | `tests/test_fs001_messages_route.py` (streaming section) | `3446084` |
+| M1 | `protocols/anthropic_messages.py`, `protocols/projection.py`, `protocols/messages.py` | `tests/test_fs001_messages_route.py` | `7065805`, `4635220`, `7a0063f` (corrected in phase 26; the earlier branch citation did not describe this line) |
+| M2 | `protocols/streaming.py` (Anthropic event re-framing) | `tests/test_fs001_messages_route.py` (streaming section) | `69c9d8b` (tools), `3446084` (streaming) |
 | M3 | `protocols/openai_responses.py`, `protocols/responses.py`, `protocols/responses_streaming.py` | `tests/test_fs001_responses_route.py` (28 tests) | `06fbba8` (text), `623f7af` (tools + streaming) |
 
 Full suite at `623f7af`: 1760 passed, 15 skipped (all environment-gated on
