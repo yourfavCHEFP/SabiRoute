@@ -53,6 +53,34 @@ class DeploymentConfig(BaseModel):
             raise ValueError("capability declarations must be true, false, or unknown")
         return value
 
+    @field_validator("capability_evidence", mode="before")
+    @classmethod
+    def validate_capability_evidence_keys(cls, value: Any) -> Any:
+        """Reject unknown capability names at config load.
+
+        The keys are what the evidence layer resolves against, so a typo would
+        otherwise become dead evidence: the deployment would be denied at
+        request time with no error at startup, which reads as a routing
+        mystery rather than a config mistake. Failing here makes the gateway
+        refuse to start instead.
+        """
+        if value is None:
+            return value
+        if not isinstance(value, dict):
+            raise ValueError(
+                "capability_evidence must map capability names to evidence blocks"
+            )
+        known = {capability.value for capability in Capability}
+        unknown = sorted(str(key) for key in value if str(key) not in known)
+        if unknown:
+            raise ValueError(
+                "capability_evidence has unknown capability name(s): "
+                + ", ".join(unknown)
+                + "; known names are "
+                + ", ".join(sorted(known))
+            )
+        return value
+
 
 class LiteLLMSettings(BaseModel):
     """General LiteLLM proxy tuning settings."""
