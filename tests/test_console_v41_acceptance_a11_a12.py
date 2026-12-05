@@ -20,7 +20,10 @@ from pathlib import Path
 
 import pytest
 
+from conftest import child_env
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
+SRC_ROOT = REPO_ROOT / "src"
 ADMIN_KEY = "acceptance-probe-admin-key"
 
 def _free_port():
@@ -60,7 +63,7 @@ class LiveServer:
             [sys.executable, "-m", "uvicorn", "sabiroute.main:app",
              "--host", "127.0.0.1", "--port", str(self.port),
              "--log-level", "warning"],
-            cwd=REPO_ROOT, env=env,
+            cwd=REPO_ROOT, env=child_env(env),
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         assert _wait_up(self.port, time.time() + 20), "no start"
         return self
@@ -191,3 +194,26 @@ def test_a12_capabilities_refusal_names_own_source_only():
             assert status == 200
         finally:
             srv.stop()
+
+
+def test_child_process_imports_this_tree() -> None:
+    """The launcher hands the child this checkout, not the venv's install.
+
+    This is the worktree-blindness guard: in a git worktree the venv's editable
+    install points at the main checkout, so a child that is only started with
+    ``sys.executable`` runs someone else's code and the lifecycle tests above
+    stop being evidence about this tree.
+    """
+
+    completed = subprocess.run(
+        [sys.executable, "-c", "import sabiroute; print(sabiroute.__file__)"],
+        cwd=REPO_ROOT,
+        env=child_env(),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    loaded = Path(completed.stdout.strip()).resolve()
+    assert loaded == (SRC_ROOT / "sabiroute" / "__init__.py").resolve(), loaded
