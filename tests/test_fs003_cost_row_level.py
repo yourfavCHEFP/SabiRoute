@@ -1,7 +1,9 @@
 """FS-003 fixes verified at the ROW, not just in the resolver.
 
-r1 rejects on stored effect, so these drive the real finalize path and then
-read the persisted RequestUsageEvent. Three cases:
+These exercise the labelling decision through the real resolver with a stub
+gateway state. They pin the RULE, not the call sites; the call sites are pinned
+by the structural check in test_fs003_finish_sites.py and the stored-row
+assertions there. Three cases:
 
 1. mixed USD/EUR across two attempts -> NULL, source unknown, mismatch counted
 2. single deployment whose currency disagrees with the config default -> NULL
