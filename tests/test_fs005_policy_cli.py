@@ -700,5 +700,5 @@ def test_the_wrapped_policy_code_survives_verbatim() -> None:
     from sabiroute.policy import CODE_UNKNOWN_ALIAS
 
     # The attribute is what commands.py prints; assert the contract directly.
-    exc = ConfigLoadError("policy x: unknown_alias: nope", code=CODE_UNKNOWN_ALIAS)
+    exc = ConfigLoadError("policy x: nope", code=CODE_UNKNOWN_ALIAS)
     assert exc.code == CODE_UNKNOWN_ALIAS

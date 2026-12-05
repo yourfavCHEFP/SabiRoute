@@ -174,8 +174,9 @@ def load_config(config_path: str | Path | None = None) -> SabiRouteConfig:
         )
         merged = policy_routing_table(loaded, base)
     except PolicyError as exc:
+        # The code travels on the exception, so it is not repeated in the text.
         raise ConfigLoadError(
-            f"policy {path}: {exc.code}: {exc.message}", code=exc.code
+            f"policy {path}: {exc.message}", code=exc.code
         ) from exc
 
     object.__setattr__(config, "policy", loaded)
