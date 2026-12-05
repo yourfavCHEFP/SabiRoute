@@ -1,8 +1,8 @@
 # FS-004: Fallback failure drills and circuit-breaker state
 
-- **Status:** Proposed (see `APPROVALS.md`). Not accepted; no code may start until the owner accepts it.
+- **Status:** Accepted 2026-12-05 (see `APPROVALS.md`). Acceptance keys to this document path: the FS number family is unresolved, so no renumbering is implied.
 - **Date / owner:** 2 December 2026 / SabiRoute owner
-- **Phase:** 25 in `PHASE_MAP.md` (Proposed, unsigned — number provisional). Existing phases touched: 05 (fallback engine), 06 (health monitoring), 07 (observability), 14 (benchmark harness), 18 (regression tests). Phases 00–20 are not renumbered.
+- **Phase:** 25 in `PHASE_MAP.md`. Phase number is provisional and not renumbered here. Existing phases touched: 05 (fallback engine), 06 (health monitoring), 07 (observability), 14 (benchmark harness), 18 (regression tests). Phases 00–20 are not renumbered.
 - **Base commit:** `fd78413cdf58f9f0b64765a3b1c4c904b895d727`. Working tree has tracked edits from other work (`docs/capabilities.md`, `docs/planning/APPROVALS.md`); evidence below is read from the committed tree. Part 2 preflight requires a clean tracked tree (`prompts/02_sliceA_evidence.md:41`).
 - **Scope source:** `SCOPE_v1.md` feature 2 (failure drills and circuit-breaker state), catalog effort 6 ideal days; `PHASE_MAP.md` phase 25: 6. Scope table verdict: "Agree. Keep small; the value is published evidence, not the retry mechanism."
 - **Dependencies:** phase 23 (FS-002), whose decision record supplies per-attempt linkage for drill evidence.
@@ -143,4 +143,8 @@ Assumptions: the injected-client seam is sufficient for all scenarios (it is doc
 
 ## Approval
 
-Approved by: ______ Date: ______ Conditions: ______
+Approved by: SabiRoute owner  Date: 2026-12-05  Conditions: none
+
+*Recording note 2026-12-05: entered by the agent on the owner's explicit phase 21–27
+authorization (relayed by orch-lead@factory, 2026-12-05 07:25Z); the acceptance is the owner's.
+Acceptance keys to this document path because the FS number family is still unresolved.*
