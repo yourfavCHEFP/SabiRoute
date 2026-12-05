@@ -168,16 +168,24 @@ def config_diff(
     known_deployments: set[str] | None = None,
     config_aliases: set[str] | None = None,
     known_policies: set[str] | None = None,
+    base: dict[str, str] | None = None,
 ) -> tuple[LoadedPolicy, list[str]]:
+    """Diff a policy file against a baseline, merging against config.yaml.
+
+    Two different tables, deliberately: `against` is what the caller is
+    comparing to (empty, or another file's route table), while `base` is
+    config.yaml's alias-to-deployment table. Merging against `against` was
+    wrong -- it is alias-to-policy, so every route looked like a deployment
+    config.yaml did not declare.
+    """
     loaded = load_policy(
         path,
         known_deployments=known_deployments,
         config_aliases=config_aliases,
         known_policies=known_policies,
     )
-    # The merge is what a gateway actually gets, so a conflict must refuse here
-    # rather than only at startup.
-    policy_routing_table(loaded, against)
+    if base is not None:
+        policy_routing_table(loaded, base)
     return loaded, unified_diff(against, loaded.routing_table)
 
 
@@ -189,7 +197,7 @@ def config_apply(
     config_aliases: set[str] | None = None,
     known_policies: set[str] | None = None,
     base: dict[str, str] | None = None,
-) -> tuple[LoadedPolicy, bool]:
+) -> tuple[LoadedPolicy, tuple[str, Path | None]]:
     """Validate, and write only when asked.
 
     Default is check-only: without --write nothing on disk changes. The CLI
@@ -205,5 +213,22 @@ def config_apply(
     if base is not None:
         policy_routing_table(loaded, base)
     if not write:
-        return loaded, False
-    return loaded, True
+        return loaded, ("checked", None)
+
+    # Write where the loader actually reads, honoring SABIROUTE_POLICY_FILE, so
+    # --write means what it says and a start picks up these exact bytes.
+    from .config.loader import DEFAULT_CONFIG_PATH
+    from .policy import configured_policy_path
+
+    target = configured_policy_path(DEFAULT_CONFIG_PATH.parent / "policies.yaml")
+    if target is None:
+        return loaded, ("nowhere", None)
+    if target.exists() and target.read_bytes() == Path(path).read_bytes():
+        return loaded, ("present", target)
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Atomic: a half-written policy file would refuse the next start.
+    staging = target.with_suffix(target.suffix + ".tmp")
+    staging.write_bytes(Path(path).read_bytes())
+    staging.replace(target)
+    return loaded, ("written", target)

@@ -178,8 +178,9 @@ def test_apply_without_write_changes_nothing_on_disk(tmp_path) -> None:
         tmp_path, "schema_version: 1\npolicy_name: x\nroutes:\n  - alias: a\n    policy: p\n"
     )
     before = path.read_text()
-    _, wrote = config_apply(path, write=False)
-    assert wrote is False
+    _, (outcome, target) = config_apply(path, write=False)
+    assert outcome == "checked"
+    assert target is None
     assert path.read_text() == before
 
 
@@ -571,3 +572,91 @@ def test_the_cli_still_accepts_a_good_file(tmp_path, capsys) -> None:
 
     assert _config(["validate", "--file", str(path)]) == 0
     assert "ok" in capsys.readouterr().out
+
+
+def test_diff_merges_against_config_yaml_not_against_its_baseline(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    """Regression: diff merged against its own baseline, an alias-to-policy table.
+
+    That made every route look like a deployment config.yaml did not declare, so
+    a good file exited 2 with missing_deployment. Nothing pinned diff before.
+    """
+    from sabiroute.commands import _config
+
+    monkeypatch.delenv("SABIROUTE_POLICY_FILE", raising=False)
+    path = tmp_path / "good.yaml"
+    path.write_text(
+        "schema_version: 1\npolicy_name: p\nroutes:\n"
+        "  - alias: sabiroute-openai\n    policy: fast\n"
+    )
+
+    assert _config(["diff", "--file", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "sabiroute-openai" in out
+    assert "missing_deployment" not in out
+
+
+def test_apply_write_puts_the_bytes_where_the_loader_reads(tmp_path, monkeypatch):
+    from sabiroute.commands import _config
+
+    source = tmp_path / "good.yaml"
+    source.write_text(
+        "schema_version: 1\npolicy_name: p\nroutes:\n"
+        "  - alias: sabiroute-openai\n    policy: fast\n"
+    )
+    destination = tmp_path / "dest.yaml"
+    monkeypatch.setenv("SABIROUTE_POLICY_FILE", str(destination))
+
+    assert _config(["apply", "--file", str(source), "--write"]) == 0
+    assert destination.read_bytes() == source.read_bytes()
+
+
+def test_apply_without_the_flag_leaves_the_destination_untouched(tmp_path, monkeypatch):
+    from sabiroute.commands import _config
+
+    source = tmp_path / "good.yaml"
+    source.write_text(
+        "schema_version: 1\npolicy_name: p\nroutes:\n"
+        "  - alias: sabiroute-openai\n    policy: fast\n"
+    )
+    destination = tmp_path / "dest.yaml"
+    monkeypatch.setenv("SABIROUTE_POLICY_FILE", str(destination))
+
+    assert _config(["apply", "--file", str(source)]) == 0
+    assert not destination.exists()
+
+
+def test_apply_write_on_a_bad_file_writes_nothing(tmp_path, monkeypatch):
+    from sabiroute.commands import _config
+
+    source = tmp_path / "bad.yaml"
+    source.write_text(
+        "schema_version: 1\npolicy_name: p\nroutes:\n  - alias: nope\n    policy: fast\n"
+    )
+    destination = tmp_path / "dest.yaml"
+    monkeypatch.setenv("SABIROUTE_POLICY_FILE", str(destination))
+
+    assert _config(["apply", "--file", str(source), "--write"]) == 2
+    assert not destination.exists()
+
+
+def test_a_bad_policy_file_reaches_the_operator_as_a_code(tmp_path, monkeypatch, capsys):
+    """Regression: load_config outside the handler meant a traceback and exit 1."""
+    from sabiroute.commands import _config
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(
+        "schema_version: 1\npolicy_name: p\nroutes:\n  - alias: nope\n    policy: fast\n"
+    )
+    good = tmp_path / "good.yaml"
+    good.write_text(
+        "schema_version: 1\npolicy_name: p\nroutes:\n"
+        "  - alias: sabiroute-openai\n    policy: fast\n"
+    )
+    monkeypatch.setenv("SABIROUTE_POLICY_FILE", str(bad))
+
+    assert _config(["validate", "--file", str(good)]) == 2
+    err = capsys.readouterr().err
+    assert "unknown_alias" in err
+    assert "Traceback" not in err

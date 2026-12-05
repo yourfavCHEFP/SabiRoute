@@ -90,18 +90,28 @@ def _config(args: list[str]) -> int:
         policy_routing_table,
         shipped_policy_names,
     )
-    from .config.loader import load_config
     from .setup_cli import config_apply, config_diff, config_validate
 
     # Cross-check inputs, loaded the way a real start loads them. Without these
     # the subcommand was blind to every code that needs config.yaml to decide:
     # unknown_alias, unknown_policy, missing_deployment and conflict.
-    base = config_routing_table(load_config())
-    cross = {
-        "config_aliases": set(base),
-        "known_deployments": set(base.values()),
-        "known_policies": shipped_policy_names(Path(DEFAULT_ROUTES_PATH)),
-    }
+    try:
+        from .config.loader import ConfigLoadError, load_config
+
+        payload = load_config()
+        base = config_routing_table(payload)
+        cross = {
+            "config_aliases": set(base),
+            "known_deployments": set(base.values()),
+            "known_policies": shipped_policy_names(Path(DEFAULT_ROUTES_PATH)),
+        }
+    except (ConfigLoadError, PolicyError) as exc:
+        # The same refusal a start gives: a clean code and exit 2, not a
+        # traceback. A bad SABIROUTE_POLICY_FILE lands here.
+        message = str(exc)
+        code = message.split(":")[1].strip() if message.count(":") >= 2 else "config"
+        print(f"{code}: {message}", file=sys.stderr)
+        return EXIT_POLICY
 
     try:
         if action == "validate":
@@ -122,26 +132,32 @@ def _config(args: list[str]) -> int:
             against: dict[str, str] = {}
             if against_path:
                 against = config_validate(Path(against_path), **cross).routing_table
-            loaded, lines = config_diff(Path(path), against, **cross)
+            loaded, lines = config_diff(Path(path), against, base=base, **cross)
             for line in lines:
                 print(line)
             print(f"digest {loaded.digest}")
             return EXIT_OK
 
         if action == "apply":
-            loaded, wrote = config_apply(
+            loaded, (outcome, target) = config_apply(
                 Path(path), write="--write" in args, base=base, **cross
             )
-            state = "written" if wrote else "check-only, nothing written"
+            state = {
+                "written": f"written to {target}",
+                "present": f"already in place, nothing written ({target})",
+                "checked": "check-only, nothing written",
+                "nowhere": "no destination resolved, nothing written",
+            }[outcome]
             print(
                 f"ok  {loaded.document.policy_name}@"
                 f"{loaded.document.schema_version}  {len(loaded.document.routes)} routes"
                 f"  {state}"
             )
-            if not wrote:
-                print("pass --write to apply, then restart the service")
-            else:
+            print(f"digest {loaded.digest}")
+            if outcome == "written":
                 print("restart the service to load the new policy")
+            elif outcome != "present":
+                print("pass --write to apply, then restart the service")
             return EXIT_OK
     except PolicyError as exc:
         print(f"{exc.code}: {exc.message}", file=sys.stderr)
