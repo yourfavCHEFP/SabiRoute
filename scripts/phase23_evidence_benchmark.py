@@ -1,0 +1,247 @@
+"""Phase 23 benchmark: the capability-evidence gate over a versioned fixture.
+
+Synthetic only, per D-06. No provider call, no cost, no credential. The point
+is not to claim a speedup -- the spec forbids that -- but to publish a
+reproducible run whose fixture hash a reviewer can re-derive and compare.
+
+The fixture is a capability matrix: deployments x capabilities x evidence
+states. It is generated deterministically and printed with its SHA-256, so
+"same numbers" is checkable rather than asserted.
+
+Usage:
+    python scripts/phase23_evidence_benchmark.py
+    python scripts/phase23_evidence_benchmark.py --json
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+from sabiroute.capabilities import Capability, DeploymentCapabilities, RequestType
+from sabiroute.evidence import CapabilityEvidence, EvidenceRecord
+from sabiroute.providers.base import ProviderDeployment, ProviderInfo
+from sabiroute.providers.registry import ProviderRegistry
+from sabiroute.routing.router import NoCapableDeploymentError, Router
+
+#: Version of the fixture *shape*. Changing the row set must bump this, so a
+#: hash comparison can never silently compare two different worlds.
+FIXTURE_VERSION = "phase23-evidence-v1"
+
+DEPLOYMENT_COUNT = 8
+CAPABILITIES = (Capability.TOOL_USE, Capability.STREAMING, Capability.VISION)
+EVIDENCE_STATES = ("valid", "expired", "missing", "conflict", "config-only")
+REQUESTS = 200
+NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+FUTURE = NOW + timedelta(days=30)
+PAST = NOW - timedelta(days=1)
+
+
+@dataclass(frozen=True, slots=True)
+class FixtureRow:
+    deployment: str
+    capability: str
+    state: str
+
+
+def build_fixture() -> list[FixtureRow]:
+    """Deterministic deployment x capability x evidence-state matrix.
+
+    State assignment cycles by (deployment index + capability index) so every
+    state is represented for every capability across the deployment set -- a
+    fixture where one state is rare would make the run look cleaner than a
+    real configuration.
+    """
+    rows: list[FixtureRow] = []
+    for index in range(DEPLOYMENT_COUNT):
+        for capability in CAPABILITIES:
+            state = EVIDENCE_STATES[
+                (index + CAPABILITIES.index(capability)) % len(EVIDENCE_STATES)
+            ]
+            rows.append(
+                FixtureRow(
+                    deployment=f"deploy-{index}",
+                    capability=capability.value,
+                    state=state,
+                )
+            )
+    return rows
+
+
+def fixture_digest(rows: list[FixtureRow]) -> str:
+    """SHA-256 over a canonical serialization of the fixture."""
+    payload = json.dumps(
+        {
+            "version": FIXTURE_VERSION,
+            "rows": [[row.deployment, row.capability, row.state] for row in rows],
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _records(rows: list[FixtureRow]) -> list[EvidenceRecord]:
+    """Materialise each fixture state as the evidence rows it represents."""
+    records: list[EvidenceRecord] = []
+    for row in rows:
+        common = {"deployment_id": row.deployment, "capability": row.capability}
+        if row.state == "valid":
+            records.append(
+                EvidenceRecord(
+                    **common,
+                    claim="verified",
+                    source="test",
+                    evidence_sha256="a" * 64,
+                    expires_at=FUTURE,
+                )
+            )
+        elif row.state == "expired":
+            records.append(
+                EvidenceRecord(
+                    **common,
+                    claim="verified",
+                    source="test",
+                    evidence_sha256="b" * 64,
+                    expires_at=PAST,
+                )
+            )
+        elif row.state == "missing":
+            continue  # No row at all -- absence is the fixture.
+        elif row.state == "conflict":
+            records.append(
+                EvidenceRecord(
+                    **common,
+                    claim="verified",
+                    source="test",
+                    evidence_sha256="c" * 64,
+                    expires_at=FUTURE,
+                )
+            )
+            records.append(
+                EvidenceRecord(
+                    **common,
+                    claim="unsupported",
+                    source="probe",
+                    evidence_sha256="d" * 64,
+                )
+            )
+        elif row.state == "config-only":
+            records.append(
+                EvidenceRecord(
+                    **common,
+                    claim="verified",
+                    source="config",
+                    expires_at=FUTURE,
+                )
+            )
+    return records
+
+
+def _router(rows: list[FixtureRow]) -> Router:
+    registry = ProviderRegistry()
+    registry.register_provider(ProviderInfo(name="synthetic", display_name="Synthetic"))
+    declared: dict[str, set[Capability]] = {}
+    for row in rows:
+        declared.setdefault(row.deployment, set()).add(Capability(row.capability))
+    for deployment, capabilities in declared.items():
+        registry.register(
+            ProviderDeployment(
+                name=deployment,
+                provider="synthetic",
+                model="synthetic/test-model",
+                capabilities=DeploymentCapabilities(supported=frozenset(capabilities)),
+            )
+        )
+    return Router(registry, evidence=CapabilityEvidence(_records(rows)))
+
+
+def run() -> dict[str, object]:
+    rows = build_fixture()
+    digest = fixture_digest(rows)
+    router = _router(rows)
+
+    # Each (deployment, capability) pair is routed in isolation. Routing over
+    # the whole candidate set would almost always find some usable deployment
+    # and report "all routed", which measures nothing: the feature's actual
+    # claim is what happens to *this* pair given *this* evidence state.
+    by_state: dict[str, dict[str, int]] = {}
+    denied_reasons: dict[str, int] = {}
+    started = time.perf_counter()
+    for _ in range(REQUESTS):
+        for row in rows:
+            bucket = by_state.setdefault(row.state, {"allowed": 0, "denied": 0})
+            try:
+                router.choose_deployment(
+                    [row.deployment],
+                    required_capabilities=[Capability(row.capability)],
+                    request_type=RequestType.CHAT,
+                    scoring_as_of=NOW,
+                )
+                bucket["allowed"] += 1
+            except NoCapableDeploymentError:
+                bucket["denied"] += 1
+    elapsed_ms = (time.perf_counter() - started) * 1000
+
+    # Reason codes are read from the resolution directly, so a denial is
+    # attributable to evidence rather than merely counted.
+    for row in rows:
+        resolution = router.evidence.resolve(row.deployment, row.capability, now=NOW)
+        if not resolution.grants_eligibility:
+            key = f"{row.state}:{resolution.reason_code}"
+            denied_reasons[key] = denied_reasons.get(key, 0) + 1
+
+    total = REQUESTS * len(rows)
+    return {
+        "fixture_version": FIXTURE_VERSION,
+        "fixture_sha256": digest,
+        "fixture_rows": len(rows),
+        "fixture_state_counts": _state_counts(rows),
+        "deployments": len({row.deployment for row in rows}),
+        "capabilities": [capability.value for capability in CAPABILITIES],
+        "rounds": REQUESTS,
+        "decisions": total,
+        "by_state": {state: by_state[state] for state in sorted(by_state)},
+        "denied_reasons": dict(sorted(denied_reasons.items())),
+        "elapsed_ms": round(elapsed_ms, 2),
+        "mean_decision_ms": round(elapsed_ms / total, 4) if total else None,
+        "environment": {
+            "synthetic": True,
+            "provider_calls": 0,
+            "spend": "0",
+        },
+    }
+
+
+def _state_counts(rows: list[FixtureRow]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row.state] = counts.get(row.state, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Phase 23 evidence-gate benchmark.")
+    parser.add_argument("--json", action="store_true", help="Emit one JSON object.")
+    args = parser.parse_args(argv)
+    result = run()
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 0
+    print(f"fixture        {result['fixture_version']}")
+    print(f"fixture sha256 {result['fixture_sha256']}")
+    print(f"rows           {result['fixture_rows']}")
+    print(f"states         {result['fixture_state_counts']}")
+    print(f"decisions      {result['decisions']}")
+    print(f"by_state       {result['by_state']}")
+    print(f"denied_reasons {result['denied_reasons']}")
+    print(f"elapsed_ms     {result['elapsed_ms']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
