@@ -22,6 +22,7 @@ from sabiroute.protocols import (
 )
 from sabiroute.protocols.projection import (
     cache_markers,
+    projection_stats,
     to_messages_error,
     to_messages_response,
 )
@@ -46,7 +47,13 @@ def test_text_only_request_projects_to_a_single_user_message() -> None:
     assert request.model == "sabi-fast"
     assert request.max_tokens == 64
     assert request.stream is False
-    assert to_chat_completions_body(request) == {
+    body = to_chat_completions_body(request)
+    assert projection_stats(request, body) == {
+        "cache_markers_sent": 0,
+        "cache_markers_forwarded": 0,
+        "cache_markers_dropped": 0,
+    }
+    assert body == {
         "model": "sabi-fast",
         "messages": [{"role": "user", "content": "hello"}],
         "max_tokens": 64,

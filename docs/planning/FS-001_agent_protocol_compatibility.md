@@ -84,7 +84,9 @@ A developer or small team (D-01) points a coding agent at SabiRoute by setting a
 | M2 | Anthropic streaming and tool use | 4-6 | Complete | Event ordering, tool ids and argument fragments correct; mid-stream error event |
 | M3 | OpenAI Responses (text, streaming, function tools) | 5-8 | Complete | Conformance suite passes against a stub upstream |
 | M4 | Setup CLI | 2-4 (inside feature 9) | Planned | Dry run prints valid config; write mode backs up and never writes secrets |
-| M5 | Prompt-cache passthrough and OpenTelemetry export | 3-5 | Planned | Cache fields populated; no sensitive attribute in any span |
+| M5 | Prompt-cache passthrough and OpenTelemetry export | 3-5 | In progress | Cache fields populated; no sensitive attribute in any span |
+| M5a | Prompt-cache passthrough | ~1 | Complete | A surviving marker reaches the provider on the same bytes; a moved marker is dropped and counted in `X-Sabiroute-Cache-Markers` |
+| M5b | OpenTelemetry export | 2-4 | Planned | Off by default; no prompt content in any span |
 
 **Evidence for the completed rows (verified by runtime, 2026-12-04):**
 
