@@ -95,6 +95,20 @@ def test_exhaustion_reaches_a_terminal_error() -> None:
     assert result["terminal_class"] is not None
 
 
+def test_slow_first_token_breaches_the_deadline_and_says_so() -> None:
+    """The row claims deadline behaviour measured, so a breach must be observed.
+
+    A delay shorter than the deadline would return 200 and prove nothing: the
+    scenario breaches a 0.05s deadline with a 0.4s delay.
+    """
+    result = next(
+        r for r in run_request_drills() if r["scenario"] == "slow_first_token"
+    )
+    assert result["http_status"] == 503
+    assert result["terminal_class"] == "deadline_exceeded"
+    assert result["verdict"] == "pass"
+
+
 def test_interrupted_stream_reports_an_error_rather_than_a_clean_answer() -> None:
     result = next(
         r for r in run_request_drills() if r["scenario"] == "interrupted_stream"

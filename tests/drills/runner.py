@@ -7,6 +7,7 @@ production path. Not reachable from the HTTP server.
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from typing import Any
 
@@ -63,16 +64,30 @@ def _run_request_drill(spec: dict[str, Any]) -> dict[str, Any]:
     state, key = _state(client)
     streaming = spec["id"] in STREAM_SCENARIOS
 
-    payload: dict[str, Any] = {"model": "fast", "messages": MESSAGES}
-    if streaming:
-        payload["stream"] = True
+    # A scenario may declare its own request deadline. Set it around the call
+    # and restore it, so one scenario cannot leak a budget into the next.
+    deadline_env = spec["injected"].get("deadline_s")
+    saved_deadline = os.environ.get("SABIROUTE_REQUEST_DEADLINE_SECONDS")
+    if deadline_env is not None:
+        os.environ["SABIROUTE_REQUEST_DEADLINE_SECONDS"] = str(deadline_env)
+    try:
 
-    with TestClient(create_app(state=state)) as http:
-        response = http.post(
-            "/v1/chat/completions",
-            json=payload,
-            headers={"Authorization": f"Bearer {key}"},
-        )
+        payload: dict[str, Any] = {"model": "fast", "messages": MESSAGES}
+        if streaming:
+            payload["stream"] = True
+
+        with TestClient(create_app(state=state)) as http:
+            response = http.post(
+                "/v1/chat/completions",
+                json=payload,
+                headers={"Authorization": f"Bearer {key}"},
+            )
+    finally:
+        if deadline_env is not None:
+            if saved_deadline is None:
+                os.environ.pop("SABIROUTE_REQUEST_DEADLINE_SECONDS", None)
+            else:
+                os.environ["SABIROUTE_REQUEST_DEADLINE_SECONDS"] = saved_deadline
 
     body: dict[str, Any] = {}
     try:
@@ -141,8 +156,10 @@ def _verdicts() -> dict[str, Any]:
         # back to a healthy deployment or it terminates with a server error.
         "malformed_body": lambda r: r["http_status"] == 200
         or r["http_status"] >= 500,
-        # A slow first token must terminate with a recorded status, never hang.
-        "slow_first_token": lambda r: r["http_status"] in {200, 503, 504},
+        # A deadline breach must be observed as a breach, not merely survived:
+        # 503 carrying the deadline_exceeded class.
+        "slow_first_token": lambda r: r["http_status"] == 503
+        and r["terminal_class"] == "deadline_exceeded",
         # Valid JSON with no completion content: measured, not judged.
         "empty_choices": lambda r: None,
         # 401/403 measured, not judged: the verdict is the recorded fact.

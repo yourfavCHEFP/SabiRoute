@@ -49,8 +49,15 @@ SCENARIOS: list[dict[str, Any]] = [
     },
     {
         "id": "slow_first_token",
-        "injected": {"kind": "slow_then_ok", "delay_s": 0.05},
-        "expected": "deadline behaviour measured; category recorded; no hung request",
+        # Deliberately breaches the request deadline so the deadline path is
+        # observed rather than merely survived: the client delays 0.4s against
+        # a deadline of 0.05s, which must end 503/deadline_exceeded.
+        "injected": {
+            "kind": "slow_then_ok",
+            "delay_s": 0.4,
+            "deadline_s": "0.05",
+        },
+        "expected": "deadline breached: 503 with deadline_exceeded recorded",
     },
     {
         "id": "malformed_body",
