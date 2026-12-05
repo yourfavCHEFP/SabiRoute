@@ -132,6 +132,53 @@ def test_drill_client_records_every_call() -> None:
     assert client.calls == ["primary"]
 
 
+# --- the published artifact runs ----------------------------------------
+
+
+def test_drill_cli_runs_end_to_end(tmp_path) -> None:
+    """The CLI is the artifact the spec publishes, so it gets executed.
+
+    This crashed on its first real invocation (``No module named 'tests'``)
+    and nothing in the suite noticed, because no test ran it.
+    """
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    out = tmp_path / "drill.json"
+    markdown = tmp_path / "drill.md"
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(root / "scripts" / "phase25_failure_drills.py"),
+            "--json",
+            str(out),
+            "--markdown",
+            str(markdown),
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert f"{len(SCENARIOS)} request scenarios" in completed.stdout
+
+    payload = json.loads(out.read_text())
+    assert len(payload["scenarios"]) == len(SCENARIOS)
+    assert len(payload["breaker"]) == len(BREAKER_DRILLS)
+    assert payload["fixture_sha256"] == fixture_digest()
+    # Goal 3 names these; the seed is present and explained, not dropped.
+    assert payload["machine"]
+    assert payload["config"]
+    assert payload["seed_note"]
+    assert markdown.read_text().startswith("# Failure-drill results")
+
+
 def test_cooldown_substitution_shortens_the_shipped_value() -> None:
     """The report must disclose the substituted cooldown; this pins the value."""
     assert DRILL_COOLDOWN_SECONDS < 30
