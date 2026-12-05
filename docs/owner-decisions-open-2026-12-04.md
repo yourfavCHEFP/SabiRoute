@@ -22,7 +22,10 @@ Everything else in 00-20 is done.
 | 4 | Set `training_authorized: true` | after a human review of real data | hold |
 | 5 | Response caching: adopt or decline | when a correctness case exists | **declined 2026-12-05** |
 | 6 | Conversations: durable message storage | before any engineering | **declined for v1, 2026-12-05** |
-| 7 | MCP / a2a / acp agent protocols | after FS-001 closes | **hold, 2026-12-05** |
+| 7 | MCP / a2a / acp agent protocols | after FS-001 closes | **declined for v1, 2026-12-05 (D1)** |
+| 8 | Playground console surface | after real agents hit the routes | **deferred, 2026-12-05 (D2)** |
+| 9 | Batch / file jobs | — | **stays a non-goal, 2026-12-05 (D4)** |
+| 10 | Setup CLI scope (FS-001 M4) | — | **accepted narrow, 2026-12-05** — FS-005, built |
 
 The two that matter today are 1 and 2. 3 is deferred by the Phase 20 review and
 4 is held on the record. Neither 3 nor 4 is a task until its trigger fires.
@@ -67,6 +70,18 @@ minimax 402, huggingface 402, cerebras 402.
 **Done when:** a re-probe shows how many of the eight are still blocked, and the
 decision is made per alias against that number rather than against the original
 eight.
+
+**Re-probe run 2026-12-05 — and it does NOT close this decision.** The six
+*configured* aliases were probed live (27 requests, no file written, no key
+printed) and **all six answered**: every one supports streaming, JSON, tool use
+and long context, with vision on `sabiroute-openrouter` alone. Two failures are
+provider-specific rather than dead keys — `sabiroute-groq` rejects the
+strict-JSON prompt (`ERROR_400`) and answers 429 on the 12k-token probe;
+`sabiroute-cohere` does not accept `response_format` (`ERROR_400`).
+
+That says the aliases **we run** are healthy. It says nothing about the eight
+unconfigured ones, which is exactly what this decision asks, so the per-alias
+verdict above still waits on each of them being keyed.
 
 **Also parked here, to clear in the same sitting** - two LiteLLM startup warnings
 seen on 2026-12-05, both harmless while every funded alias is reachable, neither
@@ -190,3 +205,8 @@ decision about a new surface, not Tier B finishing. "Playground" named A1 as its
 prerequisite and A1 is FS-001, which is now closed, so that prerequisite is
 satisfied — but playground has no Accepted spec either, so it likewise starts
 nothing on its own.
+
+**Superseded later that day** by the owner's "take Tier B to 100% DONE":
+MCP/a2a/acp is now **declined for v1** (D1) and playground **deferred** (D2),
+so this "hold" no longer reads as pending. The Tier B closure table is §10 of
+`artifacts/omniroute-reverse-engineering-2026-12-04.md`.
