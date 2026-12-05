@@ -179,6 +179,11 @@ def _resolve_target(
     alias resolves as the shared name, not as a second alias. ``protocol=None``
     (chat completions, and any caller that does not name a protocol) reads the
     shared namespace untouched — the pre-FS-007 path.
+
+    Because that hop recurses with ``protocol=None``, the alias only selects a
+    target *name*; the shared namespace then resolves that name. So an FS-005
+    policy file that names the target still applies, and the two features
+    compose rather than compete.
     """
 
     alias = model.strip()
@@ -187,7 +192,11 @@ def _resolve_target(
         target = declared.get(protocol, {}).get(alias)
         if target is not None:
             return _resolve_target(state, target)
-    if state.registry.has_deployment(alias):
+    # FS-005: a policy file naming this alias outranks the alias itself.
+    # Without this, the short-circuit below returns before the file's choice
+    # is ever consulted, so the file changed nothing observable.
+    chosen_by_file = alias in getattr(state, "policy_names", {})
+    if state.registry.has_deployment(alias) and not chosen_by_file:
         return (
             [alias],
             RoutingPolicy(name="alias", max_attempts=2, strategy="priority"),
@@ -211,7 +220,11 @@ def _resolve_target(
             ),
         )
 
-    policy_key = alias.lower().removeprefix("sabiroute_")
+    # FS-005: a policy file may name the policy for this alias. That mapping is
+    # what makes the file live; without it the merged table had no reader.
+    policy_key = getattr(state, "policy_names", {}).get(
+        alias
+    ) or alias.lower().removeprefix("sabiroute_")
     try:
         policy = state.policies.get(policy_key)
     except ValueError as exc:

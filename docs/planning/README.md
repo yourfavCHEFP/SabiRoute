@@ -63,7 +63,7 @@ Call the conductor anytime: `/sabi-build status`, `/sabi-build next` (or paste `
 | K-1 | `/v1/models` + Anthropic Messages, non-streaming (A1 M0, M1) | FS-001 | S0, D1 | No | | Not started |
 | K-2 | Anthropic streaming + tool use (A1 M2) | FS-001 | K-1 | No | | Not started |
 | K-3 | OpenAI Responses (A1 M3) | FS-001 | K-2 | No | | Not started |
-| K-4 | Config-as-code policies + setup CLI (feature 9, FS-001 M4) | FS-005 (to write) | K-1 | No | | Not started |
+| K-4 | Config-as-code policies + setup CLI (feature 9, FS-001 M4) | FS-005_config_as_code_policies_and_setup_cli.md | K-1 | Yes | feat/phase27-config-as-code | In review |
 | K-5 | Prompt-cache passthrough + OpenTelemetry (A2, A3) | FS-001 M5 | K-2 | No | | Not started |
 | B-1 | Memory trust boundary (feature 5) | ADR-001 + FS-006 (to write) | K-3, A-1 | No | | Not started |
 | B-2 | Memory lifecycle controls (feature 8) | FS-006 | B-1 | No | | Not started |

@@ -8,6 +8,7 @@ from typing import Any, cast
 
 import yaml
 from dotenv import find_dotenv, load_dotenv
+from pydantic import ValidationError
 
 from .models import SabiRouteConfig
 from .validation import ConfigValidationError, validate_config
@@ -17,8 +18,27 @@ DEFAULT_CONFIG_PATH = REPO_ROOT / "config" / "config.yaml"
 DEFAULT_ENV_PATH = REPO_ROOT / ".env"
 
 
-class ConfigLoadError(ValueError):
-    """Raised when a configuration file cannot be loaded or parsed."""
+#: Config-file faults get their own codes rather than borrowing a policy code
+#: that does not fit. A wrapped policy failure carries the inner code verbatim.
+CODE_CONFIG_MISSING = "config_missing"
+CODE_CONFIG_SCHEMA = "config_schema"
+CODE_CONFIG_ENV = "config_env"
+
+
+class ConfigLoadError(ConfigValidationError):
+    """Raised when a configuration file cannot be loaded or parsed.
+
+    Carries its own `code` so callers print it directly instead of parsing a
+    code out of the message, which broke as soon as a path or message held a
+    colon. It subclasses `ConfigValidationError` because callers already
+    treat a validation failure as a config-file fault, and a file that
+    parses but cannot be used is exactly that.
+    """
+
+    def __init__(self, message: str, *, code: str = CODE_CONFIG_SCHEMA) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
 
 
 class _DuplicateAwareDict(dict[str, Any]):
@@ -115,12 +135,15 @@ def _resolve_os_environ_value(value: Any) -> Any:
 
     env_name = value.removeprefix(prefix)
     if not env_name:
-        raise ConfigLoadError("Environment references must include a variable name.")
+        raise ConfigLoadError(
+            "Environment references must include a variable name.", code=CODE_CONFIG_ENV
+        )
 
     resolved = os.getenv(env_name)
     if resolved is None:
         raise ConfigLoadError(
-            f"Environment variable '{env_name}' is not set but is required by the config."
+            f"Environment variable '{env_name}' is not set but is required by the config.",
+            code=CODE_CONFIG_ENV,
         )
 
     return resolved
@@ -160,14 +183,17 @@ def load_raw_config(
 
     config_file = Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
     if not config_file.exists():
-        raise ConfigLoadError(f"Configuration file not found: {config_file}")
+        raise ConfigLoadError(
+            f"Configuration file not found: {config_file}", code=CODE_CONFIG_MISSING
+        )
 
     with config_file.open("r", encoding="utf-8") as file:
         raw_config = yaml.load(file, Loader=_DuplicateAwareLoader) or {}
 
     if not isinstance(raw_config, dict):
         raise ConfigLoadError(
-            "Configuration file must contain a YAML mapping at the root."
+            "Configuration file must contain a YAML mapping at the root.",
+            code=CODE_CONFIG_SCHEMA,
         )
 
     # FS-007: a repeated alias would otherwise be silently resolved by YAML
@@ -177,18 +203,79 @@ def load_raw_config(
     if resolve_env:
         resolved = _resolve_environment_variables(raw_config)
         if not isinstance(resolved, dict):
-            raise ConfigLoadError("Resolved configuration must remain a mapping.")
+            raise ConfigLoadError(
+                "Resolved configuration must remain a mapping.", code=CODE_CONFIG_SCHEMA
+            )
         return cast(dict[str, Any], resolved)
 
     return raw_config
 
 
 def load_config(config_path: str | Path | None = None) -> SabiRouteConfig:
-    """Load and validate the application config from YAML."""
+    """Load and validate the application config from YAML.
+
+    FS-005: a policy file, when one is configured, is validated and merged here
+    rather than read by a side tool. An unusable policy refuses the start
+    through `ConfigLoadError`, the same surface invalid YAML already uses, so a
+    broken policy cannot be introspected but silently ignored.
+    """
 
     raw_config = load_raw_config(config_path)
-    config = SabiRouteConfig.from_mapping(raw_config)
-    return validate_config(config)
+    # A config file that parses but cannot be used is still a config-file
+    # fault, and callers dispatch on that one type. Folding both stages into
+    # ConfigLoadError keeps a malformed field or an empty model_list from
+    # escaping as a bare traceback.
+    try:
+        config = SabiRouteConfig.from_mapping(raw_config)
+        config = validate_config(config)
+    except (ValidationError, ConfigValidationError) as exc:
+        raise ConfigLoadError(str(exc), code=CODE_CONFIG_SCHEMA) from exc
+
+    from ..policy import (
+        PolicyError,
+        config_routing_table,
+        configured_policy_path,
+        load_policy,
+        policy_routing_table,
+    )
+
+    path = configured_policy_path(_default_policy_path())
+    if path is None or not path.exists():
+        # No policy file configured: the effective table is config.yaml's own.
+        return config
+
+    base = config_routing_table(config)
+    try:
+        from ..policy import shipped_policy_names
+        from ..gateway import DEFAULT_ROUTES_PATH
+
+        loaded = load_policy(
+            path,
+            config_aliases=set(base),
+            known_deployments=set(base.values()),
+            known_policies=shipped_policy_names(Path(DEFAULT_ROUTES_PATH)),
+        )
+        merged = policy_routing_table(loaded, base)
+    except PolicyError as exc:
+        # The code travels on the exception, so it is not repeated in the text.
+        raise ConfigLoadError(
+            f"policy {path}: {exc.message}", code=exc.code
+        ) from exc
+
+    object.__setattr__(config, "policy", loaded)
+    object.__setattr__(config, "effective_routes", merged)
+    return config
+
+
+def _default_policy_path() -> Path | None:
+    """The repo's policy file, if the caller did not override it."""
+    from ..policy import POLICY_ENV_VAR
+    import os
+
+    if os.environ.get(POLICY_ENV_VAR, "").strip():
+        return None
+    candidate = DEFAULT_CONFIG_PATH.parent / "policies.yaml"
+    return candidate if candidate.exists() else None
 
 
 __all__ = [

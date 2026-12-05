@@ -1,6 +1,6 @@
 # FS-005: Config-as-code policies and setup CLI
 
-- **Status:** Proposed (see APPROVALS.md). Not accepted; no code may start until the owner accepts it.
+- **Status:** Accepted 2026-12-05 (see `APPROVALS.md`). Acceptance keys to this document path: the FS number family is unresolved, so no renumbering is implied.
 - **Date / owner:** 5 December 2026 / SabiRoute owner
 - **Phase:** 27 in docs/planning/PHASE_MAP.md (the map is Proposed and unsigned; the number is provisional). Existing phases touched: 03 (model registry), 04 (virtual models / policies), 15 (admin dashboard, read-only consumer), 18 (regression tests), 19 (CI).
 - **Base commit:** 28348bd. Evidence below was read from that tree.
@@ -109,4 +109,8 @@ Not applicable to runtime latency. Record validation wall time on the shipped co
 
 ## Approval
 
-Proposed by: agent (lead, 2026-12-05). Accepted by: ______ Date: ______
+Proposed by: agent (lead, 2026-12-05). Accepted by: SabiRoute owner  Date: 2026-12-05
+
+*Recording note 2026-12-05: entered by the agent on the owner's explicit phase 21–27
+authorization (relayed by orch-lead@factory, 2026-12-05 09:49Z); the acceptance is the owner's.
+Acceptance keys to this document path because the FS number family is still unresolved.*

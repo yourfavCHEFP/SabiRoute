@@ -179,6 +179,10 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
                 for _name in ("key_store", "chat_store"):
                     setattr(gateway, _name, None)
             app.state.gateway = gateway
+            # FS-005: report the policy that was actually loaded, not one a
+            # caller injected, so the endpoint is a consequence of the load.
+            app.state.policy = getattr(gateway, "policy", None)
+            app.state.policy_loaded_at = None
         else:
             try:
                 app.state.gateway = build_gateway_state()
@@ -252,6 +256,9 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     # require_admin_key dependency, so it is admin-authenticated like admin_router.
     app.include_router(decisions_admin_router)
     app.include_router(cost_admin_router)
+    from sabiroute.api.config_admin import router as config_admin_router
+
+    app.include_router(config_admin_router)
     app.include_router(chat_router)
     from sabiroute.protocols.messages import (
         messages_protocol_enabled,
@@ -311,6 +318,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args in (["-h"], ["--help"]):
         print(CLI_USAGE)
         return
+    # FS-005: subcommands dispatch before the server starts, so `sabiroute setup`
+    # and `sabiroute config ...` never bind a port or start traffic.
+    if args and args[0] in {"config", "setup"}:
+        from sabiroute.commands import dispatch
+
+        raise SystemExit(dispatch(args))
     if args:
         print(CLI_USAGE, file=sys.stderr)
         raise SystemExit(f"Unknown arguments: {' '.join(args)}")
