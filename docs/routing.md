@@ -40,6 +40,38 @@ runtime-verified OpenRouter and Groq deployments. It uses the same configured
 measured scoring and fallback behavior as other measured routes; the label does
 not imply a verified reasoning or answer-quality capability.
 
+## Per-protocol aliases (FS-007)
+
+A name means the same thing on every protocol unless `protocol_aliases` says
+otherwise for one of them:
+
+```yaml
+protocol_aliases:
+  messages:
+    sonnet: sabiroute-kimi
+  responses:
+    sonnet: sabiroute-openai
+```
+
+Resolution order on a protocol that declares aliases: its own entry first, then
+the shared namespace (deployment alias, then combo, then policy) exactly as
+before. An alias shadows a shared name **only on its own protocol** — adding
+`messages.sonnet` does not change what `sonnet` means on `/v1/chat/completions`.
+Resolution is one hop: an alias target is read through the shared namespace and
+is never treated as a second alias.
+
+A target may be a deployment, a combo, or a policy. Startup refuses, naming the
+config file and the entry, when a protocol key is one SabiRoute does not speak,
+an alias or target is empty, a target resolves to nothing, or an alias appears
+twice within one protocol (the YAML loader refuses the duplicate before
+last-wins can hide it). Aliases for a disabled protocol are accepted and
+reported as inert, so flipping the flag never requires a config edit.
+
+`GET /v1/models` keeps advertising the shared namespace in v1. The read surface
+for aliases is `GET /admin/api-endpoints`, which lists every config alias with
+its target, what it resolves to, whether its protocol is enabled, and the shared
+names it may shadow.
+
 ## Appendix: provider-health architecture decision (2026-10-11)
 
 **Status:** decided and implemented — passive `HealthRegistry` is the single

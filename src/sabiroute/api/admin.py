@@ -297,6 +297,90 @@ async def webhook_delivery_state(
     return _state(request).webhooks.snapshot()
 
 
+#: FS-007: the protocols whose aliases the inventory reports, in the order the
+#: console renders them.
+_API_ENDPOINT_PROTOCOLS: tuple[str, ...] = ("messages", "responses")
+
+
+def _protocol_flag_enabled(protocol: str) -> bool:
+    """Whether this protocol's routes are mounted, read from its own flag.
+
+    Imported here rather than in ``gateway.py`` so the state builder never
+    depends on the protocol adapters (which import back into the completions
+    route); the admin surface is allowed to reach them.
+    """
+    from ..protocols.messages import messages_protocol_enabled
+    from ..protocols.responses import responses_protocol_enabled
+
+    if protocol == "messages":
+        return messages_protocol_enabled()
+    return responses_protocol_enabled()
+
+
+@router.get("/api-endpoints")
+async def api_endpoint_inventory(
+    request: Request, response: Response
+) -> dict[str, Any]:
+    """FS-007: every effective alias, what it resolves to, and where it came from.
+
+    Read-only, and honest about three distinctions a routing table hides:
+
+    * ``source`` — a per-protocol alias is ``config``; a name from the shared
+      namespace is ``shared`` and means the same thing on every protocol.
+    * ``inert`` — a disabled protocol's aliases are listed, not hidden. They
+      have no effect until the flag is flipped, but the operator's intent is
+      still on file.
+    * ``resolves_to`` — the deployments the name actually selects, computed by
+      the same resolver a request uses, so the inventory cannot describe a
+      routing decision the gateway would not make.
+    """
+    declare_freshness(response, CAPABILITIES_MAX_AGE_SECONDS)
+    from .completions import _resolve_target
+    from .model_discovery import resolvable_models
+
+    state = _state(request)
+    declared = getattr(state, "protocol_aliases", None) or {}
+    items: list[dict[str, Any]] = []
+    for protocol in _API_ENDPOINT_PROTOCOLS:
+        enabled = _protocol_flag_enabled(protocol)
+        for alias, target in sorted(declared.get(protocol, {}).items()):
+            try:
+                resolves_to = list(_resolve_target(state, target)[0])
+            except Exception:  # pragma: no cover - startup validation prevents this
+                resolves_to = []
+            items.append(
+                {
+                    "protocol": protocol,
+                    "alias": alias,
+                    "source": "config",
+                    "target": target,
+                    "resolves_to": resolves_to,
+                    "protocol_enabled": enabled,
+                    "inert": not enabled,
+                }
+            )
+    # The shared namespace resolves identically on every protocol, so it is
+    # listed once with no protocol: claiming it belonged to one would be wrong,
+    # and repeating it per protocol would read as separate aliases.
+    for name in sorted(resolvable_models(state)):
+        try:
+            resolves_to = list(_resolve_target(state, name)[0])
+        except Exception:  # pragma: no cover - names come from the same registry
+            resolves_to = []
+        items.append(
+            {
+                "protocol": None,
+                "alias": name,
+                "source": "shared",
+                "target": None,
+                "resolves_to": resolves_to,
+                "protocol_enabled": None,
+                "inert": False,
+            }
+        )
+    return {"count": len(items), "items": items}
+
+
 @router.get("/errors")
 async def error_snapshot(request: Request, response: Response) -> dict[str, Any]:
     declare_freshness(response, COUNTER_MAX_AGE_SECONDS)

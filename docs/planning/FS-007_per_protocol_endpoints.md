@@ -1,6 +1,6 @@
 # FS-007: Per-protocol endpoint and alias management
 
-- **Status:** Proposed (2026-12-05). **Not accepted — no code may be written against this document until the owner accepts it.**
+- **Status:** **Accepted (2026-12-05, owner).** All four open questions answered with their defaults; the build follows the implementation order below.
 - **Date / owner:** 5 December 2026 / SabiRoute owner
 - **Tier:** B. Opens the row "Endpoint/alias management per protocol" in
   `artifacts/omniroute-reverse-engineering-2026-12-04.md` §3.
@@ -75,10 +75,10 @@ A per-protocol alias shadows the shared name **only on its own protocol**. That 
 
 ## Approval
 
-- [ ] Open questions 1–4 answered or defaults accepted.
-- [ ] I accept that this document adds an `A7` row to `SCOPE_v1.md`'s additions table (numbering to be confirmed against the table at acceptance).
-- [ ] I accept that the console stays read-only and endpoint writes stay in config.
-- [ ] I accept that per-protocol aliases shadow the shared namespace on their own protocol only.
+- [x] Open questions 1–4 answered or defaults accepted.
+- [x] I accept that this document adds an `A7` row to `SCOPE_v1.md`'s additions table (numbering to be confirmed against the table at acceptance).
+- [x] I accept that the console stays read-only and endpoint writes stay in config.
+- [x] I accept that per-protocol aliases shadow the shared namespace on their own protocol only.
 
 ## Implementation order (after acceptance)
 

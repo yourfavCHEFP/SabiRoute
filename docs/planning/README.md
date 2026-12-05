@@ -23,7 +23,7 @@ Owner decisions are D-01 to D-06 in `SCOPE_v1.md` plus anything the owner states
 | `FS-001_agent_protocol_compatibility.md` | Buildable spec for Anthropic/Responses endpoints, setup CLI, cache passthrough, OTel | agents | Proposed |
 | `FS-002_event_webhooks.md` | Buildable spec for signed event webhooks (request failure, budget exhaustion, cooldown) — Tier B | agents | Accepted (2026-12-04) |
 | `FS-003_api_key_lifecycle.md` | Buildable spec for key listing, per-key model allowlist, and `GET /v1/models` — Tier B | agents | Accepted (2026-12-04) |
-| `FS-007_per_protocol_endpoints.md` | Per-protocol endpoint and alias management (Tier B §3 row) | owner and agents | **Proposed — awaiting owner** |
+| `FS-007_per_protocol_endpoints.md` | Per-protocol endpoint and alias management (Tier B §3 row) | owner and agents | Accepted (2026-12-05) |
 | `BUILD_GUIDE.md` | Working manual, templates, definition of done, status tracker | agents | Working document |
 | `BUILD_MAP.md` | Phase-mapped plan (sequencing superseded by `SCOPE_v1.md`) | agents | Working document |
 | `APPROVALS.md` | How and when the owner accepts a document | owner | Open |

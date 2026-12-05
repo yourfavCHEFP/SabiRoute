@@ -128,6 +128,26 @@ class WebhooksConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class ProtocolAliasesConfig(BaseModel):
+    """FS-007: per-protocol names that resolve before the shared namespace.
+
+    Only the protocols SabiRoute actually speaks may appear here, so an
+    unknown key is a configuration fault rather than an inert section nobody
+    reads. Unknown protocol keys are rejected at startup validation (not here)
+    so the error can name the config file and the entry, the way every other
+    Tier B startup fault does; this model keeps the raw mapping so a typo is
+    still visible instead of being silently dropped.
+
+    A protocol that is disabled may still carry aliases: they are listed as
+    inert by ``GET /admin/api-endpoints``, because flipping the flag must not
+    require a config edit.
+    """
+
+    messages: dict[str, str] = Field(default_factory=dict)
+    responses: dict[str, str] = Field(default_factory=dict)
+    model_config = ConfigDict(extra="allow", frozen=True)
+
+
 class SabiRouteConfig(BaseModel):
     """The full configuration shape used by SabiRoute."""
 
@@ -136,6 +156,11 @@ class SabiRouteConfig(BaseModel):
     general_settings: GeneralSettings = Field(default_factory=GeneralSettings)
     routing_scoring: RoutingScoringConfig = Field(default_factory=RoutingScoringConfig)
     webhooks: WebhooksConfig = Field(default_factory=WebhooksConfig)
+    # FS-007: absent means absent. Every existing caller resolves through the
+    # shared namespace exactly as before.
+    protocol_aliases: ProtocolAliasesConfig = Field(
+        default_factory=ProtocolAliasesConfig
+    )
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @classmethod

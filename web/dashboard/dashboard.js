@@ -56,6 +56,9 @@
     // this console never sends one. The page shows the inventory; the
     // commands to change it are printed, not fired.
     keys: "/admin/api-keys",
+    // FS-007. Read-only: aliases are config-declared, and this page writes
+    // nothing. The view answers what a name means on each protocol.
+    endpoints: "/admin/api-endpoints",
     // §3 Region 3: the request list shows the 10 most recent, full width. The
     // server default is 20, so the page asks for the number the spec names
     // rather than inheriting it.
@@ -75,7 +78,7 @@
   // Sources whose last good payload is kept so a failed cycle can still show
   // the reading it marks STALE. The rest must read current or not at all.
   var RETAINED = {
-    webhooks: true, keys: 1,
+    webhooks: true, keys: 1, endpoints: true,
     health: 1, latency: 1, errors: 1, usage: 1, recent: 1,
     // Tier A readings are worth keeping too: a failed poll must mark the last
     // chain health, the last spend, or the last trace stale rather than blank.
@@ -99,6 +102,7 @@
     { id: "protocol",  group: "Tier A", title: "Protocol",  sub: "Translation score",   icon: "pulse" },
     { id: "webhooks",  group: "Tier A", title: "Webhooks",  sub: "Event delivery",     icon: "bell" },
     { id: "keys",      group: "Tier A", title: "Keys",      sub: "Model allowlists",   icon: "key" },
+    { id: "endpoints", group: "Tier A", title: "Endpoints", sub: "Per-protocol aliases", icon: "route" },
     { id: "compare",   group: "Tier A", title: "Compare",   sub: "Parallel branches",   icon: "alert" }
   ];
 
@@ -764,6 +768,7 @@
     else if (state.view === "protocol") { renderProtocol(); }
     else if (state.view === "webhooks") { renderWebhooks(); }
     else if (state.view === "keys") { renderKeys(); }
+    else if (state.view === "endpoints") { renderEndpoints(); }
     else if (state.view === "compare") { renderCompare(); }
     else { renderTokens(); }
 
@@ -2928,6 +2933,78 @@
       "Restriction is set when a key is issued, through the admin allowlist " +
       "field. An unknown name is refused at issuance rather than accepted and " +
       "failing later at request time."));
+    return panel;
+  }
+
+  /* FS-007 Endpoints: what a name means on each protocol, and where the
+     meaning came from. Read-only; aliases are config-declared. The panel is
+     deliberately explicit about the two things a routing table hides: a
+     shared name is the same on every protocol, and a disabled protocol's
+     aliases are inert rather than absent. */
+  function renderEndpoints() { stageEl.appendChild(buildEndpointsPanel()); }
+
+  function buildEndpointsPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Endpoints",
+      "Per-protocol aliases, resolved before the shared namespace. Config-declared; this page sends nothing.",
+      "endpoints"
+    );
+    var data = readDisplay("endpoints");
+    if (!data) {
+      tierEmpty(panel, "No endpoint inventory",
+        "The gateway did not answer. Configured aliases are unknown, not absent.");
+      return panel;
+    }
+    var rows = Array.isArray(data.items) ? data.items : [];
+    if (!rows.length) {
+      tierEmpty(panel, "No names resolve",
+        "No deployment, combo, policy or protocol alias is configured, so every request would 404.");
+      return panel;
+    }
+    var strip = el("div", "count-strip");
+    [["Names", data.count],
+     ["Protocol aliases", rows.filter(function (r) { return r.source === "config"; }).length],
+     ["Inert", rows.filter(function (r) { return r.inert === true; }).length]]
+      .forEach(function (pair) {
+        var cell = el("div", "count");
+        cell.appendChild(el("span", "count-k", pair[0]));
+        cell.appendChild(el("span", "count-v num",
+          pair[1] === null || pair[1] === undefined ? DASH : String(pair[1])));
+        strip.appendChild(cell);
+      });
+    panel.appendChild(strip);
+
+    var t = el("table", "data"), thead = el("thead"), htr = el("tr");
+    ["Protocol", "Name", "Source", "Resolves to", "State"].forEach(function (title) {
+      htr.appendChild(el("th", null, title));
+    });
+    thead.appendChild(htr);
+    t.appendChild(thead);
+    var tbody = el("tbody");
+    rows.forEach(function (row) {
+      var tr = el("tr");
+      // A shared name belongs to no protocol: saying "all" is the honest
+      // reading, and it is why it is listed once rather than repeated per
+      // protocol as if it were three separate aliases.
+      tr.appendChild(el("td", null, row.protocol === null || row.protocol === undefined
+        ? "all"
+        : String(row.protocol)));
+      tr.appendChild(el("td", null, String(row.alias || DASH)));
+      tr.appendChild(el("td", null, row.source === "config" ? "config" : "shared"));
+      var targets = Array.isArray(row.resolves_to) ? row.resolves_to : [];
+      tr.appendChild(el("td", null, targets.length ? targets.join(", ") : DASH));
+      tr.appendChild(el("td", null,
+        row.inert === true ? "inert (protocol off)" : "live"));
+      tbody.appendChild(tr);
+    });
+    t.appendChild(tbody);
+    panel.appendChild(t);
+
+    panel.appendChild(el("p", "panel-note",
+      "A per-protocol alias shadows a shared name only on its own protocol. " +
+      "An alias targeting a name nothing resolves is refused at startup, not " +
+      "accepted and failing later at request time."));
     return panel;
   }
 

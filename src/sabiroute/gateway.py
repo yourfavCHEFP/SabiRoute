@@ -143,6 +143,9 @@ class GatewayState:
     # config enables it, so an unconfigured gateway builds no receivers and
     # performs no outbound I/O.
     webhooks: WebhookDispatcher = field(default_factory=disabled_dispatcher)
+    # FS-007: validated per-protocol aliases, protocol -> {alias: target}.
+    # Empty by default, so resolution is byte-for-byte the pre-FS-007 path.
+    protocol_aliases: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 class AllowlistStartupError(RuntimeError):
@@ -152,6 +155,71 @@ class AllowlistStartupError(RuntimeError):
     narrows a key to a misspelt model should learn at boot, not from a client
     a week later. The message names the key, the model and the config file.
     """
+
+
+#: The protocols SabiRoute speaks today. An alias section for anything else is
+#: a typo, not a future feature: startup refuses it by name.
+SUPPORTED_ALIAS_PROTOCOLS: frozenset[str] = frozenset({"messages", "responses"})
+
+
+class ProtocolAliasStartupError(RuntimeError):
+    """A ``protocol_aliases`` entry cannot be honoured.
+
+    FS-007 makes each of these a startup error rather than a runtime 404: an
+    operator who wrote an alias for a protocol that does not exist, an empty
+    name, or a target nothing resolves should learn at boot, with the config
+    file and the entry named. A name that resolves today must never silently
+    stop resolving because an alias typo'd into its place.
+    """
+
+
+def validate_protocol_aliases(
+    config: SabiRouteConfig, *, resolvable: set[str], config_path: str
+) -> dict[str, dict[str, str]]:
+    """Return the configured per-protocol aliases, or raise at startup.
+
+    Four faults each name the file and the entry:
+
+    * a protocol key SabiRoute does not speak;
+    * an empty alias name or an empty target;
+    * a target that is neither a deployment, a combo nor a policy.
+
+    A duplicate alias within one protocol never reaches this function: the
+    YAML loader rejects it first, because last-wins would have erased the
+    evidence. A disabled protocol's aliases are kept and reported as inert by
+    the admin surface, never rejected — flipping the flag must not require a
+    config edit.
+    """
+    section = getattr(config, "protocol_aliases", None)
+    if section is None:
+        return {}
+    declared: dict[str, dict[str, str]] = {}
+    extras = getattr(section, "model_extra", None) or {}
+    for protocol in sorted(extras):
+        raise ProtocolAliasStartupError(
+            f"{config_path}: protocol_aliases.{protocol} is not a protocol "
+            f"SabiRoute speaks. Known protocols: {sorted(SUPPORTED_ALIAS_PROTOCOLS)}"
+        )
+    for protocol in sorted(SUPPORTED_ALIAS_PROTOCOLS):
+        entries = getattr(section, protocol, None) or {}
+        for alias, target in entries.items():
+            if not str(alias).strip():
+                raise ProtocolAliasStartupError(
+                    f"{config_path}: protocol_aliases.{protocol} has an empty alias name."
+                )
+            if not str(target).strip():
+                raise ProtocolAliasStartupError(
+                    f"{config_path}: protocol_aliases.{protocol}.{alias} has an "
+                    f"empty target."
+                )
+            if target not in resolvable:
+                raise ProtocolAliasStartupError(
+                    f"{config_path}: protocol_aliases.{protocol}.{alias} points at "
+                    f"{target!r}, which nothing resolves. Known names: "
+                    f"{sorted(resolvable)}"
+                )
+            declared.setdefault(protocol, {})[str(alias)] = str(target)
+    return declared
 
 
 def _resolvable_names(registry: Any, policies: Any, combos: Any) -> set[str]:
@@ -366,6 +434,16 @@ def build_gateway_state(
             # fail startup rather than serve a key whose grants are unknown.
             raise
 
+    # FS-007: a per-protocol alias naming a protocol we do not speak, an empty
+    # entry, or a target nothing resolves fails startup. The check runs whether
+    # the config came from a file or was injected, so a test cannot build a
+    # state the real loader would have refused.
+    protocol_aliases = validate_protocol_aliases(
+        config,
+        resolvable=_resolvable_names(registry, policies, combos),
+        config_path=os.environ.get("SABIROUTE_CONFIG_PATH", "config.yaml"),
+    )
+
     return GatewayState(
         config=config,
         registry=registry,
@@ -374,6 +452,7 @@ def build_gateway_state(
         router=router,
         health=health,
         webhooks=webhooks,
+        protocol_aliases=protocol_aliases,
         metrics=metrics,
         latency=latency,
         errors=errors,
