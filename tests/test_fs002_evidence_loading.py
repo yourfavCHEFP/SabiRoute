@@ -85,7 +85,11 @@ def test_failed_decision_write_increments_the_counter() -> None:
     metrics.record_decision_record_write_failure()
     metrics.record_decision_record_write_failure()
 
-    assert metrics.decision_record_write_failures == 2
+    # Asserted through the operator-visible projection, not the attribute:
+    # the point of the metric is that /admin/metrics reports it.
+    snapshot = metrics.snapshot()
+    assert snapshot["decision_record_write_failures"] == 2
+    assert snapshot["requests_total"] == 0
 
 
 def test_persist_helper_reports_success_when_the_store_is_absent() -> None:

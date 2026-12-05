@@ -40,5 +40,8 @@ class Metrics:
             "requests_successful": self.requests_successful,
             "requests_failed": self.requests_failed,
             "requests_rate_limited": self.requests_rate_limited,
+            # FS-002: a counter no surface reports is the same silent gap the
+            # fail-soft writer was rejected for. /admin/metrics serves this.
+            "decision_record_write_failures": self.decision_record_write_failures,
             "requests_by_model": dict(self._by_model),
         }
