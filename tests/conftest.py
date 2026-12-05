@@ -1,13 +1,52 @@
 from __future__ import annotations
 
+import os
+import sys
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from threading import RLock
 from typing import Any
 
 import pytest
+
+#: The tree these tests live in. ``pyproject.toml`` sets ``pythonpath = ["src"]``,
+#: which pytest applies to *its own* process only; a plain ``subprocess`` gets an
+#: interpreter whose editable install may point at a different checkout.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SRC_ROOT = REPO_ROOT / "src"
+
+
+def child_env(
+    base: Mapping[str, str] | None = None, **overrides: str
+) -> dict[str, str]:
+    """Environment for a Python subprocess that must import *this* tree.
+
+    Without this, a test that boots ``sys.executable -m uvicorn ...`` in a git
+    worktree runs the code in whichever checkout the venv's editable install
+    points at — usually the main checkout — so its result says nothing about the
+    tree under test. Pinning ``PYTHONPATH`` to this tree's ``src`` makes the
+    child agree with the parent process, for whoever runs the suite, without
+    anyone exporting ``PYTHONPATH`` in their shell.
+    """
+
+    env = dict(os.environ if base is None else base)
+    env.pop("PYTEST_CURRENT_TEST", None)
+    existing = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(SRC_ROOT)] + ([existing] if existing else [])
+    )
+    env.update({key: str(value) for key, value in overrides.items()})
+    return env
+
+
+@pytest.fixture
+def child_environment() -> dict[str, str]:
+    """Fixture form, for tests that would rather inject than import."""
+
+    return child_env()
 
 from sabiroute.config.models import SabiRouteConfig
 from sabiroute.config.validation import validate_config
