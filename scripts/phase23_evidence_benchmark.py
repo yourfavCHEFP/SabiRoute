@@ -18,9 +18,19 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sys
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+# Self-contained import path: the script is run raw (``python scripts/x.py``),
+# so it must not depend on PYTHONPATH being exported by whoever runs it. A
+# benchmark that only works with an env var set is a script defect.
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_SRC = _REPO_ROOT / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
 
 from sabiroute.capabilities import Capability, DeploymentCapabilities, RequestType
 from sabiroute.evidence import CapabilityEvidence, EvidenceRecord
