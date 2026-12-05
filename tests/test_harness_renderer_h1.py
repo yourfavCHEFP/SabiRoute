@@ -15,6 +15,8 @@ import dataclasses
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -35,6 +37,22 @@ from sabiroute.harness.loader import SPEC_EXAMPLES_DIR, load_manifest
 from sabiroute.harness.render import atomic_write
 
 EXAMPLES = ("claude-code", "codex", "opencode")
+
+
+# This tree, not whatever editable install the venv points at. The launcher
+# helper of the same shape lives on the unmerged fix/worktree-subprocess-import
+# branch, so the test derives it from its own location.
+SRC_ROOT = Path(__file__).resolve().parents[1] / "src"
+
+
+def _child_env() -> dict[str, str]:
+    env = dict(os.environ)
+    env.pop("PYTEST_CURRENT_TEST", None)
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = (
+        f"{SRC_ROOT}{os.pathsep}{existing}" if existing else str(SRC_ROOT)
+    )
+    return env
 
 
 def _sha(data: bytes) -> str:
@@ -439,54 +457,128 @@ class TestSeatEnvironment:
 # ---------------------------------------------------------------------------
 
 
-class _SlowSeam(Journal):
-    """A journal that holds its read-max-append section open long enough to race.
 
-    The sleep sits between deriving the sequence number and appending it, which
-    is exactly the window the lock exists to close.
-    """
+_DRIVER = """
+import json, sys, time
+from pathlib import Path
+from sabiroute.harness import Journal, SeatContext, render_manifest
+from sabiroute.harness.model import HarnessManifest
 
-    def _seam(self) -> None:
-        time.sleep(0.4)
+def main() -> int:
+    args = json.loads(sys.argv[1])
+    hold = float(args.pop("hold"))
+    seat = args.pop("seat")
+    gate = Path(args.pop("gate"))
+    ready = Path(args.pop("ready"))
+    home = Path(args["home"])
+    journal_path = Path(args["journal"])
+    files = args["files"]
+
+    class SlowSeam(Journal):
+        # Hold the read-max-append section open: this is the window the lock
+        # exists to close, and two writers parked here are a real collision.
+        def _seam(self) -> None:
+            time.sleep(hold)
+
+    ready.touch()
+    deadline = time.time() + 60
+    while not gate.exists() and time.time() < deadline:
+        time.sleep(0.02)
+    if not gate.exists():
+        return 2
+
+    document = json.loads(Path(args["manifest"]).read_text())
+    document["connect"]["files"] = files
+    context = SeatContext(
+        id=seat,
+        name=seat,
+        home=home,
+        cwd=home / "project",
+        model="sabiroute-coding",
+        gateway_base_url="http://127.0.0.1:4000",
+        gateway_openai_base_url="http://127.0.0.1:4000/v1",
+        seat_key=None,
+    )
+    render_manifest(
+        HarnessManifest.from_mapping(document),
+        context,
+        SlowSeam(journal_path),
+    )
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
+"""
 
 
-def _fork_writer(home: Path, journal_path: Path, files: list[dict], seat: str) -> int:
-    """Run one render in a forked child so the appends really are concurrent."""
+def _run_two_writers(
+    sandbox: Path,
+    home: Path,
+    journal_path: Path,
+    group_a: list[dict],
+    group_b: list[dict],
+    *,
+    hold: float = 1.0,
+) -> None:
+    """Render two groups into one home from two concurrent child processes."""
 
-    pid = os.fork()
-    if pid:
-        return pid
-    status = 0
-    try:
-        journal = _SlowSeam(journal_path)
-        manifest = _manifest_with(files, manifest_id=f"crafted-{seat}")
-        context = dataclasses.replace(_context(home), id=seat)
-        render_manifest(manifest, context, journal)
-    except BaseException:  # pragma: no cover - reported through the exit status
-        status = 1
-    finally:
-        os._exit(status)
+    driver = sandbox / "driver.py"
+    driver.write_text(_DRIVER)
+    gate = sandbox / "go"
+    base = yaml.safe_load((SPEC_EXAMPLES_DIR / "opencode.harness.yaml").read_text())
+    manifest_path = sandbox / "manifest.json"
+    manifest_path.write_text(json.dumps(base))
+
+    running: list[tuple[str, subprocess.Popen[bytes]]] = []
+    for seat, files in (("seat-1", group_a), ("seat-2", group_b)):
+        argv = [
+            sys.executable,
+            str(driver),
+            json.dumps(
+                {
+                    "hold": hold,
+                    "seat": seat,
+                    "gate": str(gate),
+                    "ready": str(sandbox / f"ready-{seat}"),
+                    "home": str(home),
+                    "journal": str(journal_path),
+                    "files": files,
+                    "manifest": str(manifest_path),
+                }
+            ),
+        ]
+        running.append(
+            (seat, subprocess.Popen(argv, cwd=str(SRC_ROOT), env=_child_env()))
+        )
+
+    # Both children wait on `gate`, so the race is between the renders rather
+    # than between interpreter startup times.
+    for seat, process in running:
+        deadline = time.time() + 60
+        while not (sandbox / f"ready-{seat}").exists() and time.time() < deadline:
+            time.sleep(0.02)
+        assert (sandbox / f"ready-{seat}").exists(), f"{seat} never started"
+    gate.touch()
+
+    for seat, process in running:
+        out, err = process.communicate(timeout=120)
+        assert process.returncode == 0, f"{seat} failed: {err.decode()[-800:]}"
 
 
 class TestConcurrentWrites:
     def test_two_renders_get_distinct_sequence_numbers(self, tmp_path: Path) -> None:
-        """Locked read-max-append: two writers, two numbers, two files undone."""
+        """Locked read-max-append: two writers, two numbers, two files undone.
+
+        The writers are real subprocesses, not threads and not a fork of the
+        test process: a fork of a threaded pytest run warns about child
+        deadlocks, and the thing under test is the lock, not the process model.
+        """
 
         home = _home(tmp_path)
         journal_path = tmp_path / "journal" / "journal.jsonl"
         group_a = [{"path": "a.conf", "template": "a\n"}]
         group_b = [{"path": "b.conf", "template": "b\n"}]
-
-        import sys
-
-        sys.stdout.flush()
-        pids = [
-            _fork_writer(home, journal_path, group_a, "seat-1"),
-            _fork_writer(home, journal_path, group_b, "seat-2"),
-        ]
-        for pid in pids:
-            _, status = os.waitpid(pid, 0)
-            assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+        _run_two_writers(tmp_path, home, journal_path, group_a, group_b)
 
         journal = Journal(journal_path)
         writes = journal.pending()
