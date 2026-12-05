@@ -237,6 +237,22 @@ def build_gateway_state(
     # construction paths carry it; the registry-backed validation below only
     # exists where a real registry is built.
     _adopted = getattr(config, "policy", None)
+    if _adopted is not None:
+        # Unconditional on every construction path: an injected config must not
+        # carry an unknown policy name into a running router.
+        from .policy import CODE_UNKNOWN_POLICY, PolicyError, shipped_policy_names
+
+        _known = shipped_policy_names(Path(DEFAULT_ROUTES_PATH))
+        _named = {route.policy for route in _adopted.document.routes}
+        _unknown = sorted(_named - _known)
+        if _unknown:
+            raise PolicyError(
+                CODE_UNKNOWN_POLICY,
+                "routes name policies that do not exist: "
+                + ", ".join(_unknown)
+                + "; known: "
+                + ", ".join(sorted(_known)),
+            )
     policy_names: dict[str, str] = (
         {route.alias: route.policy for route in _adopted.document.routes}
         if _adopted is not None
