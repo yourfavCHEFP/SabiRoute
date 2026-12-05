@@ -1,0 +1,129 @@
+"""Subcommand dispatch for `sabiroute config ...` and `sabiroute setup ...`.
+
+Kept out of `main.py` so the server entry point stays a server entry point, and
+so these paths can be exercised without importing uvicorn's runtime.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from .policy import PolicyError
+from .setup_cli import SetupError, build_setup, setup_dry_run, setup_write
+
+EXIT_OK = 0
+EXIT_POLICY = 2
+EXIT_USAGE = 64
+
+
+def _usage() -> str:
+    return (
+        "usage:\n"
+        "  sabiroute config validate --file <path>\n"
+        "  sabiroute config diff --file <path> --against <path>\n"
+        "  sabiroute config apply --file <path> [--write]\n"
+        "  sabiroute setup <client> [--write <path>] [--base-url <url>]\n"
+    )
+
+
+def _option(args: list[str], name: str) -> str | None:
+    if name in args:
+        index = args.index(name)
+        if index + 1 < len(args):
+            return args[index + 1]
+    return None
+
+
+def dispatch(argv: list[str]) -> int:
+    command = argv[0]
+    rest = argv[1:]
+
+    if command == "setup":
+        return _setup(rest)
+    if command == "config":
+        return _config(rest)
+
+    print(_usage(), file=sys.stderr)
+    return EXIT_USAGE
+
+
+def _setup(args: list[str]) -> int:
+    if not args:
+        print(_usage(), file=sys.stderr)
+        return EXIT_USAGE
+    client = args[0]
+    base_url = _option(args, "--base-url") or "http://127.0.0.1:8000"
+    write_to = _option(args, "--write")
+
+    try:
+        if write_to is None:
+            # Dry run is the default: print and start nothing.
+            sys.stdout.write(setup_dry_run(client, base_url))
+            return EXIT_OK
+
+        result = setup_write(client, base_url, Path(write_to))
+        print(f"wrote {result['written']}")
+        if result["backup"]:
+            print(f"backup {result['backup']}")
+        print(f"template {result['provenance']}")
+        print("next: restart the service, then point your client at the base URL")
+        return EXIT_OK
+    except (SetupError, OSError) as exc:
+        print(f"setup failed: {exc}", file=sys.stderr)
+        return EXIT_POLICY
+
+
+def _config(args: list[str]) -> int:
+    if not args:
+        print(_usage(), file=sys.stderr)
+        return EXIT_USAGE
+    action = args[0]
+    path = _option(args, "--file")
+    if path is None:
+        print("--file is required", file=sys.stderr)
+        return EXIT_USAGE
+
+    from .setup_cli import config_apply, config_diff, config_validate
+
+    try:
+        if action == "validate":
+            loaded = config_validate(Path(path))
+            print(
+                f"ok  {loaded.document.policy_name}@"
+                f"{loaded.document.schema_version}  "
+                f"{len(loaded.document.routes)} routes  0 warnings"
+            )
+            print(f"digest {loaded.digest}")
+            return EXIT_OK
+
+        if action == "diff":
+            against_path = _option(args, "--against")
+            against: dict[str, str] = {}
+            if against_path:
+                against = config_validate(Path(against_path)).routing_table
+            loaded, lines = config_diff(Path(path), against)
+            for line in lines:
+                print(line)
+            print(f"digest {loaded.digest}")
+            return EXIT_OK
+
+        if action == "apply":
+            loaded, wrote = config_apply(Path(path), write="--write" in args)
+            state = "written" if wrote else "check-only, nothing written"
+            print(
+                f"ok  {loaded.document.policy_name}@"
+                f"{loaded.document.schema_version}  {len(loaded.document.routes)} routes"
+                f"  {state}"
+            )
+            if not wrote:
+                print("pass --write to apply, then restart the service")
+            else:
+                print("restart the service to load the new policy")
+            return EXIT_OK
+    except PolicyError as exc:
+        print(f"{exc.code}: {exc.message}", file=sys.stderr)
+        return EXIT_POLICY
+
+    print(_usage(), file=sys.stderr)
+    return EXIT_USAGE

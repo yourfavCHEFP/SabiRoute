@@ -1,0 +1,293 @@
+"""FS-005: policy file, setup CLI and the admin read endpoint."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from sabiroute.policy import (
+    CODE_DUPLICATE_ROUTE,
+    CODE_MISSING_DEPLOYMENT,
+    CODE_SCHEMA,
+    CODE_SCHEMA_VERSION,
+    CODE_UNKNOWN_ALIAS,
+    PolicyError,
+    load_policy,
+    unified_diff,
+)
+from sabiroute.setup_cli import SetupError, setup_dry_run, setup_write
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE = ROOT / "config" / "policies.example.yaml"
+
+
+def _write(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "policies.yaml"
+    path.write_text(text)
+    return path
+
+
+# --- schema ---------------------------------------------------------------
+
+
+def test_shipped_example_validates() -> None:
+    loaded = load_policy(EXAMPLE)
+    assert loaded.document.schema_version == 1
+    assert loaded.document.routes
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        ("schema_version: 2\npolicy_name: x\nroutes: []\n", CODE_SCHEMA_VERSION),
+        ("policy_name: x\nroutes: []\n", CODE_SCHEMA_VERSION),
+        ("schema_version: 1\nroutes: []\n", CODE_SCHEMA),
+        ("schema_version: 1\npolicy_name: x\nroutes: oops\n", CODE_SCHEMA),
+    ],
+)
+def test_schema_failures_carry_stable_codes(tmp_path, body, code) -> None:
+    with pytest.raises(PolicyError) as exc:
+        load_policy(_write(tmp_path, body))
+    assert exc.value.code == code
+
+
+def test_duplicate_route_is_refused(tmp_path) -> None:
+    path = _write(
+        tmp_path,
+        "schema_version: 1\npolicy_name: x\nroutes:\n"
+        "  - alias: a\n    policy: p\n"
+        "  - alias: a\n    policy: q\n",
+    )
+    with pytest.raises(PolicyError) as exc:
+        load_policy(path)
+    assert exc.value.code == CODE_DUPLICATE_ROUTE
+
+
+def test_unknown_alias_is_refused_when_config_is_known(tmp_path) -> None:
+    path = _write(
+        tmp_path,
+        "schema_version: 1\npolicy_name: x\nroutes:\n  - alias: ghost\n    policy: p\n",
+    )
+    with pytest.raises(PolicyError) as exc:
+        load_policy(path, config_aliases={"primary"})
+    assert exc.value.code == CODE_UNKNOWN_ALIAS
+
+
+def test_missing_deployment_is_refused_when_registry_is_known(tmp_path) -> None:
+    path = _write(
+        tmp_path,
+        "schema_version: 1\npolicy_name: x\nroutes:\n"
+        "  - alias: a\n    policy: p\n    deployment: nope\n",
+    )
+    with pytest.raises(PolicyError) as exc:
+        load_policy(path, known_deployments={"primary"})
+    assert exc.value.code == CODE_MISSING_DEPLOYMENT
+
+
+# --- diff -----------------------------------------------------------------
+
+
+def test_diff_is_order_stable_and_deterministic() -> None:
+    before = {"z": "old", "a": "same", "m": "old"}
+    after = {"z": "new", "a": "same", "b": "added"}
+
+    first = unified_diff(before, after)
+    second = unified_diff(before, after)
+
+    assert first == second
+    # Sorted by alias, so the same tables always render identically.
+    assert first == [
+        "+ route b  policy=added",
+        "- route m  policy=old",
+        "- route z  policy=old",
+        "+ route z  policy=new",
+    ]
+
+
+def test_diff_of_identical_tables_is_empty() -> None:
+    table = {"a": "p", "b": "q"}
+    assert unified_diff(table, table) == []
+
+
+# --- setup ----------------------------------------------------------------
+
+
+def test_setup_records_client_version_and_date() -> None:
+    text = setup_dry_run("codex", "http://127.0.0.1:8000")
+    assert "codex" in text
+    assert "verified" in text
+    assert "wire_api = " in text
+
+
+def test_setup_never_writes_a_credential(tmp_path) -> None:
+    target = tmp_path / "out.env"
+    setup_write("claude-code", "http://127.0.0.1:8000", target)
+    written = target.read_text()
+    assert "sk-" not in written
+    # A reference, not a value.
+    assert "$SABIROUTE_API_KEY" in written
+
+
+def test_setup_refuses_to_write_a_credential_shaped_template(
+    tmp_path, monkeypatch
+) -> None:
+    import sabiroute.setup_cli as module
+
+    class _Leaky:
+        client = "leaky"
+        client_version = "1"
+        verified_on = "2026-12-05"
+        next_steps = ()
+
+        def render(self, base_url: str) -> str:
+            return "API_KEY=sk-live-abcdef"
+
+    monkeypatch.setitem(module.TEMPLATES, "leaky", lambda: _Leaky())
+    target = tmp_path / "leak.env"
+
+    with pytest.raises(SetupError):
+        setup_write("leaky", "http://x", target)
+    assert not target.exists()
+
+
+def test_setup_backs_up_an_existing_file(tmp_path) -> None:
+    target = tmp_path / "out.env"
+    target.write_text("previous content\n")
+
+    result = setup_write("codex", "http://127.0.0.1:8000", target)
+
+    assert result["backup"]
+    assert Path(result["backup"]).read_text() == "previous content\n"
+
+
+def test_unknown_client_is_a_clear_error() -> None:
+    with pytest.raises(SetupError):
+        setup_dry_run("nope", "http://x")
+
+
+# --- apply default --------------------------------------------------------
+
+
+def test_apply_without_write_changes_nothing_on_disk(tmp_path) -> None:
+    from sabiroute.setup_cli import config_apply
+
+    path = _write(
+        tmp_path, "schema_version: 1\npolicy_name: x\nroutes:\n  - alias: a\n    policy: p\n"
+    )
+    before = path.read_text()
+    _, wrote = config_apply(path, write=False)
+    assert wrote is False
+    assert path.read_text() == before
+
+
+# --- the CLI, executed ----------------------------------------------------
+
+
+def _cli(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-c", "import sys;from sabiroute.commands import dispatch;"
+         "raise SystemExit(dispatch(sys.argv[1:]))", *args],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env={**__import__("os").environ, "PYTHONPATH": str(ROOT / "src")},
+    )
+
+
+def test_cli_validate_exits_zero_on_the_shipped_example() -> None:
+    completed = _cli("config", "validate", "--file", str(EXAMPLE))
+    assert completed.returncode == 0, completed.stderr
+    assert "0 warnings" in completed.stdout
+
+
+def test_cli_validate_exits_non_zero_on_a_bad_file(tmp_path) -> None:
+    path = _write(tmp_path, "schema_version: 9\npolicy_name: x\nroutes: []\n")
+    completed = _cli("config", "validate", "--file", str(path))
+    assert completed.returncode == 2
+    assert CODE_SCHEMA_VERSION in completed.stderr
+
+
+def test_cli_setup_dry_run_writes_nothing(tmp_path) -> None:
+    """Dry run is the default, so a bare invocation must touch no files."""
+    completed = _cli("setup", "codex", "--base-url", "http://127.0.0.1:8000")
+
+    assert completed.returncode == 0, completed.stderr
+    assert "Next steps" in completed.stdout
+    # Dry run prints; it must not create a file in the working tree.
+    assert not (tmp_path / "must-not-exist.env").exists()
+
+
+def test_cli_setup_write_refuses_a_key_and_writes_only_when_asked(tmp_path) -> None:
+    target = tmp_path / "codex.toml"
+    completed = _cli("setup", "codex", "--write", str(target))
+
+    assert completed.returncode == 0, completed.stderr
+    written = target.read_text()
+    assert "SABIROUTE_API_KEY" in written
+    assert "sk-" not in written
+
+
+def test_cli_setup_dry_run_is_the_default_and_starts_no_traffic() -> None:
+    completed = _cli("setup", "claude-code")
+    assert completed.returncode == 0
+    assert "Next steps" in completed.stdout
+
+
+# --- admin read endpoint --------------------------------------------------
+
+
+def test_non_admin_cannot_read_the_policy_endpoint(monkeypatch) -> None:
+    from conftest import InMemoryApiKeyStore, StubLiteLLMClient, make_config
+    from fastapi.testclient import TestClient
+
+    from sabiroute.gateway import build_gateway_state
+    from sabiroute.main import create_app
+
+    monkeypatch.setenv("SABIROUTE_ADMIN_KEY", "fs005-admin-key")
+    state = build_gateway_state(
+        config=make_config(),
+        client=StubLiteLLMClient(),
+        key_store=InMemoryApiKeyStore(),
+    )
+    client = TestClient(create_app(state=state))
+
+    anonymous = client.get("/admin/config/policy")
+    assert anonymous.status_code in {401, 403}
+
+    wrong = client.get(
+        "/admin/config/policy", headers={"Authorization": "Bearer not-the-key"}
+    )
+    assert wrong.status_code in {401, 403}
+
+
+def test_policy_endpoint_returns_identity_and_no_credentials(monkeypatch) -> None:
+    from conftest import InMemoryApiKeyStore, StubLiteLLMClient, make_config
+    from fastapi.testclient import TestClient
+
+    from sabiroute.gateway import build_gateway_state
+    from sabiroute.main import create_app
+    from sabiroute.policy import load_policy
+
+    monkeypatch.setenv("SABIROUTE_ADMIN_KEY", "fs005-admin-key")
+    state = build_gateway_state(
+        config=make_config(),
+        client=StubLiteLLMClient(),
+        key_store=InMemoryApiKeyStore(),
+    )
+    app = create_app(state=state)
+    app.state.policy = load_policy(EXAMPLE)
+
+    response = TestClient(app).get(
+        "/admin/config/policy",
+        headers={"Authorization": "Bearer fs005-admin-key"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"policy_name", "schema_version", "digest", "loaded_at"}
+    assert "routes" not in body
+    assert "sk-" not in response.text

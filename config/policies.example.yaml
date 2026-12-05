@@ -1,0 +1,14 @@
+# FS-005 policy file.
+#
+# Precedence: this file is merged OVER config.yaml. A conflict between a route
+# here and a route in config.yaml is an ERROR in v1, not a silent override
+# (spec Q1's safe default). Credential references only: never a key value.
+schema_version: 1
+policy_name: example
+routes:
+  - alias: primary
+    policy: balanced
+  - alias: fast
+    policy: cost-first
+defaults:
+  fallback: true
