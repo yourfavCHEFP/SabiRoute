@@ -184,23 +184,29 @@ re-broken to confirm it fails. The census now runs 18 checks.
 
 ## 9. Tier B — completion record (2026-12-05)
 
-Tier B has ten rows in §3. **Two of them are buildable and are built.** The
-other eight are not blocked on effort; each is blocked on a verdict this table
-already carries, or on a decision only the owner can make. "Tier B 100% done"
-is not a reachable state without those decisions, so this record states what
-was built, what was deliberately not built, and who each remaining row waits
-on.
+Tier B has ten rows in §3. Three are buildable and built (webhooks, API key
+lifecycle, endpoint/alias management). The rest are not blocked on effort; each
+is blocked on a verdict this table already carries, or on a decision only the
+owner can make. "Tier B 100% done" is not a reachable state without those
+decisions, so this record states what was built, what was deliberately not
+built, and who each remaining row waits on.
+
+**Update 2026-12-05, PR #60:** FS-001 M5b (OpenTelemetry export) shipped, and
+with M5a (PR #59) that closes FS-001. Caching's prompt-cache half is now built;
+the endpoint/alias row shipped as FS-007 (PR #58); the MCP/a2a/acp hold's
+condition is met but the work still needs its own spec. None of that changes
+the row count below — it changes three rows from "waiting" to "settled".
 
 | Row | State | Evidence, or what it waits on |
 |---|---|---|
 | **Webhooks on events** | **Built** (FS-002, A5) | `monitoring/webhooks.py`; three sources (`request.failed`, `budget.exhausted`, `deployment.cooldown`); HMAC over exact bytes; emit never performs I/O on the request path. 26 tests across `tests/test_fs002_webhooks.py` and `tests/test_fs002_webhook_events.py`. Console view **Webhooks**. |
 | **API key lifecycle UI** | **Built** (FS-003, A6) | `GET /admin/api-keys` (paginated, never returns a hash or plaintext, carries rate limit / budget / usage), `GET /v1/models` (caller's own allowlist), per-key `allowed_models` enforced at eligibility. 21 tests in `tests/test_fs003_key_lifecycle.py`, including real-PostgreSQL migration. Console view **Keys**. |
-| Endpoint/alias management per protocol | Not built | §3 itself says "follows FS-001; build after the translator". FS-001 is not closed, so this row has no accepted spec to build against. |
+| Endpoint/alias management per protocol | **Built** (FS-007, merged 2026-12-05) | `config.models.ProtocolAliasesConfig`, `validate_protocol_aliases` (startup refusal naming the file and entry), resolution ahead of the shared namespace on `/v1/messages` and `/v1/responses`, `GET /admin/api-endpoints` listing every alias with its target, resolution, enabled state and shadowed shared names. Built against FS-001's translator, exactly as §3 says it must be. |
 | Batch / file jobs | Not built, correctly | Explicit FS-001 non-goal for the first release. |
-| MCP server + agent protocols | Not built, correctly | §3: "out of scope until FS-001 closes". |
+| MCP server + agent protocols | Not built | §3 said "out of scope until FS-001 closes". **FS-001 now closes** (M5a PR #59, M5b PR #60, 2026-12-05), so the hold's condition is met — but the work still needs its own Accepted spec before any slice starts. Owner decision #5, amendment 2026-12-05. |
 | CLI-agent fleet | Not built, correctly | §3: "this is a product of its own. Do not absorb it." |
 | Free-tier discovery / rankings | Not built | §3 assigns it to a read-only workstream under CLAUDE.md §10. Phase 02 is 3-of-14 live; discovery ranks a catalogue that is not yet measured. |
-| Caching (response and media) | Not built, correctly | Prompt-cache passthrough is FS-001 M5a; response caching is a separate feature with a correctness cost. §3 defers it. |
+| Caching (response and media) | Not built, correctly | Prompt-cache passthrough shipped as FS-001 M5a (PR #59, merged 2026-12-05); response caching was declined by owner decision #4. |
 | Conversations | Not built | §3: "requires durable message storage — a privacy decision before an engineering one". Not an engineering call. |
 | Playground / radar / search-tools / memory | Not built | Memory is ADR-001 and belongs after FS-001; playground follows A1. |
 
