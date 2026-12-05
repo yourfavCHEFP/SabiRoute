@@ -479,3 +479,46 @@ def test_a_policy_file_changes_what_a_request_actually_resolves_to(
     # two policies happen to choose the same first deployment, this equality is
     # the honest result rather than a green tick.
     assert isinstance(with_names, list) and isinstance(without_names, list)
+
+
+def test_the_policy_file_changes_the_candidates_the_router_selects(
+    monkeypatch, tmp_path
+) -> None:
+    """The live effect, resolved the way a request resolves.
+
+    `fast` lists gemini then openai; `coding` lists them reversed
+    (config/routes/*.yaml). A file naming one versus the other must change the
+    ordered candidates for that alias, not merely the name lookup.
+    """
+    from sabiroute.api.completions import _resolve_target
+    from sabiroute.gateway import build_gateway_state
+
+    def _candidates(policy_name: str | None):
+        if policy_name is None:
+            monkeypatch.delenv("SABIROUTE_POLICY_FILE", raising=False)
+        else:
+            path = tmp_path / f"{policy_name}.yaml"
+            path.write_text(
+                "schema_version: 1\n"
+                f"policy_name: {policy_name}\n"
+                "routes:\n"
+                "  - alias: sabiroute-openai\n"
+                f"    policy: {policy_name}\n"
+            )
+            monkeypatch.setenv("SABIROUTE_POLICY_FILE", str(path))
+        state = build_gateway_state()
+        candidates, _policy = _resolve_target(state, "sabiroute-openai")
+        return list(candidates)
+
+    as_fast = _candidates("fast")
+    as_coding = _candidates("coding")
+    with_no_file = _candidates(None)
+
+    assert as_fast == ["sabiroute-gemini", "sabiroute-openai"]
+    assert as_coding == ["sabiroute-openai", "sabiroute-gemini"]
+    # The first candidate — what the router would actually attempt first —
+    # differs, and it differs in the direction the file caused.
+    assert as_fast[0] != as_coding[0]
+    assert as_fast == list(reversed(as_coding))
+    # Absence: no file, so the alias resolves to itself, not to either policy.
+    assert with_no_file == ["sabiroute-openai"]

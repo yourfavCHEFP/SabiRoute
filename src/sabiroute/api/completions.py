@@ -172,7 +172,11 @@ def _resolve_target(state: GatewayState, model: str) -> tuple[list[str], Routing
     """
 
     alias = model.strip()
-    if state.registry.has_deployment(alias):
+    # FS-005: a policy file naming this alias outranks the alias itself.
+    # Without this, the short-circuit below returns before the file's choice
+    # is ever consulted, so the file changed nothing observable.
+    chosen_by_file = alias in getattr(state, "policy_names", {})
+    if state.registry.has_deployment(alias) and not chosen_by_file:
         return (
             [alias],
             RoutingPolicy(name="alias", max_attempts=2, strategy="priority"),
