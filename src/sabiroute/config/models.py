@@ -201,6 +201,37 @@ class ProtocolAliasesConfig(BaseModel):
     model_config = ConfigDict(extra="allow", frozen=True)
 
 
+class HarnessPlaneSettings(BaseModel):
+    """FS-007 H0: the harness plane. Off by default, and inert while off.
+
+    H0 ships the manifest model, validator, registry loader and JSON Schema
+    only; nothing in the request path reads this block. ``enabled`` is the
+    single switch later milestones must consult before a seat can be created
+    or launched, and while it is false the gateway behaves exactly as it did
+    before this section existed.
+
+    ``registry_paths`` are extra manifest sources on top of the built-in
+    registry: each entry is one ``*.harness.yaml`` file or a directory of
+    them. The default empty list means "built-in only".
+    """
+
+    enabled: bool = False
+    registry_paths: list[str] = Field(default_factory=list)
+    # ADR-002 D-12 / Q1: ephemeral seat keys, 12 hours by default. Recorded
+    # here as data in H0; issuing and expiring a key is H2 work.
+    seat_key_ttl_seconds: int = Field(default=43200, gt=0)
+    max_seats_per_project: int = Field(default=8, ge=1)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    @field_validator("registry_paths")
+    @classmethod
+    def _validate_registry_paths(cls, value: list[str]) -> list[str]:
+        for entry in value:
+            if not isinstance(entry, str) or not entry.strip():
+                raise ValueError("registry_paths entries must be non-empty strings")
+        return value
+
+
 class SabiRouteConfig(BaseModel):
     """The full configuration shape used by SabiRoute."""
 
@@ -219,6 +250,9 @@ class SabiRouteConfig(BaseModel):
     #: FS-003: optional account-wide currency default. Null means unknown; no
     #: code path may substitute USD for it.
     currency: str | None = None
+    # FS-007 H0: manifests only. No route, key or seat code reads this yet;
+    # see the harness package docstring for the H0 claim boundary.
+    harness_plane: HarnessPlaneSettings = Field(default_factory=HarnessPlaneSettings)
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @classmethod
