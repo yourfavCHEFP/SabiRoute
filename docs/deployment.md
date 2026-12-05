@@ -165,6 +165,27 @@ The check creates a temporary API key, verifies authentication, rotation and
 revocation against PostgreSQL, then deletes its temporary rows. It prints the
 database and role names, but never the connection password or generated keys.
 
+## Per-protocol aliases (FS-007)
+
+`config/config.yaml` may carry a `protocol_aliases` section that gives a name a
+different meaning on one protocol without touching the shared namespace:
+
+```yaml
+protocol_aliases:
+  messages:
+    sonnet: sabiroute-kimi
+  responses:
+    sonnet: sabiroute-openai
+```
+
+Setting it, including every rejection rule, is documented in
+[routing.md](routing.md#per-protocol-aliases-fs-007). Two deployment facts
+matter here: an alias target that nothing resolves fails startup rather than
+returning a 404 at request time, and `GET /admin/api-endpoints` reports the
+effective set — including aliases for a protocol whose flag is off, marked
+inert. The section is optional; a deployment that never writes it resolves
+exactly as it did before FS-007.
+
 ## Proposed DigitalOcean topology (not provisioned)
 
 - 1× API VPS (2 vCPU / 4 GiB target): SabiRoute container + LiteLLM + VPS

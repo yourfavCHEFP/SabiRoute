@@ -53,6 +53,17 @@ Approved by: SabiRoute owner  Date: 2026-12-04  Conditions: none
 
 *Recording note 2026-12-04: entered by the agent on the owner's explicit instruction ("Accept both"); the acceptance is the owner's.*
 
+## FS-007 (per-protocol endpoint and alias management)
+Status: **Accepted (2026-12-05, owner).**
+- [x] Open questions 1–4 answered or defaults accepted (`/v1/models` stays the shared namespace; targets accept deployment, combo or policy; a disabled protocol's aliases are inert and listed; shadowing is the feature, not an error).
+- [x] I accept that this document adds an `A7` row to `SCOPE_v1.md`'s additions table.
+- [x] I accept that the console stays read-only and endpoint writes stay in config.
+- [x] I accept that per-protocol aliases shadow the shared namespace on their own protocol only.
+
+Approved by: SabiRoute owner  Date: 2026-12-05  Conditions: none
+
+*Recording note 2026-12-05: entered by the agent on the owner's explicit instruction ("yes, build it and push to PR #58"); the acceptance is the owner's.*
+
 ## FS-003 (API-key lifecycle: list and allowlist)
 Status: **Accepted (2026-12-04, owner).**
 - [x] Open questions 1–4 answered or defaults accepted (`None` = all models; virtual models and combos only; 403 `model_not_allowed`; `/v1/models` ships here, not in FS-001 M0).
