@@ -18,6 +18,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import platform
+import statistics
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -181,10 +184,15 @@ def run() -> dict[str, object]:
     # claim is what happens to *this* pair given *this* evidence state.
     by_state: dict[str, dict[str, int]] = {}
     denied_reasons: dict[str, int] = {}
+    #: One sample per decision. Percentiles are computed over these, never over
+    #: the whole run divided by the count -- ``scripts/benchmark.py:451`` warns
+    #: that a single timed sample reported twice is not a percentile.
+    latency_samples_ms: list[float] = []
     started = time.perf_counter()
     for _ in range(REQUESTS):
         for row in rows:
             bucket = by_state.setdefault(row.state, {"allowed": 0, "denied": 0})
+            _sample_started = time.perf_counter()
             try:
                 router.choose_deployment(
                     [row.deployment],
@@ -195,6 +203,7 @@ def run() -> dict[str, object]:
                 bucket["allowed"] += 1
             except NoCapableDeploymentError:
                 bucket["denied"] += 1
+            latency_samples_ms.append((time.perf_counter() - _sample_started) * 1000)
     elapsed_ms = (time.perf_counter() - started) * 1000
 
     # Reason codes are read from the resolution directly, so a denial is
@@ -206,6 +215,7 @@ def run() -> dict[str, object]:
             denied_reasons[key] = denied_reasons.get(key, 0) + 1
 
     total = REQUESTS * len(rows)
+    measurement = _measurement(rows, router, latency_samples_ms, total)
     return {
         "fixture_version": FIXTURE_VERSION,
         "fixture_sha256": digest,
@@ -224,6 +234,8 @@ def run() -> dict[str, object]:
             "provider_calls": 0,
             "spend": "0",
         },
+        "measurement": measurement,
+        "publication": _publication(),
     }
 
 
@@ -232,6 +244,119 @@ def _state_counts(rows: list[FixtureRow]) -> dict[str, int]:
     for row in rows:
         counts[row.state] = counts.get(row.state, 0) + 1
     return dict(sorted(counts.items()))
+
+
+def _percentiles(samples: list[float]) -> dict[str, object]:
+    """Real sample percentiles over one sample per decision.
+
+    Mirrors ``scripts/benchmark.py``'s rule: with fewer than two samples the
+    percentiles cannot be real, so the note says so rather than presenting a
+    repeated single value as a distribution.
+    """
+    ordered = sorted(samples)
+    if len(ordered) < 2:
+        only = round(ordered[0], 4) if ordered else None
+        return {
+            "count": len(ordered),
+            "p50_ms": only,
+            "p95_ms": only,
+            "note": "single observation; percentiles cannot be computed",
+        }
+    quantiles = statistics.quantiles(ordered, n=100, method="inclusive")
+    return {
+        "count": len(ordered),
+        "p50_ms": round(quantiles[49], 4),
+        "p95_ms": round(quantiles[94], 4),
+        "note": None,
+    }
+
+
+def _measurement(
+    rows: list[FixtureRow],
+    router: Router,
+    samples: list[float],
+    total: int,
+) -> dict[str, object]:
+    """The spec's measurement bullet (FS-002 lines 120-121).
+
+    Every figure names its unit and denominator so a reader can recompute it.
+    """
+    # Completeness: a decision is *complete* when its resolution can be
+    # attributed -- either it granted eligibility, or it denied with a reason
+    # code naming why. A resolution that neither granted nor explained would be
+    # an incomplete record.
+    attributable = 0
+    for row in rows:
+        resolution = router.evidence.resolve(row.deployment, row.capability, now=NOW)
+        if resolution.grants_eligibility or resolution.reason_code:
+            attributable += 1
+    completeness = {
+        "complete": attributable,
+        "denominator_rows": len(rows),
+        "ratio": round(attributable / len(rows), 4) if rows else None,
+        "definition": (
+            "one (deployment, capability) fixture row counts complete when its "
+            "evidence resolution either grants eligibility or denies with a "
+            "reason code; denominator is the 24 fixture rows, not the 4800 "
+            "replayed decisions"
+        ),
+    }
+
+    # Bytes: the per-decision record is the JSON object one request would
+    # serialise into sabiroute_request_usage.routing_decisions. Measured from a
+    # real resolution, not estimated.
+    record_bytes = 0
+    for row in rows:
+        resolution = router.evidence.resolve(row.deployment, row.capability, now=NOW)
+        record = {
+            "deployment": row.deployment,
+            "capability": row.capability,
+            "evidence_state": row.state,
+            "eligible": resolution.grants_eligibility,
+            "reason_code": resolution.reason_code,
+        }
+        record_bytes += len(json.dumps(record, separators=(",", ":")).encode("utf-8"))
+    mean_record_bytes = record_bytes / len(rows) if rows else 0.0
+    payload = {
+        "mean_record_bytes": round(mean_record_bytes, 2),
+        "bytes_per_1000_requests": round(mean_record_bytes * 1000, 1),
+        "definition": (
+            "bytes counted = UTF-8 length of the compact JSON decision record "
+            "for one request (deployment, capability, evidence_state, eligible, "
+            "reason_code), averaged over the 24 fixture rows, then multiplied "
+            "by 1,000. Column storage overhead and index pages are NOT counted."
+        ),
+    }
+    payload["latency_ms"] = _percentiles(samples)
+    payload["latency_unit"] = f"milliseconds, one sample per decision, n={total}"
+    return {"completeness": completeness, "bytes": payload}
+
+
+def _publication() -> dict[str, object]:
+    """Machine, commit and config a reader can reproduce this run from."""
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+    except Exception:  # pragma: no cover - git absent
+        commit = "unavailable"
+    return {
+        "machine": platform.platform(),
+        "processor": platform.processor() or platform.machine(),
+        "python": platform.python_version(),
+        "commit": commit or "unavailable",
+        "config": {
+            "fixture_version": FIXTURE_VERSION,
+            "deployments": DEPLOYMENT_COUNT,
+            "capabilities": [capability.value for capability in CAPABILITIES],
+            "rounds": REQUESTS,
+            "scoring_as_of": NOW.isoformat(),
+        },
+        "reproduce": "python scripts/phase23_evidence_benchmark.py --json",
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -250,6 +375,36 @@ def main(argv: list[str] | None = None) -> int:
     print(f"by_state       {result['by_state']}")
     print(f"denied_reasons {result['denied_reasons']}")
     print(f"elapsed_ms     {result['elapsed_ms']}")
+
+    measurement = result["measurement"]
+    latency = measurement["bytes"]["latency_ms"]
+    print("")
+    print("-- measurement (FS-002 lines 120-121) --")
+    print(f"latency_n      {latency['count']}  ({measurement['bytes']['latency_unit']})")
+    print(f"latency_p50_ms {latency['p50_ms']}")
+    print(f"latency_p95_ms {latency['p95_ms']}")
+    if latency["note"]:
+        print(f"latency_note   {latency['note']}")
+    completeness = measurement["completeness"]
+    print(
+        f"completeness   {completeness['complete']}/{completeness['denominator_rows']}"
+        f" = {completeness['ratio']}"
+    )
+    print(f"  defined_as   {completeness['definition']}")
+    byte_info = measurement["bytes"]
+    print(f"mean_rec_bytes {byte_info['mean_record_bytes']}")
+    print(f"bytes_per_1k   {byte_info['bytes_per_1000_requests']}")
+    print(f"  counted      {byte_info['definition']}")
+
+    publication = result["publication"]
+    print("")
+    print("-- publication --")
+    print(f"machine        {publication['machine']}")
+    print(f"processor      {publication['processor']}")
+    print(f"python         {publication['python']}")
+    print(f"commit         {publication['commit']}")
+    print(f"config         {publication['config']}")
+    print(f"reproduce      {publication['reproduce']}")
     return 0
 
 
