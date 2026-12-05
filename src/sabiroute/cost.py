@@ -204,12 +204,17 @@ def resolve_actual_cost(
         total += (
             Decimal(prompt) * input_price + Decimal(completion) * output_price
         ) / Decimal(1_000_000)
-        currencies.add(
-            effective_currency(
-                config_default=config_currency,
-                deployment_currency=deployment_currency,
-            )
+        resolved = effective_currency(
+            config_default=config_currency,
+            deployment_currency=deployment_currency,
         )
+        # Spec line 132: a deployment priced in a unit other than the deployment
+        # default cannot be recorded as a single figure. Compare the two names
+        # directly rather than letting the deployment silently win.
+        declared = _normalise_currency(config_currency)
+        if declared is not None and resolved is not None and declared != resolved:
+            return unknown_cost(REASON_CURRENCY_MISMATCH, currency_mismatch=True)
+        currencies.add(resolved)
         versions.add(price_version)
 
     if seen == 0:

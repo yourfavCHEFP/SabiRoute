@@ -83,6 +83,10 @@ def reconcile(
         func.count().label("requests"),
         func.sum(usage.c.estimated_cost_usd).label("estimated"),
         func.sum(usage.c.actual_cost_usd).label("actual"),
+        # Non-null counts, aggregated per group. Summing these across the source
+        # groups of one currency gives requests, not source entries.
+        func.count(usage.c.estimated_cost_usd).label("with_estimate"),
+        func.count(usage.c.actual_cost_usd).label("with_actual"),
     ).group_by(usage.c.currency, usage.c.cost_source)
     if since is not None:
         statement = statement.where(usage.c.created_at >= since)
@@ -104,7 +108,7 @@ def reconcile(
         ).scalar_one()
 
     by_currency: dict[str | None, dict[str, Any]] = {}
-    for currency, cost_source, requests, estimated, actual in grouped:
+    for currency, cost_source, requests, estimated, actual, with_estimate, with_actual in grouped:
         block = by_currency.setdefault(
             currency,
             {
@@ -114,6 +118,8 @@ def reconcile(
                 "unknown_cost_requests": 0,
             },
         )
+        block["_est"] = block.get("_est", 0) + int(with_estimate or 0)
+        block["_act"] = block.get("_act", 0) + int(with_actual or 0)
         block["by_source"][cost_source or "unknown"] = {
             "requests": int(requests or 0),
             "estimated_cost_usd": str(estimated) if estimated is not None else None,
@@ -123,12 +129,24 @@ def reconcile(
             block["unknown_cost_requests"] += int(requests or 0)
 
     for block in by_currency.values():
-        block["requests_with_estimate"] = sum(
-            1 for value in block["by_source"].values() if value["estimated_cost_usd"] is not None
-        )
-        block["requests_with_actual"] = sum(
-            1 for value in block["by_source"].values() if value["actual_cost_usd"] is not None
-        )
+        # Counted per REQUEST, not per cost_source entry: a block can hold two
+        # sources while describing one request, which previously reported 2.
+        block["requests"] = sum(v["requests"] for v in block["by_source"].values())
+        block["requests_with_estimate"] = block.pop("_est", 0)
+        block["requests_with_actual"] = block.pop("_act", 0)
+        total_requests = block["requests"]
+        block["estimated_vs_actual_difference"] = {
+            "requests_with_estimate": block["requests_with_estimate"],
+            "requests_with_actual": block["requests_with_actual"],
+            "requests_with_estimate_only": total_requests
+            - block["requests_with_actual"],
+            "requests_with_actual_only": total_requests
+            - block["requests_with_estimate"],
+            "note": (
+                "estimated_config and actual_config_price are different "
+                "quantities and are never netted"
+            ),
+        }
         block["estimated_vs_actual_note"] = (
             "estimated_config and actual_config_price are different quantities "
             "and are never netted here"
@@ -149,6 +167,11 @@ def reconcile(
             "cutoff": cutoff.isoformat(),
             "count": len(reservation_rows),
             "request_ids": [row[0] for row in reservation_rows[:100]],
+            "request_ids_is_sample": len(reservation_rows) > 100,
+            "request_ids_note": (
+                "truncated to the first 100 of "
+                f"{len(reservation_rows)}; count is exact"
+            ),
             "excluded_recent_reservations": int(recent_reservations or 0),
             "definition": (
                 "a reservation row older than the threshold with no settlement; "
@@ -161,7 +184,14 @@ def reconcile(
             "rows whose currency is unknown form their own group"
         ),
     }
-    assert not FORBIDDEN_AGGREGATE_KEYS & payload.keys()
+    # Explicit, not assert: python -O strips asserts, which would silently
+    # remove the guard that keeps a cross-currency total out of the payload.
+    forbidden = FORBIDDEN_AGGREGATE_KEYS & set(payload)
+    if forbidden:
+        raise RuntimeError(
+            "reconciliation payload would expose a cross-currency total: "
+            + ", ".join(sorted(forbidden))
+        )
     return payload
 
 

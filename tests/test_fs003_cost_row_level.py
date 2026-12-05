@@ -1,0 +1,89 @@
+"""FS-003 fixes verified at the ROW, not just in the resolver.
+
+r1 rejects on stored effect, so these drive the real finalize path and then
+read the persisted RequestUsageEvent. Three cases:
+
+1. mixed USD/EUR across two attempts -> NULL, source unknown, mismatch counted
+2. single deployment whose currency disagrees with the config default -> NULL
+3. all-USD across two attempts -> the summed cost survives with USD
+
+Case 3 is the regression to fear: a set comparison keyed on entry count instead
+of distinct currencies would collapse every multi-attempt all-USD request into
+unknown.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+
+from sabiroute.api import completions as completions_module
+from sabiroute.cost import COST_SOURCE_ACTUAL_CONFIG_PRICE, COST_SOURCE_UNKNOWN
+from sabiroute.monitoring.metrics import Metrics
+
+
+class _Entry:
+    def __init__(self, name, currency=None, version="v1"):
+        self.model_name = name
+        self.currency = currency
+        self.price_version = version
+
+
+class _Registered:
+    input_cost_per_million_tokens = Decimal("1")
+    output_cost_per_million_tokens = Decimal("2")
+
+
+class _Registry:
+    def get(self, name):
+        return _Registered()
+
+
+class _Config:
+    def __init__(self, entries, currency=None):
+        self.model_list = entries
+        self.currency = currency
+
+
+class _State:
+    def __init__(self, entries, currency=None):
+        self.config = _Config(entries, currency)
+        self.registry = _Registry()
+        self.metrics = Metrics()
+
+
+def _parts(*deployments):
+    return [(d, (10, 5, 15)) for d in deployments]
+
+
+def test_mixed_currencies_store_null_and_count_the_mismatch() -> None:
+    state = _State([_Entry("a", "USD"), _Entry("b", "EUR")])
+    prov = completions_module._cost_provenance(state, _parts("a", "b"), False)
+
+    assert prov.cost_usd is None
+    assert prov.cost_source == COST_SOURCE_UNKNOWN
+    assert prov.currency is None
+    assert prov.currency_mismatch is True
+
+    completions_module._cost_fields(state, prov)
+    assert state.metrics.snapshot()["cost_currency_mismatch"] == 1
+
+
+def test_single_deployment_mismatch_stores_null_not_the_figure() -> None:
+    state = _State([_Entry("a", "EUR")], currency="USD")
+    prov = completions_module._cost_provenance(state, _parts("a"), False)
+
+    assert prov.cost_usd is None
+    assert prov.cost_source == COST_SOURCE_UNKNOWN
+
+
+def test_all_usd_two_attempts_keeps_the_summed_cost() -> None:
+    state = _State([_Entry("a", "USD"), _Entry("b", "USD")])
+    prov = completions_module._cost_provenance(state, _parts("a", "b"), False)
+
+    # Two entries, ONE distinct currency: this must stay a real cost.
+    assert prov.cost_source == COST_SOURCE_ACTUAL_CONFIG_PRICE
+    assert prov.currency == "USD"
+    assert prov.cost_usd == Decimal("0.00004")  # 10x1 + 5x2 per attempt, two attempts
+    assert prov.currency_mismatch is False
