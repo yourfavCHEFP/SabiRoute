@@ -161,16 +161,31 @@ class ChatCompletionRequest(BaseModel):
     sabi_route_request_type: RequestType | None = None
 
 
-def _resolve_target(state: GatewayState, model: str) -> tuple[list[str], RoutingPolicy]:
+def _resolve_target(
+    state: GatewayState, model: str, protocol: str | None = None
+) -> tuple[list[str], RoutingPolicy]:
     """Resolve the requested model to candidate deployments and a policy.
 
     A request may name a deployment alias directly (``sabiroute-openai``)
     or a routing policy (``fast``, ``SabiRoute_Ultimate``). Policy
     requests fan out over the policy's deployments, or every registered
     deployment when the policy defines none.
+
+    FS-007: on a protocol that declares aliases, its own entry is consulted
+    first and shadows the shared name *only on that protocol*. The alias
+    target is then resolved through the shared namespace, in exactly one hop:
+    aliases never chain, so a target that happens to share a name with another
+    alias resolves as the shared name, not as a second alias. ``protocol=None``
+    (chat completions, and any caller that does not name a protocol) reads the
+    shared namespace untouched — the pre-FS-007 path.
     """
 
     alias = model.strip()
+    if protocol is not None:
+        declared = getattr(state, "protocol_aliases", None) or {}
+        target = declared.get(protocol, {}).get(alias)
+        if target is not None:
+            return _resolve_target(state, target)
     if state.registry.has_deployment(alias):
         return (
             [alias],
@@ -1104,8 +1119,11 @@ async def chat_completions(
             failure_category="model_not_allowed",
         )
 
+    # FS-007: the protocol adapters mark the request before handing it here.
+    # Chat completions itself carries no mark, so its resolution is unchanged.
+    protocol = getattr(request.state, "sabiroute_protocol", None)
     try:
-        candidates, policy = _resolve_target(state, payload.model)
+        candidates, policy = _resolve_target(state, payload.model, protocol)
     except UnknownModelError:
         return await finish(
             _error_response(

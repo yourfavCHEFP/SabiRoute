@@ -117,6 +117,10 @@ async def create_response(
             "the translated request could not be validated"
         ))
 
+    # FS-007: mark the protocol on the shared request so resolution can consult
+    # this protocol's aliases. Set after authentication and parsing, so a
+    # refused request never reaches resolution at all.
+    request.state.sabiroute_protocol = "responses"
     chat_response = await chat_completions(chat_payload, request)
     headers = _routing_headers(chat_response)
 

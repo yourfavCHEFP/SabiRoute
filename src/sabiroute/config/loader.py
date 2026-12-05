@@ -21,6 +21,75 @@ class ConfigLoadError(ValueError):
     """Raised when a configuration file cannot be loaded or parsed."""
 
 
+class _DuplicateAwareDict(dict[str, Any]):
+    """A mapping that remembers which of its keys appeared twice.
+
+    ``yaml.safe_load`` keeps the last value of a duplicate key and says
+    nothing, so a repeated alias in ``protocol_aliases`` would silently
+    override the earlier one. FS-007 requires an in-protocol duplicate to be
+    a startup error, which means the duplicate has to survive parsing to be
+    seen. Only the ``protocol_aliases`` section is checked against this
+    record; every other section keeps its previous last-wins behaviour.
+    """
+
+    seen_duplicate_keys: tuple[str, ...] = ()
+
+
+class _DuplicateAwareLoader(yaml.SafeLoader):  # type: ignore[misc]
+    """SafeLoader whose mappings record duplicate keys instead of hiding them.
+
+    Subclasses ``yaml.SafeLoader`` deliberately: only the safe constructors
+    are registered, so a ``!!python/object`` tag is refused exactly as it is
+    by ``safe_load``. The only change is that a repeated key is recorded.
+    """
+
+
+def _construct_mapping(loader: _DuplicateAwareLoader, node: Any) -> _DuplicateAwareDict:
+    loader.flatten_mapping(node)
+    mapping = _DuplicateAwareDict()
+    duplicates: list[str] = []
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=True)
+        if key in mapping:
+            duplicates.append(key)
+        mapping[key] = loader.construct_object(value_node, deep=True)
+    mapping.seen_duplicate_keys = tuple(duplicates)
+    return mapping
+
+
+_DuplicateAwareLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping
+)
+
+
+def _reject_duplicate_protocol_aliases(
+    raw_config: dict[str, Any], config_file: Path
+) -> None:
+    """Fail load on a repeated alias (or protocol key) inside protocol_aliases.
+
+    Naming the file, the protocol and the alias is the point: the operator
+    learns which of two values was about to win, not merely that something
+    is wrong.
+    """
+    section = raw_config.get("protocol_aliases")
+    if not isinstance(section, dict):
+        return
+    if isinstance(section, _DuplicateAwareDict):
+        for protocol in section.seen_duplicate_keys:
+            raise ConfigLoadError(
+                f"{config_file}: protocol_aliases declares {protocol!r} twice."
+            )
+    for protocol, aliases in section.items():
+        if not isinstance(aliases, dict):
+            continue
+        if isinstance(aliases, _DuplicateAwareDict):
+            for alias in aliases.seen_duplicate_keys:
+                raise ConfigLoadError(
+                    f"{config_file}: protocol_aliases.{protocol} declares the "
+                    f"alias {alias!r} twice."
+                )
+
+
 def _load_environment_file() -> None:
     """Load environment variables from the project root .env file when present."""
 
@@ -94,12 +163,16 @@ def load_raw_config(
         raise ConfigLoadError(f"Configuration file not found: {config_file}")
 
     with config_file.open("r", encoding="utf-8") as file:
-        raw_config = yaml.safe_load(file) or {}
+        raw_config = yaml.load(file, Loader=_DuplicateAwareLoader) or {}
 
     if not isinstance(raw_config, dict):
         raise ConfigLoadError(
             "Configuration file must contain a YAML mapping at the root."
         )
+
+    # FS-007: a repeated alias would otherwise be silently resolved by YAML
+    # last-wins, which is exactly the silent shadow an operator cannot debug.
+    _reject_duplicate_protocol_aliases(raw_config, config_file)
 
     if resolve_env:
         resolved = _resolve_environment_variables(raw_config)

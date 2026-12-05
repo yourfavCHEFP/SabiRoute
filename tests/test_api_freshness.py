@@ -57,6 +57,8 @@ CONSOLE_SOURCES = {
     "/admin/webhooks": COUNTER_MAX_AGE_SECONDS,
     # FS-003: key inventory.
     "/admin/api-keys": COUNTER_MAX_AGE_SECONDS,
+    # FS-007: per-protocol alias inventory. Config-derived, like capabilities.
+    "/admin/api-endpoints": CAPABILITIES_MAX_AGE_SECONDS,
     "/admin/translate/scenarios": CAPABILITIES_MAX_AGE_SECONDS,
     "/admin/transform/policy": CAPABILITIES_MAX_AGE_SECONDS,
 }
