@@ -57,7 +57,7 @@ Call the conductor anytime: `/sabi-build status`, `/sabi-build next` (or paste `
 | S0 | Phase 0 hygiene (A4) | prompts/00 | none | n/a | | Not started |
 | D1 | FS-001 discovery (read-only) | prompts/01 | none | n/a | | Not started |
 | A-1 | Capability evidence + route-decision record (features 1, 4) | FS-002 (to write) | S0 | No | | Not started |
-| A-2 | Cost provenance (feature 3) | FS-003 (to write) | A-1 | No | | Not started |
+| A-2 | Cost provenance (feature 3) | FS-003 (to write) | A-1 | No | | In review |
 | A-3 | Failure drills (feature 2) | FS-004 (to write) | A-1 | No | | Not started |
 | K-1 | `/v1/models` + Anthropic Messages, non-streaming (A1 M0, M1) | FS-001 | S0, D1 | No | | Not started |
 | K-2 | Anthropic streaming + tool use (A1 M2) | FS-001 | K-1 | No | | Not started |
