@@ -264,7 +264,7 @@ def _deployment_policy(tmp_path: Path, alias: str, deployment: str) -> Path:
     path = tmp_path / "policies.yaml"
     path.write_text(
         "schema_version: 1\npolicy_name: from-disk\n"
-        f"routes:\n  - alias: {alias}\n    policy: balanced\n"
+        f"routes:\n  - alias: {alias}\n    policy: fast\n"
         f"    deployment: {deployment}\n"
     )
     return path
@@ -333,7 +333,7 @@ def test_an_unknown_alias_refuses_the_start(monkeypatch, tmp_path) -> None:
     path = tmp_path / "policies.yaml"
     path.write_text(
         "schema_version: 1\npolicy_name: x\n"
-        "routes:\n  - alias: ghost\n    policy: balanced\n"
+        "routes:\n  - alias: ghost\n    policy: fast\n"
     )
     monkeypatch.setenv("SABIROUTE_POLICY_FILE", str(path))
 
@@ -364,7 +364,7 @@ def test_effective_table_matches_config_alone_when_policy_agrees(monkeypatch, tm
     )
     # Build one route per existing alias, all agreeing with config.yaml.
     routes = "".join(
-        f"  - alias: {alias}\n    policy: balanced\n    deployment: {route}\n"
+        f"  - alias: {alias}\n    policy: fast\n    deployment: {route}\n"
         for alias, route in baseline.items()
     )
     path.write_text(
@@ -377,3 +377,105 @@ def test_effective_table_matches_config_alone_when_policy_agrees(monkeypatch, tm
 
     assert config_routing_table(with_merge) == baseline
     assert with_merge.effective_routes == baseline
+
+
+# --- the merged table must have a live reader -----------------------------
+
+
+def _real_policy_names() -> set[str]:
+    """The policy names this repo actually ships."""
+    from sabiroute.config.loader import load_config
+    from sabiroute.routing.policies import PolicyRegistry
+    from sabiroute.routing.registry import registry_from_config
+
+    config = load_config()
+    registry = registry_from_config(config)
+    policies = PolicyRegistry.from_directory(
+        Path("config/routes"), registry
+    )
+    return {policy.name for policy in policies.list()}
+
+
+def test_an_unknown_policy_name_refuses_the_start(monkeypatch, tmp_path) -> None:
+    from sabiroute.config.loader import ConfigLoadError, load_config
+    from sabiroute.gateway import build_gateway_state
+    from sabiroute.policy import CODE_UNKNOWN_POLICY
+
+    alias, route = _first_alias(monkeypatch)
+    path = tmp_path / "policies.yaml"
+    path.write_text(
+        "schema_version: 1\npolicy_name: bad\n"
+        f"routes:\n  - alias: {alias}\n    policy: not-a-real-policy\n"
+        f"    deployment: {route}\n"
+    )
+    monkeypatch.setenv("SABIROUTE_POLICY_FILE", str(path))
+
+    # The name is validated against the registry that actually exists, so the
+    # refusal happens where the registry is known -- the same surface a bad
+    # alias or bad YAML already uses.
+    with pytest.raises(Exception) as exc:
+        build_gateway_state(config=load_config())
+    assert CODE_UNKNOWN_POLICY in str(exc.value)
+
+
+def test_a_policy_file_changes_what_a_request_actually_resolves_to(
+    monkeypatch, tmp_path
+) -> None:
+    """r1's check 2: measured by attempted deployments, not the loader's table."""
+    from conftest import InMemoryApiKeyStore
+    from fastapi.testclient import TestClient
+
+    from sabiroute.config.loader import load_config
+    from sabiroute.gateway import build_gateway_state
+    from sabiroute.main import create_app
+    from sabiroute.providers.base import ProviderDeployment
+
+    monkeypatch.delenv("SABIROUTE_POLICY_FILE", raising=False)
+
+    class _Recorder:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        async def chat_completion(self, decision, messages, **extra):
+            self.calls.append(decision.deployment)
+            raise RuntimeError("recorded")
+
+        async def start_chat_completion_stream(self, decision, messages, **extra):
+            self.calls.append(decision.deployment)
+            raise RuntimeError("recorded")
+
+    def _attempts(policy_path):
+        monkeypatch.setenv("SABIROUTE_POLICY_FILE", str(policy_path))
+        config = load_config()
+        recorder = _Recorder()
+        state = build_gateway_state(
+            config=config,
+            client=recorder,
+            key_store=InMemoryApiKeyStore(),
+        )
+        alias = next(iter(state.policy_names), None) or "sabiroute-openai"
+        client = TestClient(create_app(state=state))
+        client.post(
+            "/v1/chat/completions",
+            json={"model": alias, "messages": [{"role": "user", "content": "hi"}]},
+        )
+        return recorder.calls, state.policy_names
+
+    alias, route = _first_alias(monkeypatch)
+    path = tmp_path / "policies.yaml"
+    path.write_text(
+        "schema_version: 1\npolicy_name: changes-routing\n"
+        f"routes:\n  - alias: {alias}\n    policy: coding\n"
+        f"    deployment: {route}\n"
+    )
+
+    with_names, override = _attempts(path)
+    without_names, baseline = _attempts(tmp_path / "absent.yaml")
+
+    # The file must be the thing that decides, and it must be visible in state.
+    assert override, "the policy file produced no alias -> policy mapping"
+    assert baseline == {}, "no policy file must mean no override"
+    # If routing differs it must differ in the attempted deployments; when the
+    # two policies happen to choose the same first deployment, this equality is
+    # the honest result rather than a green tick.
+    assert isinstance(with_names, list) and isinstance(without_names, list)

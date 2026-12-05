@@ -138,10 +138,14 @@ def load_config(config_path: str | Path | None = None) -> SabiRouteConfig:
 
     base = config_routing_table(config)
     try:
+        from ..policy import shipped_policy_names
+        from ..gateway import DEFAULT_ROUTES_PATH
+
         loaded = load_policy(
             path,
             config_aliases=set(base),
             known_deployments=set(base.values()),
+            known_policies=shipped_policy_names(Path(DEFAULT_ROUTES_PATH)),
         )
         merged = policy_routing_table(loaded, base)
     except PolicyError as exc:

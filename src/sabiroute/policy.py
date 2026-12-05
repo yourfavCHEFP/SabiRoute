@@ -29,6 +29,7 @@ CODE_UNKNOWN_ALIAS = "unknown_alias"
 CODE_DUPLICATE_ROUTE = "duplicate_route"
 CODE_MISSING_DEPLOYMENT = "missing_deployment"
 CODE_CONFLICT = "conflict"
+CODE_UNKNOWN_POLICY = "unknown_policy"
 
 
 class PolicyError(Exception):
@@ -70,7 +71,17 @@ class LoadedPolicy:
 
     @property
     def routing_table(self) -> dict[str, str]:
+        """Alias -> policy name, which is what a request resolves through."""
         return {route.alias: route.policy for route in self.document.routes}
+
+    @property
+    def deployment_table(self) -> dict[str, str]:
+        """Alias -> deployment, for routes that pin one."""
+        return {
+            route.alias: route.deployment
+            for route in self.document.routes
+            if route.deployment
+        }
 
 
 def normalize(document: PolicyDocument) -> str:
@@ -91,6 +102,7 @@ def load_policy(
     path: Path,
     *,
     known_deployments: set[str] | None = None,
+    known_policies: set[str] | None = None,
     config_aliases: set[str] | None = None,
 ) -> LoadedPolicy:
     """Read, validate and digest a policy file.
@@ -136,6 +148,19 @@ def load_policy(
             raise PolicyError(
                 CODE_UNKNOWN_ALIAS,
                 "aliases not present in config.yaml: " + ", ".join(unknown),
+            )
+
+    if known_policies is not None:
+        unknown_policies = sorted(
+            {route.policy for route in document.routes} - known_policies
+        )
+        if unknown_policies:
+            raise PolicyError(
+                CODE_UNKNOWN_POLICY,
+                "routes name policies that do not exist: "
+                + ", ".join(unknown_policies)
+                + "; known: "
+                + ", ".join(sorted(known_policies)),
             )
 
     if known_deployments is not None:
@@ -230,3 +255,25 @@ def policy_routing_table(loaded: LoadedPolicy, base: dict[str, str]) -> dict[str
             )
         merged[route.alias] = route.deployment
     return merged
+
+
+def shipped_policy_names(routes_dir: Path) -> set[str]:
+    """Policy names declared by the route files on disk.
+
+    Read from the files themselves rather than through PolicyRegistry, so
+    validation can happen during config load without constructing a provider
+    registry just to refuse a typo.
+    """
+    names: set[str] = set()
+    if not routes_dir.is_dir():
+        return names
+    for path in sorted(routes_dir.glob("*.yaml")):
+        try:
+            raw = yaml.safe_load(path.read_text())
+        except yaml.YAMLError:
+            continue
+        if isinstance(raw, dict) and isinstance(raw.get("name"), str):
+            names.add(raw["name"])
+        else:
+            names.add(path.stem)
+    return names

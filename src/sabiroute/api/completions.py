@@ -196,7 +196,11 @@ def _resolve_target(state: GatewayState, model: str) -> tuple[list[str], Routing
             ),
         )
 
-    policy_key = alias.lower().removeprefix("sabiroute_")
+    # FS-005: a policy file may name the policy for this alias. That mapping is
+    # what makes the file live; without it the merged table had no reader.
+    policy_key = getattr(state, "policy_names", {}).get(
+        alias
+    ) or alias.lower().removeprefix("sabiroute_")
     try:
         policy = state.policies.get(policy_key)
     except ValueError as exc:
