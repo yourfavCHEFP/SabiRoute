@@ -115,6 +115,110 @@ _SCHEMA_VERSIONS = Table(
     Column("applied_at", DateTime(timezone=True), nullable=False),
 )
 
+# FS-002 Part 1: capability evidence, persisted. Provenance columns are all
+# nullable because a claim may be recorded before its hash or test id exists;
+# only the claim itself and its source are required. The unique constraint is
+# on the hash, so re-importing the same artifact is idempotent while two
+# genuinely different attestations both survive -- which is what makes a
+# conflict detectable rather than silently collapsed.
+_DEPLOYMENT_CAPABILITY = Table(
+    "sabiroute_deployment_capability",
+    _METADATA,
+    Column("id", String(36), primary_key=True),
+    Column("deployment_id", String(256), nullable=False),
+    Column("capability", String(64), nullable=False),
+    Column("status", String(16), nullable=False),
+    Column("source", String(16), nullable=False),
+    Column("evidence_uri", String(1024), nullable=True),
+    Column("evidence_sha256", String(64), nullable=True),
+    Column("verified_at", DateTime(timezone=True), nullable=True),
+    Column("expires_at", DateTime(timezone=True), nullable=True),
+    Column("runtime_version", String(128), nullable=True),
+    Column("test_id", String(256), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+Index(
+    "ix_sabiroute_deployment_capability_lookup",
+    _DEPLOYMENT_CAPABILITY.c.deployment_id,
+    _DEPLOYMENT_CAPABILITY.c.capability,
+    _DEPLOYMENT_CAPABILITY.c.status,
+    _DEPLOYMENT_CAPABILITY.c.expires_at,
+)
+
+# FS-002 Part 2: the route-decision record, normalized for querying. The
+# existing JSON column on sabiroute_request_usage stays as the transport; it
+# is not replaced, so there is no dual-write consistency risk and no behaviour
+# change for readers of that column. These rows are additional.
+_ROUTE_DECISION = Table(
+    "sabiroute_route_decision",
+    _METADATA,
+    Column("decision_id", String(36), primary_key=True),
+    Column("logical_request_id", String(36), nullable=False),
+    Column("decision_version", Integer, nullable=False, default=1),
+    Column("request_type", String(32), nullable=True),
+    Column("policy_id", String(128), nullable=True),
+    Column("policy_version", String(64), nullable=True),
+    Column("scoring_policy_version", String(64), nullable=True),
+    Column("scoring_as_of", DateTime(timezone=True), nullable=True),
+    Column("classifier_source", String(64), nullable=True),
+    Column("requirements_json_redacted", JSON, nullable=False, default=list),
+    Column("candidates_json_redacted", JSON, nullable=False, default=list),
+    Column("selected_deployment", String(256), nullable=True),
+    Column("selection_reason", String(128), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+Index(
+    "ix_sabiroute_route_decision_request",
+    _ROUTE_DECISION.c.logical_request_id,
+    unique=True,
+)
+Index(
+    "ix_sabiroute_route_decision_policy_time",
+    _ROUTE_DECISION.c.policy_id,
+    _ROUTE_DECISION.c.created_at,
+)
+
+#: One row per decision/attempt action. ``ordinal`` gives a total order without
+#: relying on clock resolution; ``(decision_id, ordinal)`` is unique so a
+#: replayed write is idempotent rather than duplicated.
+_DECISION_EVENT = Table(
+    "sabiroute_decision_event",
+    _METADATA,
+    Column("event_id", String(36), primary_key=True),
+    Column(
+        "decision_id",
+        String(36),
+        ForeignKey("sabiroute_route_decision.decision_id"),
+        nullable=False,
+    ),
+    Column("logical_request_id", String(36), nullable=False),
+    Column("attempt", Integer, nullable=False),
+    Column("deployment_id", String(256), nullable=True),
+    Column("action", String(16), nullable=False),
+    Column("reason_code", String(128), nullable=True),
+    Column("evidence_ref", String(128), nullable=True),
+    Column("ordinal", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+Index(
+    "ix_sabiroute_decision_event_ordinal",
+    _DECISION_EVENT.c.decision_id,
+    _DECISION_EVENT.c.ordinal,
+    unique=True,
+)
+Index(
+    "ix_sabiroute_decision_event_idempotency",
+    _DECISION_EVENT.c.logical_request_id,
+    _DECISION_EVENT.c.attempt,
+    _DECISION_EVENT.c.action,
+    unique=True,
+)
+Index(
+    "ix_sabiroute_decision_event_deployment_time",
+    _DECISION_EVENT.c.deployment_id,
+    _DECISION_EVENT.c.created_at,
+)
+
 _ACCOUNTING_LINEAGES = Table(
     "sabiroute_accounting_lineages",
     _METADATA,
@@ -161,6 +265,11 @@ SCHEMA_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("0003-shared-inference-switch", "Add sabiroute_shared_inference_policy."),
     ("0004-user-quota-ledger", "Add sabichat_quota_windows/reservations."),
     ("0006-accounting-lineages", "Add sabiroute_accounting_lineages and lineage_id columns."),
+    (
+        "0007-fs002-evidence-and-decisions",
+        "Add sabiroute_deployment_capability, sabiroute_route_decision, "
+        "sabiroute_decision_event.",
+    ),
 )
 
 
@@ -344,6 +453,9 @@ def _schema_tables() -> list[Any]:
         _QUOTA_WINDOWS,
         _QUOTA_RESERVATIONS,
         _ACCOUNTING_LINEAGES,
+        _DEPLOYMENT_CAPABILITY,
+        _ROUTE_DECISION,
+        _DECISION_EVENT,
     ]
 
 
@@ -561,6 +673,12 @@ CORE_TABLES: list[Any] = [
     _QUOTA_WINDOWS,
     _QUOTA_RESERVATIONS,
     _ACCOUNTING_LINEAGES,
+    # FS-002: evidence and the normalized decision record are Core concerns --
+    # they describe routing, not the SabiChat product -- so they ship in both
+    # schema groups rather than being product-only.
+    _DEPLOYMENT_CAPABILITY,
+    _ROUTE_DECISION,
+    _DECISION_EVENT,
 ]
 
 SABICHAT_PRODUCT_TABLES: list[Any] = [
@@ -775,6 +893,12 @@ def check_schema(bind: Any, *, tables: set[str] | None = None) -> None:
         # contract: budget/quota settlement writes lineages. A database
         # missing this table is schema-incompatible, not merely degraded.
         _ACCOUNTING_LINEAGES.name,
+        # FS-002's three tables are deliberately NOT required here. The spec's
+        # documented rollback is "drop the three tables", and a hard startup
+        # requirement would make that rollback brick the gateway. Their absence
+        # degrades instead: evidence resolves to unknown (denying required
+        # capabilities) and the normalized decision write fails soft, exactly
+        # as the spec's failure-mode table specifies.
     }
     if tables:
         required_tables = required_tables & tables

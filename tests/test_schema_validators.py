@@ -234,6 +234,12 @@ def test_od3_core_inventory_matches_contract():
         "sabichat_quota_windows",
         "sabichat_quota_reservations",
         "sabiroute_accounting_lineages",
+        # FS-002 (phase 23): capability evidence and the normalized route
+        # decision record. Core-owned because they describe routing, not the
+        # SabiChat product, so they exist in both schema groups.
+        "sabiroute_deployment_capability",
+        "sabiroute_route_decision",
+        "sabiroute_decision_event",
     }
     assert sabichat_product_table_names() == {
         "sabichat_users",
