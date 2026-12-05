@@ -270,6 +270,138 @@ __all__ = [
     "DecisionEventRecord",
     "DecisionRecord",
     "events_from_attempts",
+    "query_decisions",
+    "read_decision",
     "redacted_candidates",
     "write_decision",
 ]
+
+
+def read_decision(bind: Any, logical_request_id: str) -> dict[str, Any] | None:
+    """One decision plus its ordered events, or None when absent.
+
+    Read-only. Returns the redacted projection only -- the stored rows never
+    contain prompt or user content, so there is nothing further to strip.
+    """
+    from sqlalchemy import select
+
+    from .security.store import _DECISION_EVENT, _ROUTE_DECISION
+
+    with bind.begin() as connection:
+        row = connection.execute(
+            select(_ROUTE_DECISION).where(
+                _ROUTE_DECISION.c.logical_request_id == logical_request_id
+            )
+        ).first()
+        if row is None:
+            return None
+        events = connection.execute(
+            select(_DECISION_EVENT)
+            .where(_DECISION_EVENT.c.decision_id == row.decision_id)
+            .order_by(_DECISION_EVENT.c.ordinal)
+        ).all()
+    return {
+        "logical_request_id": row.logical_request_id,
+        "decision_version": row.decision_version,
+        "request_type": row.request_type,
+        "policy_id": row.policy_id,
+        "policy_version": row.policy_version,
+        "scoring_policy_version": row.scoring_policy_version,
+        "scoring_as_of": _iso(row.scoring_as_of),
+        "classifier_source": row.classifier_source,
+        "requirements": row.requirements_json_redacted or [],
+        "candidates": row.candidates_json_redacted or [],
+        "selected_deployment": row.selected_deployment,
+        "selection_reason": row.selection_reason,
+        "created_at": _iso(row.created_at),
+        "events": [
+            {
+                "ordinal": event.ordinal,
+                "attempt": event.attempt,
+                "deployment": event.deployment_id,
+                "action": event.action,
+                "reason_code": event.reason_code,
+                "evidence_ref": event.evidence_ref,
+            }
+            for event in events
+        ],
+    }
+
+
+def query_decisions(
+    bind: Any,
+    *,
+    deployment: str | None = None,
+    reason_code: str | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
+    """Bounded, filtered listing of decisions. Returns (items, total).
+
+    A deployment or reason filter matches any event in the decision, so a
+    query for "everything that excluded D on evidence_expired" returns the
+    whole decision rather than an orphaned event row.
+    """
+    from sqlalchemy import func, select
+
+    from .security.store import _DECISION_EVENT, _ROUTE_DECISION
+
+    filters = []
+    if since is not None:
+        filters.append(_ROUTE_DECISION.c.created_at >= since)
+    if until is not None:
+        filters.append(_ROUTE_DECISION.c.created_at <= until)
+    if deployment:
+        filters.append(
+            _ROUTE_DECISION.c.decision_id.in_(
+                select(_DECISION_EVENT.c.decision_id).where(
+                    _DECISION_EVENT.c.deployment_id == deployment
+                )
+            )
+        )
+    if reason_code:
+        filters.append(
+            _ROUTE_DECISION.c.decision_id.in_(
+                select(_DECISION_EVENT.c.decision_id).where(
+                    _DECISION_EVENT.c.reason_code == reason_code
+                )
+            )
+        )
+
+    statement = select(_ROUTE_DECISION)
+    count_statement = select(func.count()).select_from(_ROUTE_DECISION)
+    for condition in filters:
+        statement = statement.where(condition)
+        count_statement = count_statement.where(condition)
+
+    with bind.begin() as connection:
+        total = connection.execute(count_statement).scalar_one()
+        rows = connection.execute(
+            statement.order_by(_ROUTE_DECISION.c.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        ).all()
+    return (
+        [
+            {
+                "logical_request_id": row.logical_request_id,
+                "decision_version": row.decision_version,
+                "request_type": row.request_type,
+                "policy_id": row.policy_id,
+                "selected_deployment": row.selected_deployment,
+                "selection_reason": row.selection_reason,
+                "created_at": _iso(row.created_at),
+            }
+            for row in rows
+        ],
+        int(total),
+    )
+
+
+def _iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    moment = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    return moment.isoformat()
