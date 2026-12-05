@@ -36,6 +36,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from sabiroute.capabilities import Capability, DeploymentCapabilities, RequestType
+from sabiroute.decisions import DecisionEventRecord, DecisionRecord, write_decision
 from sabiroute.evidence import CapabilityEvidence, EvidenceRecord
 from sabiroute.providers.base import ProviderDeployment, ProviderInfo
 from sabiroute.providers.registry import ProviderRegistry
@@ -271,6 +272,109 @@ def _percentiles(samples: list[float]) -> dict[str, object]:
     }
 
 
+def _decision_store():
+    """In-memory sqlite carrying the full schema, shared across connections."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+
+    from sabiroute.security.store import ensure_schema
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    ensure_schema(engine, groups="full")
+    return engine
+
+
+def _completeness_ratio(
+    decision_rows: list[tuple],
+    event_rows: list[tuple],
+    attempts: int,
+) -> dict[str, object]:
+    """Score completeness from rows read back out of the store.
+
+    A decision counts complete when its row exists with ``decision_version``,
+    ``created_at`` and candidates non-null, and its event ordinals are exactly
+    ``0..n-1``. The denominator is *decisions attempted*, so a missing row or a
+    short event chain lowers the ratio instead of shrinking the sample.
+    """
+    present = {row[0] for row in decision_rows}
+    by_id = {row[0]: row for row in decision_rows}
+    ordinals: dict[str, list[int]] = {}
+    for logical_request_id, ordinal in event_rows:
+        ordinals.setdefault(logical_request_id, []).append(ordinal)
+
+    complete = 0
+    missing_row = 0
+    short_events = 0
+    for i in range(attempts):
+        logical_request_id = f"req-{i}"
+        row = by_id.get(logical_request_id)
+        if row is None:
+            missing_row += 1
+            continue
+        has_required = row[1] is not None and row[2] is not None and row[3] is not None
+        contiguous = sorted(ordinals.get(logical_request_id, [])) == [0]
+        if has_required and contiguous:
+            complete += 1
+        else:
+            short_events += 1
+
+    return {
+        "complete": complete,
+        "denominator_decisions_attempted": attempts,
+        "ratio": round(complete / attempts, 6) if attempts else None,
+        "missing_rows": missing_row,
+        "incomplete_event_chains": short_events,
+        "definition": (
+            "a decision is complete when its row exists with decision_version, "
+            "created_at and candidates non-null, AND its event ordinals are "
+            "exactly 0..n-1 for the attempt count. Denominator is decisions "
+            "attempted, so a missing row or a short event chain lowers the "
+            "ratio rather than shrinking the sample."
+        ),
+    }
+
+
+def _record_for(row: FixtureRow, index: int, resolution: object) -> DecisionRecord:
+    """Build the real DecisionRecord the gateway would write for one decision."""
+    eligible = bool(getattr(resolution, "grants_eligibility", False))
+    reason = getattr(resolution, "reason_code", None)
+    event = DecisionEventRecord(
+        deployment_id=row.deployment,
+        action="selected" if eligible else "excluded",
+        reason_code=reason or "eligible",
+        evidence_ref=None,
+        attempt=0,
+        ordinal=0,
+    )
+    return DecisionRecord(
+        logical_request_id=f"req-{index}",
+        request_type=RequestType.CHAT.value,
+        policy_id=f"{row.deployment}:{row.capability}",
+        policy_version="1",
+        scoring_policy_version="1",
+        scoring_as_of=NOW,
+        classifier_source="fixture",
+        requirements=(row.capability,),
+        candidates=(
+            {
+                "deployment": row.deployment,
+                "capability": row.capability,
+                "evidence_state": row.state,
+                "eligible": eligible,
+                "reason_code": reason,
+            },
+        ),
+        selected_deployment=row.deployment if eligible else None,
+        selection_reason=reason or "eligible",
+        created_at=NOW,
+        events=(event,),
+    )
+
+
 def _measurement(
     rows: list[FixtureRow],
     router: Router,
@@ -279,57 +383,111 @@ def _measurement(
 ) -> dict[str, object]:
     """The spec's measurement bullet (FS-002 lines 120-121).
 
-    Every figure names its unit and denominator so a reader can recompute it.
+    Decision latency is lookup **plus** the normalized write, because FS-002:120
+    defines it that way; measuring lookup alone would understate it. Completeness
+    is measured by reading the rows back, not by trusting the writer.
     """
-    # Completeness: a decision is *complete* when its resolution can be
-    # attributed -- either it granted eligibility, or it denied with a reason
-    # code naming why. A resolution that neither granted nor explained would be
-    # an incomplete record.
-    attributable = 0
-    for row in rows:
-        resolution = router.evidence.resolve(row.deployment, row.capability, now=NOW)
-        if resolution.grants_eligibility or resolution.reason_code:
-            attributable += 1
-    completeness = {
-        "complete": attributable,
-        "denominator_rows": len(rows),
-        "ratio": round(attributable / len(rows), 4) if rows else None,
-        "definition": (
-            "one (deployment, capability) fixture row counts complete when its "
-            "evidence resolution either grants eligibility or denies with a "
-            "reason code; denominator is the 24 fixture rows, not the 4800 "
-            "replayed decisions"
-        ),
-    }
+    from sqlalchemy import select
 
-    # Bytes: the per-decision record is the JSON object one request would
-    # serialise into sabiroute_request_usage.routing_decisions. Measured from a
-    # real resolution, not estimated.
-    record_bytes = 0
+    from sabiroute.security.store import _DECISION_EVENT, _ROUTE_DECISION
+
+    engine = _decision_store()
+    attempts = 0
+    written_ok = 0
+    store_samples: list[float] = []
+    index = 0
+    for _ in range(REQUESTS):
+        for row in rows:
+            resolution = router.evidence.resolve(row.deployment, row.capability, now=NOW)
+            record = _record_for(row, index, resolution)
+            index += 1
+            attempts += 1
+            _t0 = time.perf_counter()
+            try:
+                router.choose_deployment(
+                    [row.deployment],
+                    required_capabilities=[Capability(row.capability)],
+                    request_type=RequestType.CHAT,
+                    scoring_as_of=NOW,
+                )
+            except NoCapableDeploymentError:
+                pass
+            stored = write_decision(engine, record)
+            store_samples.append((time.perf_counter() - _t0) * 1000)
+            if stored:
+                written_ok += 1
+
+    # Completeness is read back from the database. A decision with no row is
+    # incomplete and STAYS in the denominator; a row with a short event chain is
+    # incomplete rather than removed from the sample.
+    with engine.connect() as connection:
+        decision_rows = connection.execute(
+            select(
+                _ROUTE_DECISION.c.logical_request_id,
+                _ROUTE_DECISION.c.decision_version,
+                _ROUTE_DECISION.c.created_at,
+                _ROUTE_DECISION.c.candidates_json_redacted,
+            )
+        ).all()
+        event_rows = connection.execute(
+            select(
+                _DECISION_EVENT.c.logical_request_id,
+                _DECISION_EVENT.c.ordinal,
+            )
+        ).all()
+
+    completeness = _completeness_ratio(decision_rows, event_rows, attempts)
+    completeness["rows_written"] = written_ok
+
+    # Bytes: the real DecisionRecord the gateway writes, serialised compactly.
+    byte_total = 0
     for row in rows:
         resolution = router.evidence.resolve(row.deployment, row.capability, now=NOW)
-        record = {
-            "deployment": row.deployment,
-            "capability": row.capability,
-            "evidence_state": row.state,
-            "eligible": resolution.grants_eligibility,
-            "reason_code": resolution.reason_code,
+        record = _record_for(row, 0, resolution)
+        payload = {
+            "logical_request_id": record.logical_request_id,
+            "request_type": record.request_type,
+            "policy_id": record.policy_id,
+            "policy_version": record.policy_version,
+            "scoring_policy_version": record.scoring_policy_version,
+            "classifier_source": record.classifier_source,
+            "requirements": list(record.requirements),
+            "candidates": [dict(c) for c in record.candidates],
+            "selected_deployment": record.selected_deployment,
+            "selection_reason": record.selection_reason,
+            "decision_version": record.decision_version,
+            "events": [
+                {
+                    "attempt": e.attempt,
+                    "deployment_id": e.deployment_id,
+                    "action": e.action,
+                    "reason_code": e.reason_code,
+                    "ordinal": e.ordinal,
+                }
+                for e in record.ordered_events()
+            ],
         }
-        record_bytes += len(json.dumps(record, separators=(",", ":")).encode("utf-8"))
-    mean_record_bytes = record_bytes / len(rows) if rows else 0.0
-    payload = {
-        "mean_record_bytes": round(mean_record_bytes, 2),
-        "bytes_per_1000_requests": round(mean_record_bytes * 1000, 1),
-        "definition": (
-            "bytes counted = UTF-8 length of the compact JSON decision record "
-            "for one request (deployment, capability, evidence_state, eligible, "
-            "reason_code), averaged over the 24 fixture rows, then multiplied "
-            "by 1,000. Column storage overhead and index pages are NOT counted."
-        ),
+        byte_total += len(json.dumps(payload, separators=(",", ":"), default=str).encode())
+    mean_record_bytes = byte_total / len(rows) if rows else 0.0
+
+    latency = _percentiles(store_samples)
+    latency["includes"] = "policy lookup, routing and the normalized decision write"
+    return {
+        "completeness": completeness,
+        "bytes": {
+            "mean_record_bytes": round(mean_record_bytes, 2),
+            "bytes_per_1000_requests": round(mean_record_bytes * 1000, 1),
+            "definition": (
+                "bytes counted = UTF-8 length of the real DecisionRecord the "
+                "gateway writes (all fields plus its serialised events), "
+                "averaged over the 24 fixture rows, times 1,000. This is the "
+                "record itself, not a reduction; database column and index "
+                "overhead are NOT included."
+            ),
+            "latency_ms": latency,
+            "latency_unit": f"milliseconds, one sample per decision, n={len(store_samples)}",
+        },
     }
-    payload["latency_ms"] = _percentiles(samples)
-    payload["latency_unit"] = f"milliseconds, one sample per decision, n={total}"
-    return {"completeness": completeness, "bytes": payload}
 
 
 def _publication() -> dict[str, object]:
@@ -387,9 +545,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"latency_note   {latency['note']}")
     completeness = measurement["completeness"]
     print(
-        f"completeness   {completeness['complete']}/{completeness['denominator_rows']}"
+        f"completeness   {completeness['complete']}/"
+        f"{completeness['denominator_decisions_attempted']}"
         f" = {completeness['ratio']}"
     )
+    print(f"rows_written   {completeness['rows_written']}")
     print(f"  defined_as   {completeness['definition']}")
     byte_info = measurement["bytes"]
     print(f"mean_rec_bytes {byte_info['mean_record_bytes']}")
