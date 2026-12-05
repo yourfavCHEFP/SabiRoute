@@ -84,11 +84,31 @@ def _config(args: list[str]) -> int:
         print("--file is required", file=sys.stderr)
         return EXIT_USAGE
 
+    from .gateway import DEFAULT_ROUTES_PATH
+    from .policy import (
+        config_routing_table,
+        policy_routing_table,
+        shipped_policy_names,
+    )
+    from .config.loader import load_config
     from .setup_cli import config_apply, config_diff, config_validate
+
+    # Cross-check inputs, loaded the way a real start loads them. Without these
+    # the subcommand was blind to every code that needs config.yaml to decide:
+    # unknown_alias, unknown_policy, missing_deployment and conflict.
+    base = config_routing_table(load_config())
+    cross = {
+        "config_aliases": set(base),
+        "known_deployments": set(base.values()),
+        "known_policies": shipped_policy_names(Path(DEFAULT_ROUTES_PATH)),
+    }
 
     try:
         if action == "validate":
-            loaded = config_validate(Path(path))
+            loaded = config_validate(Path(path), **cross)
+            # The merge itself is what raises `conflict`, and a start performs
+            # it, so validation must perform it too.
+            policy_routing_table(loaded, base)
             print(
                 f"ok  {loaded.document.policy_name}@"
                 f"{loaded.document.schema_version}  "
@@ -101,15 +121,17 @@ def _config(args: list[str]) -> int:
             against_path = _option(args, "--against")
             against: dict[str, str] = {}
             if against_path:
-                against = config_validate(Path(against_path)).routing_table
-            loaded, lines = config_diff(Path(path), against)
+                against = config_validate(Path(against_path), **cross).routing_table
+            loaded, lines = config_diff(Path(path), against, **cross)
             for line in lines:
                 print(line)
             print(f"digest {loaded.digest}")
             return EXIT_OK
 
         if action == "apply":
-            loaded, wrote = config_apply(Path(path), write="--write" in args)
+            loaded, wrote = config_apply(
+                Path(path), write="--write" in args, base=base, **cross
+            )
             state = "written" if wrote else "check-only, nothing written"
             print(
                 f"ok  {loaded.document.policy_name}@"

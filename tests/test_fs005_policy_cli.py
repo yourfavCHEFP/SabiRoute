@@ -522,3 +522,52 @@ def test_the_policy_file_changes_the_candidates_the_router_selects(
     assert as_fast == list(reversed(as_coding))
     # Absence: no file, so the alias resolves to itself, not to either policy.
     assert with_no_file == ["sabiroute-openai"]
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        (
+            "schema_version: 1\npolicy_name: p\nroutes:\n"
+            "  - alias: nope-alias\n    policy: fast\n",
+            "unknown_alias",
+        ),
+        (
+            "schema_version: 1\npolicy_name: p\nroutes:\n"
+            "  - alias: sabiroute-openai\n    policy: nosuchpolicy\n",
+            "unknown_policy",
+        ),
+        (
+            "schema_version: 1\npolicy_name: p\nroutes:\n"
+            "  - alias: sabiroute-openai\n    policy: fast\n"
+            "    deployment: groq/openai/gpt-oss-120b\n",
+            "conflict",
+        ),
+    ],
+)
+def test_the_cli_refuses_what_startup_refuses(tmp_path, capsys, body, code) -> None:
+    """The subcommand must not be blind to codes that need a config.yaml cross-check.
+
+    Regression: `config validate` printed ok and exited 0 for all three of these
+    while startup refused each one, so report:46 claimed a refusal it never made.
+    """
+    from sabiroute.commands import _config
+
+    path = tmp_path / "policies.yaml"
+    path.write_text(body)
+
+    assert _config(["validate", "--file", str(path)]) == 2
+    assert code in capsys.readouterr().err
+
+
+def test_the_cli_still_accepts_a_good_file(tmp_path, capsys) -> None:
+    from sabiroute.commands import _config
+
+    path = tmp_path / "policies.yaml"
+    path.write_text(
+        "schema_version: 1\npolicy_name: p\nroutes:\n"
+        "  - alias: sabiroute-openai\n    policy: fast\n"
+    )
+
+    assert _config(["validate", "--file", str(path)]) == 0
+    assert "ok" in capsys.readouterr().out

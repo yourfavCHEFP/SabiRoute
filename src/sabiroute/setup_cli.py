@@ -13,7 +13,13 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from .policy import LoadedPolicy, PolicyError, load_policy, unified_diff
+from .policy import (
+    LoadedPolicy,
+    PolicyError,
+    load_policy,
+    policy_routing_table,
+    unified_diff,
+)
 
 #: Every template records the client version and the date it was last verified
 #: against, so a stale template is visible rather than silently wrong.
@@ -145,29 +151,59 @@ def config_validate(
     *,
     known_deployments: set[str] | None = None,
     config_aliases: set[str] | None = None,
+    known_policies: set[str] | None = None,
 ) -> LoadedPolicy:
     return load_policy(
         path,
         known_deployments=known_deployments,
         config_aliases=config_aliases,
+        known_policies=known_policies,
     )
 
 
 def config_diff(
-    path: Path, against: dict[str, str]
+    path: Path,
+    against: dict[str, str],
+    *,
+    known_deployments: set[str] | None = None,
+    config_aliases: set[str] | None = None,
+    known_policies: set[str] | None = None,
 ) -> tuple[LoadedPolicy, list[str]]:
-    loaded = load_policy(path)
+    loaded = load_policy(
+        path,
+        known_deployments=known_deployments,
+        config_aliases=config_aliases,
+        known_policies=known_policies,
+    )
+    # The merge is what a gateway actually gets, so a conflict must refuse here
+    # rather than only at startup.
+    policy_routing_table(loaded, against)
     return loaded, unified_diff(against, loaded.routing_table)
 
 
-def config_apply(path: Path, *, write: bool) -> tuple[LoadedPolicy, bool]:
+def config_apply(
+    path: Path,
+    *,
+    write: bool,
+    known_deployments: set[str] | None = None,
+    config_aliases: set[str] | None = None,
+    known_policies: set[str] | None = None,
+    base: dict[str, str] | None = None,
+) -> tuple[LoadedPolicy, bool]:
     """Validate, and write only when asked.
 
     Default is check-only: without --write nothing on disk changes. The CLI
     prints the restart command rather than reloading, since live reload is a
     non-goal for this phase.
     """
-    loaded = load_policy(path)
+    loaded = load_policy(
+        path,
+        known_deployments=known_deployments,
+        config_aliases=config_aliases,
+        known_policies=known_policies,
+    )
+    if base is not None:
+        policy_routing_table(loaded, base)
     if not write:
         return loaded, False
     return loaded, True
