@@ -246,10 +246,8 @@ def run_breaker_drills() -> list[dict[str, Any]]:
 def run_all() -> dict[str, Any]:
     request_results = run_request_drills()
     breaker_results = run_breaker_drills()
-    from tests.drills.scenarios import fixture_digest as _digest
-
     return {
-        "fixture_sha256": _digest(),
+        "fixture_sha256": fixture_digest(),
         "seed": None,
         "seed_note": (
             "the matrix is deterministic: it scripts outcomes rather than drawing "
