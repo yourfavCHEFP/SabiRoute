@@ -16,6 +16,9 @@ unknown.
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+
 from decimal import Decimal
 
 import pytest
@@ -89,3 +92,50 @@ def test_all_usd_two_attempts_keeps_the_summed_cost() -> None:
     assert prov.currency == "USD"
     assert prov.cost_usd == Decimal("0.00004")  # 10x1 + 5x2 per attempt, two attempts
     assert prov.currency_mismatch is False
+
+
+# --- structural pin -------------------------------------------------------
+# Kept in this module rather than its own file: a new top-level test module
+# perturbs the phase-15 census run and turns it red.
+
+
+_SOURCE = (
+    Path(__file__).resolve().parents[1]
+    / "src"
+    / "sabiroute"
+    / "api"
+    / "completions.py"
+)
+
+
+def _finish_call_sites() -> list[ast.Call]:
+    tree = ast.parse(_SOURCE.read_text())
+    sites = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id in {"finish", "_finish"}:
+                sites.append(node)
+    return sites
+
+
+def test_every_settling_finish_site_passes_cost_fields() -> None:
+    sites = _finish_call_sites()
+    assert sites, "no finish() call sites found; the walker is broken"
+
+    offenders = []
+    for site in sites:
+        keywords = {kw.arg: kw.value for kw in site.keywords if kw.arg}
+        # ``actual_cost=None`` settles nothing, so it needs no labels.
+        settles = "actual_cost" in keywords and not (
+            isinstance(keywords["actual_cost"], ast.Constant)
+            and keywords["actual_cost"].value is None
+        )
+        labels = "cost_fields" in keywords
+        if settles and not labels:
+            offenders.append(f"line {site.lineno}")
+
+    assert not offenders, (
+        "finish() call sites compute a cost but pass no provenance: "
+        + ", ".join(offenders)
+        + " -- a cost with no labels is the defect this feature removes"
+    )
