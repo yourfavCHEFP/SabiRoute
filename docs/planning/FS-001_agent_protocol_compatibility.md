@@ -79,14 +79,14 @@ A developer or small team (D-01) points a coding agent at SabiRoute by setting a
 
 | ID | Milestone | Ideal days (estimate) | Status | Done when |
 |---|---|---|---|---|
-| M0 | `GET /v1/models` | 2-3 | Planned | Lists only the virtual models the key may use; no provider secrets or hidden deployments. **Open:** `ApiKeyRecord` carries no model allowlist, so "may use" needs a definition (a new field, or project quota plus capability derivation) before this is a one-day job. |
+| M0 | `GET /v1/models` | 2-3 | Complete (under FS-003) | Lists only the virtual models the key may use; no provider secrets or hidden deployments. **Settled 2026-12-05:** shipped under FS-003 as `api/model_discovery.py` (FS-003 Q4: "`/v1/models` ships here, not in FS-001 M0"); the key allowlist it reads is FS-003's own field. |
 | M1 | Anthropic Messages, non-streaming, text and system prompts | 3-5 | Complete | A stub-upstream conformance suite passes; policies identical to chat path |
 | M2 | Anthropic streaming and tool use | 4-6 | Complete | Event ordering, tool ids and argument fragments correct; mid-stream error event |
 | M3 | OpenAI Responses (text, streaming, function tools) | 5-8 | Complete | Conformance suite passes against a stub upstream |
 | M4 | Setup CLI | 2-4 (inside feature 9) | Planned | Dry run prints valid config; write mode backs up and never writes secrets |
-| M5 | Prompt-cache passthrough and OpenTelemetry export | 3-5 | In progress | Cache fields populated; no sensitive attribute in any span |
+| M5 | Prompt-cache passthrough and OpenTelemetry export | 3-5 | Complete | Cache fields populated; no sensitive attribute in any span |
 | M5a | Prompt-cache passthrough | ~1 | Complete | A surviving marker reaches the provider on the same bytes; a moved marker is dropped and counted in `X-Sabiroute-Cache-Markers` |
-| M5b | OpenTelemetry export | 2-4 | Planned | Off by default; no prompt content in any span |
+| M5b | OpenTelemetry export | 2-4 | Complete | Off by default; no prompt content in any span |
 
 **Evidence for the completed rows (verified by runtime, 2026-12-04):**
 
@@ -95,6 +95,14 @@ A developer or small team (D-01) points a coding agent at SabiRoute by setting a
 | M1 | `protocols/anthropic_messages.py`, `protocols/projection.py`, `protocols/messages.py` | `tests/test_fs001_messages_route.py` | on `phase15-followups-20261203` |
 | M2 | `protocols/streaming.py` (Anthropic event re-framing) | `tests/test_fs001_messages_route.py` (streaming section) | `3446084` |
 | M3 | `protocols/openai_responses.py`, `protocols/responses.py`, `protocols/responses_streaming.py` | `tests/test_fs001_responses_route.py` (28 tests) | `06fbba8` (text), `623f7af` (tools + streaming) |
+| M5a | `protocols/projection.py` (`_carry_markers`), `protocols/messages.py`, `protocols/responses.py` (`X-Sabiroute-Cache-Markers`) | `tests/test_fs001_cache_passthrough.py` (13 tests) | PR #59 (merged) |
+| M5b | `monitoring/otel.py`, `gateway.py` (`GatewayState.otel`), `api/completions.py` (terminal point) | `tests/test_fs001_otel_export.py` (16 tests) | M5b branch |
+
+**Two caveats on M5a/M5b, stated rather than implied:** neither has been run
+against a real provider or a real OTLP collector. M5a's surviving marker is
+proven against a recording stub, and M5b's spans are proven against an
+in-memory span exporter; the collector endpoint (`OTEL_EXPORTER_OTLP_ENDPOINT`)
+is read by the OTel SDK and is not exercised here.
 
 Full suite at `623f7af`: 1760 passed, 15 skipped (all environment-gated on
 `SABIROUTE_TEST_REDIS_URL` / `SABIROUTE_TEST_PG_URL`); `ruff check src tests scripts config`

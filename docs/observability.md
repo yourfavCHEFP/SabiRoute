@@ -156,3 +156,50 @@ event metadata only — never prompt text, response text, or secrets.
 **Delivery state is process-local.** A restart forgets the queue and the
 counters; a `dead` delivery is visible in the console but is not retried
 automatically. That is deliberate: replay is a separate design.
+
+## OpenTelemetry export (FS-001 M5b)
+
+Off by default. When enabled, each finished request emits **one span**,
+`sabiroute.request`, from the same terminal point as `REQUEST_LOG` and the
+Recent Requests ring. Export requires the optional extra:
+
+```bash
+uv sync --extra otel
+```
+
+Turn it on with either source; `SABIROUTE_OTEL_ENABLED` set to `0`, `false`,
+`no` or `off` is a kill switch that overrides the config file:
+
+```yaml
+otel:
+  enabled: true
+```
+
+The collector endpoint is the OTel SDK's own standard variable
+(`OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`);
+SabiRoute adds no endpoint setting of its own.
+
+**Attributes — ids and counts only, never content:**
+
+| Attribute | Meaning |
+|---|---|
+| `sabiroute.request_id` | Same value as the `X-SabiRoute-Request-ID` header |
+| `sabiroute.protocol` | The inbound protocol (`chat_completions` today) |
+| `sabiroute.requested_model` | The model the client named, if the route recorded one |
+| `sabiroute.deployment` | The deployment that served the request |
+| `sabiroute.routing_policy` | The policy that selected it, read from the attempt events |
+| `sabiroute.attempts` | How many attempts the request made |
+| `sabiroute.status` | The client-facing status code |
+| `sabiroute.failure_category` | The classifier's own word, when the request failed |
+| `sabiroute.latency_ms` | End-to-end latency |
+| `sabiroute.prompt_tokens` / `completion_tokens` / `total_tokens` | Token counts |
+| `sabiroute.actual_cost_usd` | Settled cost, when known |
+| `sabiroute.failed` | `true` only on a 5xx |
+
+No prompt, completion, memory text, key, or caller address appears in any
+attribute. A test asserts that every request string is absent from the span.
+
+**Failure policy.** A failed export logs once and turns export off for the
+process; the request still returns its own status. Export requested but the
+extra not installed logs a warning and stays disabled — the gateway still
+serves.

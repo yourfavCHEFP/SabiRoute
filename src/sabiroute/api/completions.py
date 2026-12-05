@@ -293,6 +293,48 @@ class RecentRequests:
 RECENT_REQUESTS = RecentRequests()
 
 
+def _otel_fields(
+    *,
+    request_id: str,
+    protocol: str,
+    requested_model: str | None,
+    deployment: str | None,
+    attempts: list[Any],
+    status: int,
+    failure_category: str | None,
+    latency_ms: float,
+    tokens: tuple[int | None, int | None, int | None],
+    actual_cost_usd: Decimal | None,
+) -> dict[str, Any]:
+    """The ids and counts an exported span may carry, and nothing else.
+
+    The routing policy is read from the attempt events the router already
+    built, so the span cannot disagree with the request log about which
+    policy served the request. Every value here is a name, a number or a
+    status — there is no field a prompt, a completion or a key could occupy.
+    """
+    policies = [
+        item.get("routing_policy_id")
+        for item in attempts
+        if isinstance(item, dict) and item.get("routing_policy_id")
+    ]
+    return {
+        "request_id": request_id,
+        "protocol": protocol,
+        "requested_model": requested_model,
+        "deployment": deployment,
+        "routing_policy": policies[0] if policies else None,
+        "attempts": len(attempts),
+        "status": int(status),
+        "failure_category": failure_category,
+        "latency_ms": round(latency_ms, 3),
+        "prompt_tokens": tokens[0],
+        "completion_tokens": tokens[1],
+        "total_tokens": tokens[2],
+        "actual_cost_usd": float(actual_cost_usd) if actual_cost_usd is not None else None,
+    }
+
+
 def _recent_category(failure_category: str | None, status: int) -> str:
     """The classifier's own word for the outcome, never a new vocabulary."""
     if failure_category:
@@ -868,6 +910,23 @@ async def chat_completions(
                 actual_cost_usd=actual_cost,
                 latency_ms=(time.perf_counter() - request_started) * 1000.0,
                 attempts=_rd,
+            )
+            # FS-001 M5b: the same terminal point, ids and counts only. The
+            # enabled exporter is off by default, and none of these fields is
+            # content: no message, no completion, no key, no address.
+            state.otel.export_request(
+                _otel_fields(
+                    request_id=request_id,
+                    protocol="chat_completions",
+                    requested_model=getattr(request, "model", None),
+                    deployment=deployment,
+                    attempts=_rd,
+                    status=final_status,
+                    failure_category=failure_category,
+                    latency_ms=(time.perf_counter() - request_started) * 1000.0,
+                    tokens=telemetry_tokens,
+                    actual_cost_usd=actual_cost,
+                )
             )
             # FS-002: `request.failed` fires from this same terminal point.
             # Server-side failures only: a 4xx is the caller's problem, not

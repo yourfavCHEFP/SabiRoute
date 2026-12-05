@@ -128,6 +128,18 @@ class WebhooksConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class OtelConfig(BaseModel):
+    """FS-001 M5b: OpenTelemetry export. Off by default.
+
+    The environment variable ``SABIROUTE_OTEL_ENABLED`` also turns export on;
+    either source alone is enough. Both off means the gateway emits nothing
+    and never imports the OTel packages.
+    """
+
+    enabled: bool = False
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
 class ProtocolAliasesConfig(BaseModel):
     """FS-007: per-protocol names that resolve before the shared namespace.
 
@@ -161,6 +173,8 @@ class SabiRouteConfig(BaseModel):
     protocol_aliases: ProtocolAliasesConfig = Field(
         default_factory=ProtocolAliasesConfig
     )
+    # FS-001 M5b: export is off unless this section or the env says otherwise.
+    otel: OtelConfig = Field(default_factory=OtelConfig)
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @classmethod

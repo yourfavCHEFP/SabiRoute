@@ -18,6 +18,11 @@ from .freepool.eligibility import FreePoolPolicy
 from .monitoring.errors import ErrorTracker
 from .monitoring.latency import LatencyTracker
 from .monitoring.metrics import Metrics
+from .monitoring.otel import (
+    DisabledExporter,
+    SpanExporter,
+    exporter_from_env,
+)
 from .monitoring.signals_store import InMemoryBackend, RedisBackend, SignalsBackend
 from .monitoring.usage import UsageTracker
 from .monitoring.webhooks import WebhookDispatcher, disabled_dispatcher
@@ -146,6 +151,10 @@ class GatewayState:
     # FS-007: validated per-protocol aliases, protocol -> {alias: target}.
     # Empty by default, so resolution is byte-for-byte the pre-FS-007 path.
     protocol_aliases: dict[str, dict[str, str]] = field(default_factory=dict)
+    # FS-001 M5b: one span per finished request, ids and counts only. The
+    # default accepts the call and emits nothing, so an unconfigured gateway
+    # performs no OTel import and no outbound traffic.
+    otel: SpanExporter = field(default_factory=DisabledExporter)
 
 
 class AllowlistStartupError(RuntimeError):
@@ -444,11 +453,18 @@ def build_gateway_state(
         config_path=os.environ.get("SABIROUTE_CONFIG_PATH", "config.yaml"),
     )
 
+    # FS-001 M5b: config or env, either one enough. A test state built with
+    # ``make_config`` never enables it, so the existing suite emits nothing.
+    otel: SpanExporter = (
+        exporter_from_env(config_enabled=config.otel.enabled)
+    )
+
     return GatewayState(
         config=config,
         registry=registry,
         policies=policies,
         combos=combos,
+        otel=otel,
         router=router,
         health=health,
         webhooks=webhooks,
