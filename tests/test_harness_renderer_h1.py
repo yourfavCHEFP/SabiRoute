@@ -11,8 +11,11 @@ and the refusal is atomic rather than half-applied.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
+import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -377,7 +380,13 @@ def _fingerprint(paths) -> dict[str, str | None]:
 
 
 def test_real_global_config_files_are_untouched(tmp_path: Path) -> None:
-    """The spec's conformance check, minus the harness: byte-identical or absent."""
+    """The spec's conformance check, minus the harness: byte-identical or absent.
+
+    Scope, stated honestly: this proves these four paths are unchanged. It does
+    not prove nothing anywhere else was written — that is what
+    ``test_no_file_appears_beside_the_seat_home`` and
+    ``test_a_redirected_home_is_not_written_to`` add.
+    """
 
     before = _fingerprint(GLOBAL_CONFIGS)
     home = _home(tmp_path)
@@ -423,3 +432,183 @@ class TestSeatEnvironment:
             seat_environment(_manifest("claude-code"), _context(home))
         assert refused.value.reason == "unresolved"
         assert "seat.key" in str(refused.value)
+
+
+# ---------------------------------------------------------------------------
+# F1: concurrent appends must not collide, and a collision must not be carried
+# ---------------------------------------------------------------------------
+
+
+class _SlowSeam(Journal):
+    """A journal that holds its read-max-append section open long enough to race.
+
+    The sleep sits between deriving the sequence number and appending it, which
+    is exactly the window the lock exists to close.
+    """
+
+    def _seam(self) -> None:
+        time.sleep(0.4)
+
+
+def _fork_writer(home: Path, journal_path: Path, files: list[dict], seat: str) -> int:
+    """Run one render in a forked child so the appends really are concurrent."""
+
+    pid = os.fork()
+    if pid:
+        return pid
+    status = 0
+    try:
+        journal = _SlowSeam(journal_path)
+        manifest = _manifest_with(files, manifest_id=f"crafted-{seat}")
+        context = dataclasses.replace(_context(home), id=seat)
+        render_manifest(manifest, context, journal)
+    except BaseException:  # pragma: no cover - reported through the exit status
+        status = 1
+    finally:
+        os._exit(status)
+
+
+class TestConcurrentWrites:
+    def test_two_renders_get_distinct_sequence_numbers(self, tmp_path: Path) -> None:
+        """Locked read-max-append: two writers, two numbers, two files undone."""
+
+        home = _home(tmp_path)
+        journal_path = tmp_path / "journal" / "journal.jsonl"
+        group_a = [{"path": "a.conf", "template": "a\n"}]
+        group_b = [{"path": "b.conf", "template": "b\n"}]
+
+        import sys
+
+        sys.stdout.flush()
+        pids = [
+            _fork_writer(home, journal_path, group_a, "seat-1"),
+            _fork_writer(home, journal_path, group_b, "seat-2"),
+        ]
+        for pid in pids:
+            _, status = os.waitpid(pid, 0)
+            assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+
+        journal = Journal(journal_path)
+        writes = journal.pending()
+        assert len(writes) == 2
+        assert len({int(w["seq"]) for w in writes}) == 2
+        assert {w["relative_path"] for w in writes} == {"a.conf", "b.conf"}
+
+        # Both are individually undoable - the defect was that one undo
+        # record cleared both and the second file stayed behind.
+        assert journal.undo_last(home)["outcome"] == "deleted"
+        assert journal.undo_last(home)["outcome"] == "deleted"
+        assert sorted(p.name for p in home.iterdir()) == []
+
+    def test_a_duplicate_sequence_journal_is_refused_at_load(self, tmp_path: Path) -> None:
+        journal_path = tmp_path / "journal" / "journal.jsonl"
+        journal_path.parent.mkdir(parents=True)
+        entry = {
+            "version": 1,
+            "seq": 1,
+            "ts": "2026-12-05T00:00:00+00:00",
+            "seat": "seat-1",
+            "relative_path": "a.conf",
+            "mode": "0600",
+            "before_sha256": None,
+            "after_sha256": "0" * 64,
+        }
+        journal_path.write_text(
+            "\n".join(json.dumps(entry, sort_keys=True) for _ in range(2)) + "\n"
+        )
+
+        with pytest.raises(RenderRefused) as refused:
+            Journal(journal_path).load()
+        assert refused.value.reason == "journal-corrupt"
+        assert "duplicate seq 1" in str(refused.value)
+
+    def test_render_refuses_a_corrupt_journal_instead_of_extending_it(
+        self, tmp_path: Path
+    ) -> None:
+        home = _home(tmp_path)
+        journal_path = tmp_path / "journal" / "journal.jsonl"
+        journal_path.parent.mkdir(parents=True)
+        entry = {"version": 1, "seq": 3, "seat": "seat-1", "relative_path": "x"}
+        journal_path.write_text(
+            "\n".join(json.dumps(entry, sort_keys=True) for _ in range(2)) + "\n"
+        )
+        manifest = _manifest_with([{"path": "a.conf", "template": "a\n"}])
+
+        with pytest.raises(RenderRefused):
+            render_manifest(manifest, _context(home), Journal(journal_path))
+
+    def test_a_journal_inside_the_seat_home_is_refused(self, tmp_path: Path) -> None:
+        """A seat that could rewrite its own history would make undo meaningless."""
+
+        home = _home(tmp_path)
+        manifest = _manifest_with([{"path": "a.conf", "template": "a\n"}])
+        for path in (home / "journal.jsonl", home / "nested" / "journal.jsonl"):
+            with pytest.raises(RenderRefused) as refused:
+                render_manifest(manifest, _context(home), Journal(path))
+            assert refused.value.reason == "journal-location"
+        assert list(home.rglob("*.jsonl")) == []
+        assert list(home.rglob("a.conf")) == []
+
+
+# ---------------------------------------------------------------------------
+# F2: the narrower claim - no stray write anywhere near the home
+# ---------------------------------------------------------------------------
+
+
+def test_no_file_appears_beside_the_seat_home(tmp_path: Path) -> None:
+    """A renderer writing leak.json beside the home would pass the four-path check."""
+
+    sandbox = tmp_path / "run"
+    sandbox.mkdir()
+    home = _home(sandbox)
+    journal = _journal(sandbox)
+    root = sandbox.resolve()
+    context = _context(home, seat_key="sk-secret-value")
+    for name in EXAMPLES:
+        render_manifest(_manifest(name), context, journal)
+
+    allowed = (home.resolve(), journal.path.parent.resolve())
+    stray = [
+        path
+        for path in root.rglob("*")
+        if path.is_file() and not any(a in path.resolve().parents or path.resolve() == a for a in allowed)
+    ]
+    assert stray == []
+
+
+def test_a_redirected_home_is_not_written_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Point HOME somewhere seeded: all four configs stay byte-identical.
+
+    This is the probe that makes the narrower claim worth anything. If the
+    renderer wrote ``Path.home() / ".claude/settings.json"``, this test fails
+    while the four-path check against the real HOME still passes.
+    """
+
+    fake_home = tmp_path / "fake-home"
+    fake_home.mkdir()
+    seeded: dict[Path, bytes] = {}
+    for raw in GLOBAL_CONFIGS:
+        path = fake_home / str(raw)[2:]  # strip "~/"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(f"seeded {path.name}\n".encode())
+        seeded[path] = path.read_bytes()
+    monkeypatch.setenv("HOME", str(fake_home))
+    assert Path.home() == fake_home
+
+    before = _fingerprint(GLOBAL_CONFIGS)
+    assert None not in before.values(), "the probe must seed every path it checks"
+
+    home = _home(tmp_path)
+    journal = _journal(tmp_path)
+    context = _context(home, seat_key="sk-secret-value")
+    for name in EXAMPLES:
+        render_manifest(_manifest(name), context, journal)
+
+    assert _fingerprint(GLOBAL_CONFIGS) == before
+    for path, content in seeded.items():
+        assert path.read_bytes() == content
+    # and nothing new anywhere under the redirected home
+    after_tree = {p for p in fake_home.rglob("*") if p.is_file()}
+    assert after_tree == set(seeded)

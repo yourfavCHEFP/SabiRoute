@@ -25,6 +25,7 @@ substitute it into a file, and :func:`render_text` cannot reach a key at all:
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -244,6 +245,27 @@ class RenderResult:
         return tuple(write.relative_path for write in self.writes)
 
 
+def _check_sequences(records: list[dict[str, Any]], path: Path) -> None:
+    """Refuse a journal whose sequence numbers are not unique.
+
+    Two writes sharing a number means an earlier append raced another one. Undo
+    keys on ``seq``, so a single undo record would mark both writes reversed
+    while one file stayed on disk: the home dirty and the journal saying clean.
+    Carrying that forward silently is the one thing worth failing loudly on.
+    """
+
+    seen: set[int] = set()
+    for record in records:
+        seq = int(record.get("seq", 0))
+        if seq in seen:
+            raise RenderRefused(
+                "journal-corrupt",
+                f"{path} carries duplicate seq {seq}; the journal was written "
+                "without its lock and cannot be trusted for undo",
+            )
+        seen.add(seq)
+
+
 class Journal:
     """Append-only record of every file a seat changed, and the way back.
 
@@ -269,6 +291,7 @@ class Journal:
             for line in self.path.read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
+        _check_sequences(records, self.path)
         self._records = records
         return tuple(records)
 
@@ -277,24 +300,50 @@ class Journal:
             return self.load()
         return tuple(self._records)
 
-    def record(self, entry: Mapping[str, Any]) -> dict[str, Any]:
-        """Append one record, assigning its sequence number."""
+    def _seam(self) -> None:
+        """Hook between reading the journal and appending to it.
 
-        existing = self.records()
-        seq = 1 + max((int(r.get("seq", 0)) for r in existing), default=0)
-        record: dict[str, Any] = {
-            "version": JOURNAL_VERSION,
-            "seq": seq,
-            "ts": datetime.now(timezone.utc).isoformat(),
-        }
-        record.update(dict(entry))
+        A no-op in production; tests override it to hold two appends open at
+        once, which is the only way to prove the lock is doing the work.
+        """
+
+    def record(self, entry: Mapping[str, Any]) -> dict[str, Any]:
+        """Append one record, assigning its sequence number.
+
+        Reading the maximum and appending it are one critical section: two
+        renders that both read before either writes would otherwise be handed
+        the same number, and undo — which keys on ``seq`` — would mark both
+        writes reversed while only one file came back.
+        """
+
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.path, "a", encoding="utf-8") as stream:
-            stream.write(json.dumps(record, sort_keys=True) + "\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        assert self._records is not None
-        self._records.append(record)
+        with open(self.path, "a+", encoding="utf-8") as stream:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            try:
+                stream.seek(0)
+                existing = [
+                    json.loads(line)
+                    for line in stream.read().splitlines()
+                    if line.strip()
+                ]
+                _check_sequences(existing, self.path)
+                seq = 1 + max((int(r.get("seq", 0)) for r in existing), default=0)
+                record: dict[str, Any] = {
+                    "version": JOURNAL_VERSION,
+                    "seq": seq,
+                    "ts": datetime.now(timezone.utc).isoformat(),
+                }
+                record.update(dict(entry))
+                self._seam()
+                stream.seek(0, os.SEEK_END)
+                stream.write(json.dumps(record, sort_keys=True) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            finally:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+        # The file, not this object, is the authority: another writer may have
+        # appended while we were here, so drop the cache and re-read next time.
+        self._records = None
         return record
 
     def save_before(self, data: bytes) -> str:
@@ -382,6 +431,14 @@ def render_manifest(manifest: Any, context: SeatContext, journal: Journal) -> Re
     if home.is_symlink():
         raise RenderRefused("symlink", f"seat home {home} is a symbolic link")
     root = home.resolve()
+
+    journal_path = journal.path.resolve()
+    if journal_path == root or root in journal_path.parents:
+        raise RenderRefused(
+            "journal-location",
+            f"journal {journal_path} is inside the seat home {root}; a seat that "
+            "could rewrite its own history would make undo meaningless",
+        )
 
     planned: list[tuple[Path, bytes, str]] = []
     for entry in manifest.connect_files:
