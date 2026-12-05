@@ -20,6 +20,9 @@ Everything else in 00-20 is done.
 | 2 | Fund or key the eight blocked aliases | when breadth is worth money | open, re-probe first; also clears the two LiteLLM startup warnings |
 | 3 | Commission the external penetration test | before any public bind | open, deferred safely |
 | 4 | Set `training_authorized: true` | after a human review of real data | hold |
+| 5 | Response caching: adopt or decline | when a correctness case exists | **declined 2026-12-05** |
+| 6 | Conversations: durable message storage | before any engineering | **declined for v1, 2026-12-05** |
+| 7 | MCP / a2a / acp agent protocols | after FS-001 closes | **hold, 2026-12-05** |
 
 The two that matter today are 1 and 2. 3 is deferred by the Phase 20 review and
 4 is held on the record. Neither 3 nor 4 is a task until its trigger fires.
@@ -150,3 +153,25 @@ above. Do not edit it by hand; edit the table and regenerate.
 ```
 
 <!-- OWNER-REMINDER:END -->
+
+---
+
+## Tier B decisions (owner, 2026-12-05)
+
+Five questions blocked the remaining Tier B rows. All five were answered, and
+the answers are recorded where the work will read them — this section is the
+index, not a second copy.
+
+| # | Decision | Answer | Consequence |
+|---|---|---|---|
+| 1 | Allowlist granularity | **Accept raw deployment names** | FS-003 Q2 amended; see `docs/planning/FS-003_api_key_lifecycle.md`. The shipped code was already correct; the spec was not. |
+| 2 | Stale allowlist row at boot | **Fail closed, 503** | No code change: this is what `validate_key_allowlists` already does. One bad row cannot take the gateway down. |
+| 3 | Conversations | **Declined for v1** | Durable message content is a privacy decision with no engineering answer. No storage is added. |
+| 4 | Response caching | **Declined** | Prompt-cache passthrough (FS-001 M5a) covers the useful half; response caching carries a correctness cost with no accepted case. |
+| 5 | Agent protocols (MCP / a2a / acp) | **Hold until FS-001 closes** | A different axis from FS-001's client protocols; building both at once doubles the surface for no shared proof. |
+
+What this unblocks: nothing, yet. Every remaining Tier B row is still gated on
+FS-001 closing (endpoint/alias management, playground) or on the catalogue being
+measured (free-tier discovery). These decisions remove the guessing from the
+rows they cover rather than opening new build work — which is the honest result,
+not a shortfall.

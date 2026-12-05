@@ -87,13 +87,17 @@ Accepted when the owner fills the Approval block and changes the status line to 
 ## Open questions for the owner
 
 1. **`allowed_models=None` means "every model".** This makes accepting the document a no-op for every existing key. Should the default be the opposite (an explicit allowlist required for new keys, `None` grandfathered)? Default: `None` = all; the opposite turns a routine key refresh into a 403 an operator did not cause.
-2. **Should a combo in the allowlist imply its deployments?** An allowlist names virtual models or combos, **not** raw deployments — deployments are an implementation detail and a key pinned to one is pinned past the router. Default: yes, virtual models and combos only; a deployment name is a startup error.
+2. **Should a combo in the allowlist imply its deployments?** An allowlist names virtual models or combos, **not** raw deployments — deployments are an implementation detail and a key pinned to one is pinned past the router. Default: yes, virtual models and combos only.
+
+   **AMENDED 2026-12-05 (owner):** a **raw deployment name is accepted**, which is the opposite of the default written here. The reason is empirical: `model_name` in `config.yaml` *is* the deployment name (`sabiroute-groq`, `sabiroute-openai`), and it is the string operators copy out of that file into an allowlist. Refusing it would turn the most likely correct action into a startup error, and the error would be correct-looking while rejecting the real catalogue. A combo still implies its deployments at resolution time; a deployment name pins that one deployment, which is a choice the operator is allowed to make knowingly.
+
+   The resolution-time consequence is real and stated: an allowlist naming a **combo** stays valid when the combo's members change, while an allowlist naming a **deployment** does not follow the router. That is the trade the owner accepted.
 3. **403 vs 404 for a disallowed model.** `404 model_not_found` hides the catalog from an unauthorized key; `403 model_not_allowed` tells the client the model exists but is not theirs. Default: **403**, because the client already authenticated and the failure is a policy decision, not a lookup miss.
 4. **Does `GET /v1/models` belong here or in FS-001 M0?** Default: here — it is the allowlist's read surface and shipping it twice is how the two diverge.
 
 ## Approval
 
-- [x] Open questions 1–4 answered or defaults accepted (`None` = all models; virtual models and combos only; 403 `model_not_allowed`; `/v1/models` ships here, not in FS-001 M0).
+- [x] Open questions 1–4 answered or defaults accepted (`None` = all models; virtual models, combos **and raw deployment names** — 2026-12-05 amendment to Q2; 403 `model_not_allowed`; `/v1/models` ships here, not in FS-001 M0).
 - [x] I accept that this document amends `SCOPE_v1.md`.
 - [x] I accept a nullable additive column on `api_keys` with `NULL` meaning "all models", and no backfill.
 - [x] I accept that eligibility enforcement lives before health and scoring.
@@ -110,3 +114,13 @@ Approved by: SabiRoute owner  Date: 2026-12-04  Conditions: none
 ## Dependency on FS-002
 
 None in either direction. FS-002 can ship first; it does not consult allowlists. FS-003 changes routing eligibility; a webhook delivered for a `request.failed` that was actually a `model_not_allowed` 403 is correct under FS-002's rule ("named failure category other than client" — a 403 is classified `client`, so it does **not** fire a webhook). No order constraint.
+
+## Decision record
+
+| # | Question | Decision (owner, 2026-12-05) | Where it is enforced |
+|---|---|---|---|
+| — | Stale allowlist row at boot: fail closed (503) or hard-exit the process? | **Fail closed, 503.** One bad row may not take the gateway down; the fault is logged at the startup boundary and key management refuses rather than serving grants it cannot verify. | `gateway.validate_key_allowlists`, `_key_store_unavailable` |
+| 1 | `allowed_models=None` | **None = every model.** No backfill; a key refresh must not become an unrequested 403. | the column and both stores |
+| 2 | Combo implies deployments? | **Amendment: raw deployment names are accepted.** See Q2 above. | `model_discovery.resolvable_models` |
+| 3 | 403 vs 404 | **403 `model_not_allowed`**, echoing the caller's own allowlist. | `api/completions.py` eligibility step |
+| 4 | `/v1/models` home | **Here, not FS-001 M0.** | `api/model_discovery.py` |
