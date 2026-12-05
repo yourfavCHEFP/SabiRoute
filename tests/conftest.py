@@ -1,5 +1,31 @@
 from __future__ import annotations
 
+# ---------------------------------------------------------------------------
+# Make spawned subprocesses test THIS tree, not the main checkout.
+#
+# The shared venv installs sabiroute as an editable package whose
+# `_editable_impl_sabiroute.pth` points at /Users/airm2/My ML Hub/SabiRoute/src.
+# Any test that starts a server in a subprocess (uvicorn, the a11y census) is
+# therefore importing main-checkout code rather than the worktree under test,
+# so its result says nothing about this branch.
+#
+# Prepending this checkout's src to PYTHONPATH fixes it for every child process
+# at once: PYTHONPATH precedes site-packages on sys.path, so this wins over the
+# .pth. The venv itself is deliberately left untouched.
+# ---------------------------------------------------------------------------
+import os as _os
+import sys as _sys
+from pathlib import Path as _Path
+
+_SRC = str(_Path(__file__).resolve().parents[1] / "src")
+_existing = _os.environ.get("PYTHONPATH", "")
+_entries = [e for e in _existing.split(_os.pathsep) if e]
+if _SRC not in _entries:
+    _os.environ["PYTHONPATH"] = _os.pathsep.join([_SRC, *_entries]) if _entries else _SRC
+if _SRC not in _sys.path:
+    _sys.path.insert(0, _SRC)
+
+
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime

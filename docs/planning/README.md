@@ -59,7 +59,7 @@ Call the conductor anytime: `/sabi-build status`, `/sabi-build next` (or paste `
 | D1 | FS-001 discovery (read-only) | prompts/01 | none | n/a | | Not started |
 | A-1 | Capability evidence + route-decision record (features 1, 4) | FS-002_capability_evidence_and_route_decision_record.md | S0 | Yes | feat/phase23-capability-evidence | In review |
 | A-2 | Cost provenance (feature 3) | FS-003_cost_provenance.md | A-1 | Yes | feat/phase24-cost-provenance | In review |
-| A-3 | Failure drills (feature 2) | FS-004 (to write) | A-1 | No | | Not started |
+| A-3 | Failure drills (feature 2) | FS-004_failure_drills.md | A-1 | Yes | feat/phase25-failure-drills | In review |
 | K-1 | `/v1/models` + Anthropic Messages, non-streaming (A1 M0, M1) | FS-001 | S0, D1 | No | | Not started |
 | K-2 | Anthropic streaming + tool use (A1 M2) | FS-001 | K-1 | No | | Not started |
 | K-3 | OpenAI Responses (A1 M3) | FS-001 | K-2 | No | | Not started |
