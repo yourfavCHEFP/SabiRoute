@@ -658,8 +658,37 @@ def test_a_bad_policy_file_reaches_the_operator_as_a_code(tmp_path, monkeypatch,
 
     assert _config(["validate", "--file", str(good)]) == 2
     err = capsys.readouterr().err
-    assert "unknown_alias" in err
+    # Exactly once: the wrapper used to repeat the code in its own message, and
+    # a containment check cannot tell one code from two.
+    assert err.count("unknown_alias") == 1, err
     assert "Traceback" not in err
+
+
+def test_a_missing_base_config_named_by_the_environment_refuses_the_cli(
+    tmp_path, monkeypatch, capsys
+):
+    """r1's probe: `load_config()` with no path read config/config.yaml anyway.
+
+    A start reads SABIROUTE_CONFIG_PATH (gateway.py:231), so the cross-check
+    must too. With no stubbing, only the environment path can produce this
+    refusal: the repository's own config.yaml exists and would validate.
+    """
+    from sabiroute.commands import _config
+
+    monkeypatch.delenv("SABIROUTE_POLICY_FILE", raising=False)
+    missing = tmp_path / "absent" / "config.yaml"
+    monkeypatch.setenv("SABIROUTE_CONFIG_PATH", str(missing))
+
+    good = tmp_path / "good.yaml"
+    good.write_text(
+        "schema_version: 1\npolicy_name: p\nroutes:\n"
+        "  - alias: sabiroute-openai\n    policy: fast\n"
+    )
+
+    assert _config(["validate", "--file", str(good)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("config_missing:"), err
+    assert str(missing) in err
 
 
 def test_a_missing_config_file_prints_its_own_code(tmp_path, monkeypatch, capsys):
@@ -702,3 +731,28 @@ def test_the_wrapped_policy_code_survives_verbatim() -> None:
     # The attribute is what commands.py prints; assert the contract directly.
     exc = ConfigLoadError("policy x: nope", code=CODE_UNKNOWN_ALIAS)
     assert exc.code == CODE_UNKNOWN_ALIAS
+
+
+def test_an_unusable_base_config_is_a_code_not_a_traceback(tmp_path, monkeypatch, capsys):
+    """r1's probe: an empty SABIROUTE_CONFIG_PATH exited 1 with a traceback.
+
+    The base config parses and then fails validation, which raised outside
+    ConfigLoadError while the cross-check caught only that type.
+    """
+    from sabiroute.commands import _config
+
+    monkeypatch.delenv("SABIROUTE_POLICY_FILE", raising=False)
+    empty = tmp_path / "empty.yaml"
+    empty.write_text("# no deployments\n")
+    monkeypatch.setenv("SABIROUTE_CONFIG_PATH", str(empty))
+
+    good = tmp_path / "good.yaml"
+    good.write_text(
+        "schema_version: 1\npolicy_name: p\nroutes:\n"
+        "  - alias: sabiroute-openai\n    policy: fast\n"
+    )
+
+    assert _config(["validate", "--file", str(good)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("config_schema:"), err
+    assert "Traceback" not in err

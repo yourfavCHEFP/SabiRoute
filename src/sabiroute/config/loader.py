@@ -8,6 +8,7 @@ from typing import Any, cast
 
 import yaml
 from dotenv import find_dotenv, load_dotenv
+from pydantic import ValidationError
 
 from .models import SabiRouteConfig
 from .validation import ConfigValidationError, validate_config
@@ -24,12 +25,14 @@ CODE_CONFIG_SCHEMA = "config_schema"
 CODE_CONFIG_ENV = "config_env"
 
 
-class ConfigLoadError(ValueError):
+class ConfigLoadError(ConfigValidationError):
     """Raised when a configuration file cannot be loaded or parsed.
 
     Carries its own `code` so callers print it directly instead of parsing a
     code out of the message, which broke as soon as a path or message held a
-    colon.
+    colon. It subclasses `ConfigValidationError` because callers already
+    treat a validation failure as a config-file fault, and a file that
+    parses but cannot be used is exactly that.
     """
 
     def __init__(self, message: str, *, code: str = CODE_CONFIG_SCHEMA) -> None:
@@ -145,8 +148,15 @@ def load_config(config_path: str | Path | None = None) -> SabiRouteConfig:
     """
 
     raw_config = load_raw_config(config_path)
-    config = SabiRouteConfig.from_mapping(raw_config)
-    config = validate_config(config)
+    # A config file that parses but cannot be used is still a config-file
+    # fault, and callers dispatch on that one type. Folding both stages into
+    # ConfigLoadError keeps a malformed field or an empty model_list from
+    # escaping as a bare traceback.
+    try:
+        config = SabiRouteConfig.from_mapping(raw_config)
+        config = validate_config(config)
+    except (ValidationError, ConfigValidationError) as exc:
+        raise ConfigLoadError(str(exc), code=CODE_CONFIG_SCHEMA) from exc
 
     from ..policy import (
         PolicyError,

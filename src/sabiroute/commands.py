@@ -36,6 +36,16 @@ def _option(args: list[str], name: str) -> str | None:
     return None
 
 
+def _refusal_code(exc: Exception) -> str:
+    """The stable code naming why a start would refuse this config."""
+    code = getattr(exc, "code", None)
+    if code is not None:
+        return str(code)
+    from .config.loader import CODE_CONFIG_SCHEMA
+
+    return CODE_CONFIG_SCHEMA
+
+
 def dispatch(argv: list[str]) -> int:
     command = argv[0]
     rest = argv[1:]
@@ -111,7 +121,7 @@ def _config(args: list[str]) -> int:
     except (ConfigLoadError, PolicyError) as exc:
         # The same refusal a start gives: a clean code and exit 2, not a
         # traceback. A bad SABIROUTE_POLICY_FILE lands here.
-        print(f"{exc.code}: {exc}", file=sys.stderr)
+        print(f"{_refusal_code(exc)}: {exc}", file=sys.stderr)
         return EXIT_POLICY
 
     try:
