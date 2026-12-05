@@ -175,3 +175,16 @@ FS-001 closing (endpoint/alias management, playground) or on the catalogue being
 measured (free-tier discovery). These decisions remove the guessing from the
 rows they cover rather than opening new build work — which is the honest result,
 not a shortfall.
+
+### Amendment 2026-12-05 — FS-001 is closed
+
+Decision 5's condition has been met. FS-001's milestones are all settled: M0
+shipped under FS-003, M1–M3 complete, M4 is feature 9's work (not FS-001's),
+M5a merged as PR #59 and M5b as PR #60. FS-007 (endpoint/alias management)
+merged as PR #58 and was built on FS-001's translator as §3 required.
+
+**What this does and does not change.** The hold on MCP / a2a / acp is lifted
+*as a condition*, not as an authorization: the agent-protocol work now needs its
+own accepted spec before any slice starts (CLAUDE.md §12). It is a product
+decision about a new surface, not Tier B finishing. "Playground" stays gated on
+A1, which is still open.
