@@ -9,11 +9,20 @@ class Metrics:
     requests_successful: int = 0
     requests_failed: int = 0
     requests_rate_limited: int = 0
+    decision_record_write_failures: int = 0
     _by_model: dict[str, int] = field(default_factory=dict)
 
     def record_request(self, model: str) -> None:
         self.requests_total += 1
         self._by_model[model] = self._by_model.get(model, 0) + 1
+
+    def record_decision_record_write_failure(self) -> None:
+        """Count a decision record the fail-soft writer could not store.
+
+        FS-002 requires the gap to increment a metric instead of vanishing:
+        the request still succeeds, but the queryable projection is missing.
+        """
+        self.decision_record_write_failures += 1
 
     def record_success(self) -> None:
         self.requests_successful += 1

@@ -19,10 +19,13 @@ no parameter through which prompt or user content could arrive.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Iterable
 from uuid import uuid4
+
+logger = logging.getLogger(__name__)
 
 #: Bumped when the record's shape changes incompatibly. Stored on every row so
 #: a replay knows which reader semantics apply.
@@ -260,6 +263,13 @@ def write_decision(bind: Any, record: DecisionRecord) -> bool:
                     )
                 )
     except Exception:
+        # Fail-soft by contract, but never silent: a dropped record is a
+        # diagnostics gap the operator has to be able to see. The counter is
+        # incremented by the caller; this line leaves the trace on record.
+        logger.exception(
+            "decision record write failed for logical_request_id=%s",
+            record.logical_request_id,
+        )
         return False
     return True
 

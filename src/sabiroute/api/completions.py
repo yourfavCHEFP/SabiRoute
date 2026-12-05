@@ -791,7 +791,8 @@ async def chat_completions(
             _rid = request_id
         except (UnboundLocalError, NameError):
             _rid = ""
-        _persist_decision_record(store, _rid, _cls, _rd)
+        if not _persist_decision_record(store, _rid, _cls, _rd):
+            state.metrics.record_decision_record_write_failure()
         n_features = len(_prf)
         n_outcomes = len(_rd)
         if n_features < n_outcomes:
@@ -969,7 +970,8 @@ async def chat_completions(
             _frid = request_id
         except (UnboundLocalError, NameError):
             _frid = ""
-        _persist_decision_record(store, _frid, _fcls, _final_decisions)
+        if not _persist_decision_record(store, _frid, _fcls, _final_decisions):
+            state.metrics.record_decision_record_write_failure()
         final_event = replace(
             event,
             final_deployment=None,
@@ -2302,7 +2304,7 @@ def _persist_decision_record(
     request_id: str,
     classification: Any,
     routing_decisions: list[dict[str, Any]],
-) -> None:
+) -> bool:
     """Write the normalized decision record for this logical request.
 
     FS-002 Part 2. Called once per request, after the attempt list is final.
@@ -2315,7 +2317,7 @@ def _persist_decision_record(
     """
     engine = getattr(store, "_engine", None)
     if engine is None or not routing_decisions:
-        return
+        return True
     # Imported here rather than at module scope: sabiroute.decisions pulls in
     # security.store, and importing that during completions' own module load
     # perturbs the exception identity other tests rely on.
@@ -2346,7 +2348,7 @@ def _persist_decision_record(
         selection_reason=last.get("selection_reason"),
         events=events_from_attempts(routing_decisions),
     )
-    write_decision(engine, record)
+    return write_decision(engine, record)
 
 
 def _routing_attempt_event(
