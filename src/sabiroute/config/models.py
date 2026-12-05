@@ -28,6 +28,12 @@ class DeploymentConfig(BaseModel):
     input_cost_per_million_tokens: Decimal | None = Field(default=None, ge=0)
     output_cost_per_million_tokens: Decimal | None = Field(default=None, ge=0)
     capabilities: dict[Capability, CapabilityDeclaration] | None = None
+    #: FS-002 optional per-deployment evidence block, keyed by capability name.
+    #: Declared explicitly so it validates at startup like every other config
+    #: section instead of riding through ``extra="allow"`` unvalidated. Absent
+    #: means the evidence layer stays unconfigured and declarations alone
+    #: continue to admit a capability.
+    capability_evidence: dict[str, dict[str, Any]] | None = None
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @field_validator("capabilities", mode="before")

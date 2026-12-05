@@ -27,6 +27,7 @@ from .quotas import QuotaPolicy
 from .routing.combos import ComboRegistry
 from .routing.health import HealthRegistry
 from .routing.policies import PolicyRegistry
+from .evidence import build_evidence_from_config
 from .routing.router import Router
 from .routing.scoring import ScoringSettings
 from .security.keys import ApiKeyStore
@@ -282,6 +283,13 @@ def build_gateway_state(
             max_signal_age_seconds=config.routing_scoring.max_signal_age_seconds,
         ),
         latency=latency,
+        # FS-002: the loader has to be called or nothing loads, and an empty
+        # set is falsy so an unconfigured deployment keeps declaration-only
+        # behaviour (spec: loading is off unless configured).
+        evidence=build_evidence_from_config(
+            (deployment.model_name, deployment.capability_evidence)
+            for deployment in config.model_list
+        ),
     )
 
     if client is None:
@@ -419,6 +427,12 @@ def empty_gateway_state(*, client: LiteLLMClient | None = None) -> GatewayState:
         health=health,
         policies=policies,
         latency=latency,
+        # FS-002: same loader at this site. A default-constructed config has an
+        # empty model_list, so this yields an empty (falsy) evidence set.
+        evidence=build_evidence_from_config(
+            (deployment.model_name, deployment.capability_evidence)
+            for deployment in config.model_list
+        ),
     )
 
     return GatewayState(
