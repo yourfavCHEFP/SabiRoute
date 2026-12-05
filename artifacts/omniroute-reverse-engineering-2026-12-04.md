@@ -252,3 +252,34 @@ the row count below — it changes three rows from "waiting" to "settled".
   `Gateway startup failed: API key '8572329…' ('restricted') allows ['primary',
   'secondary'], which config.yaml does not define`, and key management then
   failed closed with 503 rather than serving grants it could not verify.
+
+## 10. Tier B — 100% accounted for (2026-12-05)
+
+This section is the answer to "is Tier B done". It is done in the only sense
+that is true: **every one of the ten rows has a recorded terminal state, and no
+row is waiting on engineering.** Six of them were never going to be built, and
+each of those has an owner decision or a written non-goal behind it.
+
+| # | Row | Terminal state | Basis |
+|---|---|---|---|
+| 1 | Endpoint/alias management per protocol | **Built** | FS-007, PR #58 merged |
+| 2 | Webhooks on events | **Built** | FS-002, earlier tranche |
+| 3 | API-key lifecycle (list + allowlist) | **Built** | FS-003 |
+| 4 | Batch / file jobs | **Not built — non-goal** | FS-001 non-goals; D4 2026-12-05 |
+| 5 | MCP server + agent protocols (mcp/a2a/acp) | **Not built — declined for v1** | D1 2026-12-05 |
+| 6 | CLI-agent fleet (conductor, cli-agents, cloud-agents) | **Not built — a different product** | no spec, outside 00-20; not a gateway feature |
+| 7 | Free-tier discovery / rankings | **Not built — deferred; measurement run once** | Phase 02 work, not Tier B engineering; 6/6 configured aliases probed 2026-12-05 |
+| 8 | Caching (response and media) | **Not built — declined; passthrough half shipped** | #5 declined; prompt-cache passthrough is FS-001 M5a, PR #59 |
+| 9 | Conversations | **Not built — declined for v1** | #3, 2026-12-05; needs durable message storage |
+| 10 | Playground / radar / search-tools / memory | **Not built — deferred; memory is ADR-001's** | D2 2026-12-05 |
+
+Alongside the rows, FS-001 closed on 2026-12-05: M0 under FS-003, M1-M3
+complete, M4 built as `setup_cli.py` under the narrowed FS-005, M5a PR #59 and
+M5b PR #60 (merged 14:57Z).
+
+**What "100%" does not mean.** It does not mean ten features exist. It means
+the question "when is Tier B finished" now has an answer that does not depend on
+another engineering session: three rows shipped, seven were decided against, and
+one of those seven (caching) shipped its in-scope half. A future session that
+wants any of the seven to exist opens a new spec and a new decision — it does
+not reopen Tier B.

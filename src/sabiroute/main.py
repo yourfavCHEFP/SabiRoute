@@ -287,12 +287,17 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
 
 
 CLI_USAGE = """Usage: sabiroute [OPTIONS]
+       sabiroute setup <client> [--base-url URL] [--write PATH]
 
 Run the SabiRoute API with uvicorn. Configuration comes from environment
 variables (see .env.example); this command takes no positional arguments.
 
 Options:
   -h, --help   Show help without starting the server.
+
+Commands:
+  setup        Print a client configuration that points at SabiRoute.
+               Dry run by default; see `sabiroute setup --help`.
 """
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -305,6 +310,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args in (["-h"], ["--help"]):
         print(CLI_USAGE)
         return
+    if args and args[0] == "setup":
+        # FS-001 M4: `sabiroute setup <client>` prints client config and is a
+        # dry run unless --write names a path. It never reads or writes a key.
+        from .setup_cli import run_setup  # noqa: PLC0415 - keeps startup lean
+
+        raise SystemExit(run_setup(args[1:]))
     if args:
         print(CLI_USAGE, file=sys.stderr)
         raise SystemExit(f"Unknown arguments: {' '.join(args)}")
