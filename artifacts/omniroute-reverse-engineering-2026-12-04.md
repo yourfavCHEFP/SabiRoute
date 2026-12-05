@@ -236,3 +236,13 @@ on.
 - The migration is exercised against PostgreSQL in both directions: a fresh
   database gets the column, and a table with the column dropped gets it
   re-added additively with existing rows left `NULL`.
+- The a11y census (`scripts/phase15_a11y_tree_verify.mjs`) ran against that
+  live server: **18/18 checks passed**, with A16 confirming every Tier A view
+  renders the title it owns — `chains`, `traces`, `spend`, `cooldowns`,
+  `protocol`, `webhooks`, **`keys`**, `compare`.
+- Startup validation was observed refusing to boot, not merely unit-tested: a
+  database holding a key whose allowlist named `primary` (correct for the test
+  config, absent from `config.yaml`) produced
+  `Gateway startup failed: API key '8572329…' ('restricted') allows ['primary',
+  'secondary'], which config.yaml does not define`, and key management then
+  failed closed with 503 rather than serving grants it could not verify.
