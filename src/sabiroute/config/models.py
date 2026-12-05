@@ -34,6 +34,13 @@ class DeploymentConfig(BaseModel):
     #: means the evidence layer stays unconfigured and declarations alone
     #: continue to admit a capability.
     capability_evidence: dict[str, dict[str, Any]] | None = None
+    #: FS-003 cost provenance (spec line 88). ``price_version`` is the
+    #: owner-supplied label identifying which prices produced a cost, so a past
+    #: settlement can be re-explained against the prices it used.
+    price_version: str | None = None
+    #: Per-deployment currency override. Null means unknown, never an implied
+    #: unit; a disagreement with the config default makes the cost unknown.
+    currency: str | None = None
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @field_validator("capabilities", mode="before")
@@ -209,6 +216,9 @@ class SabiRouteConfig(BaseModel):
     )
     # FS-001 M5b: export is off unless this section or the env says otherwise.
     otel: OtelConfig = Field(default_factory=OtelConfig)
+    #: FS-003: optional account-wide currency default. Null means unknown; no
+    #: code path may substitute USD for it.
+    currency: str | None = None
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @classmethod

@@ -19,6 +19,7 @@ from .api.chat import router as chat_router
 from .api.completions import router as completions_router
 from .api.dashboard import mount_dashboard
 from .api.deadline import DeadlineMiddleware, request_deadline_seconds
+from .api.cost_admin import router as cost_admin_router
 from .api.decisions_admin import router as decisions_admin_router
 from .api.health import router as health_router
 from .api.model_discovery import router as model_discovery_router
@@ -250,6 +251,7 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     # FS-002. Read-only capability and decision-record surface; carries its own
     # require_admin_key dependency, so it is admin-authenticated like admin_router.
     app.include_router(decisions_admin_router)
+    app.include_router(cost_admin_router)
     app.include_router(chat_router)
     from sabiroute.protocols.messages import (
         messages_protocol_enabled,

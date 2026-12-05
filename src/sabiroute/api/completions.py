@@ -46,6 +46,7 @@ from ..request_transform import run as run_transform
 from ..routing.policies import RoutingPolicy
 from ..routing.router import NoCapableDeploymentError, NoHealthyDeploymentError
 from ..security.auth import require_client_key
+from ..cost import COST_SOURCE_UNKNOWN, CostProvenance, resolve_actual_cost
 from ..security.budgets import UnsupportedBudgetRequest, estimate_input_tokens, estimated_cost_usd
 from ..security.keys import (
     MAX_USER_ID_CHARS,
@@ -723,8 +724,15 @@ async def chat_completions(
         tokens: tuple[int | None, int | None, int | None] = (None, None, None),
         failure_category: str | None = None,
         actual_cost: Decimal | None = None,
+        cost_fields: dict[str, Any] | None = None,
         release_budget: bool = False,
     ) -> JSONResponse:
+        # A cost with no labels cannot be stored: that is the defect this
+        # feature exists to remove. Reachable only by a programming error.
+        if actual_cost is not None and cost_fields is None:
+            raise RuntimeError(
+                "a settled request computed a cost but supplied no provenance"
+            )
         nonlocal budget_reserved, quota_reserved, recent_recorded
         # Wait for any in-flight accounting worker before inspecting state:
         # cleanup decisions must observe committed outcomes, not races.
@@ -870,6 +878,7 @@ async def chat_completions(
             estimated_cost_usd=estimated_cost,
             actual_cost_usd=actual_cost,
             routing_decisions=tuple(_rd),
+            **(cost_fields if cost_fields is not None else _NO_COST_FIELDS),
             feature_schema_version=FEATURE_SCHEMA_VERSION if _prf else None,
             pre_routing_features=tuple(_prf),
         )
@@ -1057,8 +1066,11 @@ async def chat_completions(
             estimated_input_tokens=estimated_input or None,
             reserved_tokens=reserved_tokens if budget_reserved else None,
             estimated_cost_usd=estimated_cost,
+            # A cancelled request settles no cost, so it carries no provenance.
+            # Unchanged from before FS-003's fix: only the settled path labels.
             actual_cost_usd=None,
             routing_decisions=tuple(routing_decisions),
+            **_NO_COST_FIELDS,
             feature_schema_version=FEATURE_SCHEMA_VERSION if pre_routing_features else None,
             pre_routing_features=tuple(pre_routing_features),
         )
@@ -1654,9 +1666,10 @@ async def chat_completions(
                 if provider_usage_unknown
                 else _sum_actual_tokens(actual_usage_parts),
                 failure_category="client_cancelled",
-                actual_cost=_actual_cost(
+                actual_cost=(_prov := _cost_provenance(
                     state, cost_usage_parts, provider_usage_unknown
-                ),
+                )).cost_usd,
+                cost_fields=_cost_fields(state, _prov),
                 release_budget=False,
             )
             raise exc
@@ -1720,9 +1733,10 @@ async def chat_completions(
                     tokens=(None, None, None)
                     if provider_usage_unknown
                     else _sum_actual_tokens(actual_usage_parts),
-                    actual_cost=_actual_cost(
+                    actual_cost=(_prov := _cost_provenance(
                         state, cost_usage_parts, provider_usage_unknown
-                    ),
+                    )).cost_usd,
+                    cost_fields=_cost_fields(state, _prov),
                     release_budget=not attempted,
                     failure_category=attempt_denial,
                 )
@@ -1809,7 +1823,10 @@ async def chat_completions(
                 tokens=(None, None, None)
                 if provider_usage_unknown
                 else _sum_actual_tokens(actual_usage_parts),
-                actual_cost=_actual_cost(state, cost_usage_parts, provider_usage_unknown),
+                actual_cost=(_prov := _cost_provenance(
+                    state, cost_usage_parts, provider_usage_unknown
+                )).cost_usd,
+                cost_fields=_cost_fields(state, _prov),
                 release_budget=not attempted,
                 failure_category="telemetry_snapshot_invalid",
             )
@@ -1838,7 +1855,10 @@ async def chat_completions(
                 tokens=(None, None, None)
                 if provider_usage_unknown
                 else _sum_actual_tokens(actual_usage_parts),
-                actual_cost=_actual_cost(state, cost_usage_parts, provider_usage_unknown),
+                actual_cost=(_prov := _cost_provenance(
+                    state, cost_usage_parts, provider_usage_unknown
+                )).cost_usd,
+                cost_fields=_cost_fields(state, _prov),
                 release_budget=not attempted,
                 failure_category="telemetry_snapshot_invalid",
             )
@@ -2073,9 +2093,10 @@ async def chat_completions(
                 tokens=(None, None, None)
                 if provider_usage_unknown
                 else _sum_actual_tokens(actual_usage_parts),
-                actual_cost=_actual_cost(
+                actual_cost=(_prov := _cost_provenance(
                     state, cost_usage_parts, provider_usage_unknown
-                ),
+                )).cost_usd,
+                cost_fields=_cost_fields(state, _prov),
                 release_budget=not attempted,
                 failure_category="provider_exception",
             )
@@ -2232,7 +2253,10 @@ async def chat_completions(
                     if provider_usage_unknown
                     else (usage or _sum_actual_tokens(actual_usage_parts)),
                     failure_category=category,
-                    actual_cost=_actual_cost(state, cost_usage_parts, provider_usage_unknown),
+                    actual_cost=(_prov := _cost_provenance(
+                state, cost_usage_parts, provider_usage_unknown
+            )).cost_usd,
+            cost_fields=_cost_fields(state, _prov),
                     release_budget=not attempted,
                 )
                 if client_cancelled:
@@ -2312,7 +2336,10 @@ async def chat_completions(
             tokens=(None, None, None)
             if provider_usage_unknown
             else _sum_actual_tokens(actual_usage_parts),
-            actual_cost=_actual_cost(state, cost_usage_parts, provider_usage_unknown),
+            actual_cost=(_prov := _cost_provenance(
+                state, cost_usage_parts, provider_usage_unknown
+            )).cost_usd,
+            cost_fields=_cost_fields(state, _prov),
             release_budget=not attempted,
         )
         return durable
@@ -2330,7 +2357,10 @@ async def chat_completions(
             tokens=(None, None, None)
             if provider_usage_unknown
             else _sum_actual_tokens(actual_usage_parts),
-            actual_cost=_actual_cost(state, cost_usage_parts, provider_usage_unknown),
+            actual_cost=(_prov := _cost_provenance(
+                state, cost_usage_parts, provider_usage_unknown
+            )).cost_usd,
+            cost_fields=_cost_fields(state, _prov),
             release_budget=not attempted,
             failure_category="deadline_exceeded",
         )
@@ -2347,9 +2377,59 @@ async def chat_completions(
         tokens=(None, None, None)
         if provider_usage_unknown
         else _sum_actual_tokens(actual_usage_parts),
-        actual_cost=_actual_cost(state, cost_usage_parts, provider_usage_unknown),
+        actual_cost=(_prov := _cost_provenance(
+                state, cost_usage_parts, provider_usage_unknown
+            )).cost_usd,
+            cost_fields=_cost_fields(state, _prov),
         release_budget=not attempted,
         failure_category=last_error_category or "upstream_error",
+    )
+
+
+def _cost_provenance(
+    state: GatewayState,
+    parts: list[tuple[str, tuple[int | None, int | None, int | None]]],
+    has_unknown_usage: bool,
+) -> CostProvenance:
+    """Labelled actual cost for one logical request.
+
+    The parts are joined to config prices, currency and price_version here, then
+    handed to :func:`sabiroute.cost.resolve_actual_cost`. That function owns the
+    cost/provenance invariant, so returning a priced figure under an ``unknown``
+    label — or summing two units — is impossible by construction rather than by
+    the caller remembering to check.
+    """
+    # Prices are authoritative on the registered deployment; currency and the
+    # price label come from the matching config entry, which is where an owner
+    # sets them.
+    config = getattr(state, "config", None)
+    entries = {
+        getattr(entry, "model_name", None): entry
+        for entry in getattr(config, "model_list", ()) or ()
+    }
+    joined = []
+    for deployment, (prompt, completion, _total) in parts:
+        entry = entries.get(deployment)
+        registered = None
+        try:
+            registered = state.registry.get(deployment)
+        except Exception:
+            registered = None
+        joined.append(
+            (
+                deployment,
+                getattr(registered, "input_cost_per_million_tokens", None),
+                getattr(registered, "output_cost_per_million_tokens", None),
+                prompt,
+                completion,
+                getattr(entry, "currency", None),
+                getattr(entry, "price_version", None),
+            )
+        )
+    return resolve_actual_cost(
+        joined,
+        has_unknown_usage=has_unknown_usage,
+        config_currency=getattr(config, "currency", None),
     )
 
 
@@ -2358,23 +2438,8 @@ def _actual_cost(
     parts: list[tuple[str, tuple[int | None, int | None, int | None]]],
     has_unknown_usage: bool,
 ) -> Decimal | None:
-    if has_unknown_usage or not parts:
-        return None
-    total = Decimal(0)
-    for deployment_name, (prompt, completion, _) in parts:
-        if prompt is None or completion is None:
-            return None
-        deployment = state.registry.get(deployment_name)
-        input_price = deployment.input_cost_per_million_tokens
-        output_price = deployment.output_cost_per_million_tokens
-        if input_price is None or output_price is None:
-            return None
-        total += (
-            Decimal(prompt) * Decimal(str(input_price))
-            + Decimal(completion) * Decimal(str(output_price))
-        ) / Decimal(1_000_000)
-    return total
-
+    """Backwards-compatible view of the labelled cost."""
+    return _cost_provenance(state, parts, has_unknown_usage).cost_usd
 
 def _persist_decision_record(
     store: Any,
@@ -2427,6 +2492,28 @@ def _persist_decision_record(
     )
     return write_decision(engine, record)
 
+
+#: Labels for a path that computed no cost at all. Never used on a settled
+#: request: a real cost without labels raises below rather than defaulting.
+_NO_COST_FIELDS: dict[str, Any] = {
+    "cost_source": COST_SOURCE_UNKNOWN,
+    "currency": None,
+    "price_version": None,
+}
+
+
+def _cost_fields(state: GatewayState, provenance: CostProvenance) -> dict[str, Any]:
+    """FS-003 provenance columns, taken verbatim from the resolved record."""
+    if provenance.currency_mismatch:
+        try:
+            state.metrics.record_cost_currency_mismatch()
+        except Exception:  # pragma: no cover - a metric must never fail a request
+            pass
+    return {
+        "cost_source": provenance.cost_source,
+        "currency": provenance.currency,
+        "price_version": provenance.price_version,
+    }
 
 def _routing_attempt_event(
     *,

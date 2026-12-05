@@ -1,6 +1,6 @@
 # FS-003: Cost provenance and budget reconciliation
 
-- **Status:** Proposed (see `APPROVALS.md`). Not accepted; no code may start until the owner accepts it.
+- **Status:** Accepted 2026-12-05 (see `APPROVALS.md`). Acceptance keys to this document path; the `FS-003` number collides with `FS-003_api_key_lifecycle.md` and is not resolved here.
 - **Date / owner:** 2 December 2026 / SabiRoute owner
 - **Phase:** 24 in `PHASE_MAP.md` (Proposed, unsigned — number provisional). Existing phases touched: 07 (observability), 10 (budgets and rate limits), 14 (benchmarks), 18 (regression tests). Phases 00–20 are not renumbered.
 - **Base commit:** `fd78413cdf58f9f0b64765a3b1c4c904b895d727`. Working tree has tracked edits to `docs/capabilities.md` and `docs/planning/APPROVALS.md` from other work; evidence below is read from the committed tree. Part 2 preflight requires a clean tracked tree (`prompts/02_sliceA_evidence.md:41`).
@@ -154,4 +154,4 @@ Assumptions: no provider-reported cost (Q2 default), so `provider_reported` is d
 
 ## Approval
 
-Approved by: ______ Date: ______ Conditions: ______
+Approved by: SabiRoute owner  Date: 2026-12-05  Conditions: none

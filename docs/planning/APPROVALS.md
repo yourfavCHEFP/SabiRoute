@@ -75,3 +75,21 @@ Status: **Accepted (2026-12-04, owner).**
 Approved by: SabiRoute owner  Date: 2026-12-04  Conditions: none
 
 *Recording note 2026-12-04: entered by the agent on the owner's explicit instruction ("Accept both"); the acceptance is the owner's.*
+
+## FS-003 cost provenance (docs/planning/FS-003_cost_provenance.md)
+Status: **Accepted (2026-12-05, owner).**
+
+Acceptance keys to the document path, not the number: the `FS-003` label collides with
+`FS-003_api_key_lifecycle.md`, which is a different feature and was accepted separately on
+2026-12-04. Renumbering is an owner call and is raised separately; this entry leaves both
+existing FS-002 and FS-003 entries untouched.
+
+Basis: `docs/planning/PHASE_MAP.md:16` assigns phase 24 to FS-003 (cost provenance and budget
+reconciliation), and the owner's phase 21–27 authorization names phase 24 as authorized work.
+
+Approved by: SabiRoute owner  Date: 2026-12-05  Conditions: none
+
+*Recording note 2026-12-05: entered by the agent on the owner's explicit phase 21–27
+authorization (relayed by orch-lead@factory, 2026-12-05 02:31Z); the acceptance is the owner's.
+The authorization itself is not a repository document, so this note records the relay rather
+than citing a file.*
