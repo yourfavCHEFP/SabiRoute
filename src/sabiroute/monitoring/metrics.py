@@ -10,6 +10,7 @@ class Metrics:
     requests_failed: int = 0
     requests_rate_limited: int = 0
     decision_record_write_failures: int = 0
+    cost_currency_mismatch: int = 0
     _by_model: dict[str, int] = field(default_factory=dict)
 
     def record_request(self, model: str) -> None:
@@ -23,6 +24,15 @@ class Metrics:
         the request still succeeds, but the queryable projection is missing.
         """
         self.decision_record_write_failures += 1
+
+    def record_cost_currency_mismatch(self) -> None:
+        """Count a request whose cost could not be stated in one unit.
+
+        FS-003 catspec line 132: when a deployment's currency disagrees with
+        the config default the row's cost is unknown and the mismatch is
+        counted, so the reconciliation work has a size.
+        """
+        self.cost_currency_mismatch += 1
 
     def record_success(self) -> None:
         self.requests_successful += 1
@@ -43,5 +53,6 @@ class Metrics:
             # FS-002: a counter no surface reports is the same silent gap the
             # fail-soft writer was rejected for. /admin/metrics serves this.
             "decision_record_write_failures": self.decision_record_write_failures,
+            "cost_currency_mismatch": self.cost_currency_mismatch,
             "requests_by_model": dict(self._by_model),
         }

@@ -2381,12 +2381,32 @@ def _cost_fields(
         if getattr(candidate, "model_name", None) == deployment:
             entry = candidate
             break
+    config_default = getattr(state.config, "currency", None)
+    deployment_currency = getattr(entry, "currency", None)
+    currency = effective_currency(
+        config_default=config_default,
+        deployment_currency=deployment_currency,
+    )
+    # FS-003 spec line 132: a deployment whose currency disagrees with the
+    # config default cannot be stated in one unit, so the cost becomes unknown
+    # and the disagreement is counted rather than silently mixed.
+    if (
+        config_default
+        and deployment_currency
+        and str(config_default).strip().upper() != str(deployment_currency).strip().upper()
+    ):
+        try:
+            state.metrics.record_cost_currency_mismatch()
+        except Exception:  # pragma: no cover - metric must never fail a request
+            pass
+        return {
+            "cost_source": COST_SOURCE_UNKNOWN,
+            "currency": None,
+            "price_version": getattr(entry, "price_version", None),
+        }
     return {
         "cost_source": COST_SOURCE_ACTUAL_CONFIG_PRICE,
-        "currency": effective_currency(
-            config_default=getattr(state.config, "currency", None),
-            deployment_currency=getattr(entry, "currency", None),
-        ),
+        "currency": currency,
         "price_version": getattr(entry, "price_version", None),
     }
 
