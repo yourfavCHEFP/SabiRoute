@@ -186,5 +186,7 @@ merged as PR #58 and was built on FS-001's translator as §3 required.
 **What this does and does not change.** The hold on MCP / a2a / acp is lifted
 *as a condition*, not as an authorization: the agent-protocol work now needs its
 own accepted spec before any slice starts (CLAUDE.md §12). It is a product
-decision about a new surface, not Tier B finishing. "Playground" stays gated on
-A1, which is still open.
+decision about a new surface, not Tier B finishing. "Playground" named A1 as its
+prerequisite and A1 is FS-001, which is now closed, so that prerequisite is
+satisfied — but playground has no Accepted spec either, so it likewise starts
+nothing on its own.
