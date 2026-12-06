@@ -285,9 +285,16 @@ def evidence_from_config(
     raw_claim = str(block.get("claim") or "verified").strip().lower()
     claim: EvidenceClaim = "unsupported" if raw_claim == "unsupported" else "verified"
     raw_source = str(block.get("source") or "config").strip().lower()
-    source: EvidenceSource = (
-        raw_source if raw_source in ("config", "test", "provider-doc", "probe") else "config"
-    )
+    # Narrow by explicit branches: `in` over a tuple of literals does not
+    # convince the type checker that a plain str is one of those literals.
+    if raw_source == "test":
+        source: EvidenceSource = "test"
+    elif raw_source == "provider-doc":
+        source = "provider-doc"
+    elif raw_source == "probe":
+        source = "probe"
+    else:
+        source = "config"
     return EvidenceRecord(
         deployment_id=deployment_id,
         capability=capability,

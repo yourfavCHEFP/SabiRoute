@@ -331,7 +331,11 @@ def _check_ready(document: Mapping[str, Any], errors: list[str]) -> None:
     if ready is None:
         return
     if not isinstance(ready, Mapping) or ready.get("kind") not in READY_KINDS:
-        errors.append("ready.kind must be " + ", ".join(READY_KINDS[:-1]) + f" or {READY_KINDS[-1]}")
+        errors.append(
+            "ready.kind must be "
+            + ", ".join(READY_KINDS[:-1])
+            + f" or {READY_KINDS[-1]}"
+        )
 
 
 def _check_guidance(document: Mapping[str, Any], errors: list[str]) -> None:

@@ -1,5 +1,14 @@
 # Owner decisions still open (as of 2026-12-05)
 
+> **Tier B decisions taken 2026-12-05 (owner: "i accept all recommendations,
+> build now !").** D1 MCP/a2a/acp declined for v1. D2 playground deferred.
+> D3 free-tier re-probe before any spend. D4 batch/file jobs stay a non-goal.
+> D5 FS-005 accepted, narrowed to FS-001 M4 — and M4 is now built
+> (`setup_cli.py`). With those, **Tier B has no buildable row left**: three
+> rows shipped (FS-002, FS-003, FS-007), two were settled by earlier verdicts,
+> and the rest are the declines above. What remains open below is the earlier
+> 00–20 list, not Tier B.
+
 Four decisions are waiting on the owner. Each has a **trigger** - the point at
 which it must be taken - so none of them blocks 00-20 from being
 engineering-complete. A daily reminder on this machine points here (see the
@@ -22,7 +31,10 @@ Everything else in 00-20 is done.
 | 4 | Set `training_authorized: true` | after a human review of real data | hold |
 | 5 | Response caching: adopt or decline | when a correctness case exists | **declined 2026-12-05** |
 | 6 | Conversations: durable message storage | before any engineering | **declined for v1, 2026-12-05** |
-| 7 | MCP / a2a / acp agent protocols | after FS-001 closes | **hold, 2026-12-05** |
+| 7 | MCP / a2a / acp agent protocols | after FS-001 closes | **declined for v1, 2026-12-05 (D1)** |
+| 8 | Playground console surface | after real agents hit the routes | **deferred, 2026-12-05 (D2)** |
+| 9 | Batch / file jobs | — | **stays a non-goal, 2026-12-05 (D4)** |
+| 10 | Setup CLI scope (FS-001 M4) | — | **accepted narrow, 2026-12-05 (D5)** — FS-005, built |
 
 The two that matter today are 1 and 2. 3 is deferred by the Phase 20 review and
 4 is held on the record. Neither 3 nor 4 is a task until its trigger fires.
@@ -54,7 +66,26 @@ is taken up.
 **Unblocks:** Phase 02 (6 of 14 reachable), Phase 11 breadth, and Phase 14's
 cheap-alias exit.
 
-**Do this first, cheaply:** re-run `scripts/probe_capabilities.py`. On
+**Done 2026-12-05 (D3).** Re-ran `scripts/probe_capabilities.py` with
+`SABIROUTE_ENV_FILE` pointing at the live `.env`: **6 of 6 configured aliases
+answered**, 27 requests, no file written, no key printed.
+
+| Alias | streaming | json | tool_use | long_context | vision |
+|---|---|---|---|---|---|
+| sabiroute-groq | OK | `ERROR_400` | OK | `ERROR_429` | n/a |
+| sabiroute-cloudflare | OK | OK | OK | OK | n/a |
+| sabiroute-openrouter | OK | OK | OK | OK | **OK** |
+| sabiroute-nvidia | OK | OK | OK | OK | n/a |
+| sabiroute-cohere | OK | `ERROR_400` | OK | OK | n/a |
+| sabiroute-pollinations | OK | OK | OK | OK | n/a |
+
+Two failures are provider-side and specific, not quota deaths: Groq rejects the
+strict-JSON prompt (`Failed to validate JSON`) and answers 429 on the 12k-token
+probe; Cohere does not accept `response_format`. **Conclusion: fund nothing
+yet** — the "eight blocked aliases" of 2026-11-23 are not a roster of dead
+keys, and the next useful step is Phase 02's breadth work on these six.
+
+Historical note, still the cheapest first move for anyone re-opening this: On
 2026-12-04 six of fourteen were reachable with no config change since
 2026-11-23, which means some of the eight "blocked" aliases are quota resets
 (429) rather than dead keys. Paying for eight accounts to discover three were
@@ -67,6 +98,18 @@ minimax 402, huggingface 402, cerebras 402.
 **Done when:** a re-probe shows how many of the eight are still blocked, and the
 decision is made per alias against that number rather than against the original
 eight.
+
+**Re-probe run 2026-12-05 — and it does NOT close this decision.** The six
+*configured* aliases were probed live (27 requests, no file written, no key
+printed) and **all six answered**: every one supports streaming, JSON, tool use
+and long context, with vision on `sabiroute-openrouter` alone. Two failures are
+provider-specific rather than dead keys — `sabiroute-groq` rejects the
+strict-JSON prompt (`ERROR_400`) and answers 429 on the 12k-token probe;
+`sabiroute-cohere` does not accept `response_format` (`ERROR_400`).
+
+That says the aliases **we run** are healthy. It says nothing about the eight
+unconfigured ones, which is exactly what this decision asks, so the per-alias
+verdict above still waits on each of them being keyed.
 
 **Also parked here, to clear in the same sitting** - two LiteLLM startup warnings
 seen on 2026-12-05, both harmless while every funded alias is reachable, neither
@@ -190,3 +233,8 @@ decision about a new surface, not Tier B finishing. "Playground" named A1 as its
 prerequisite and A1 is FS-001, which is now closed, so that prerequisite is
 satisfied — but playground has no Accepted spec either, so it likewise starts
 nothing on its own.
+
+**Superseded later that day** by the owner's "take Tier B to 100% DONE":
+MCP/a2a/acp is now **declined for v1** (D1) and playground **deferred** (D2),
+so this "hold" no longer reads as pending. The Tier B closure table is §10 of
+`artifacts/omniroute-reverse-engineering-2026-12-04.md`.

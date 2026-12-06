@@ -1,3 +1,4 @@
+
 """FS-007 H0: harness manifest model, validator, registry and schema.
 
 The first block is a port of the reference validator's 19 tests
@@ -14,16 +15,19 @@ the boundary between what the schema accepts and what the validator refuses.
 
 from __future__ import annotations
 
+# ruff: noqa: E402 -- imports below follow deliberate sys.path setup.
 import copy
 import hashlib
 import importlib.util
 import json
 import subprocess
 import sys
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from sabiroute.config.models import HarnessPlaneSettings, SabiRouteConfig
 from sabiroute.harness import (
@@ -424,7 +428,7 @@ class TestModel:
 
     def test_manifest_is_frozen(self) -> None:
         manifest = HarnessManifest.from_mapping(load_example())
-        with pytest.raises(Exception):
+        with pytest.raises(FrozenInstanceError):
             manifest.id = "other"  # type: ignore[misc]
 
     def test_env_variables_merge_connect_and_launch(self) -> None:
@@ -701,19 +705,19 @@ class TestHarnessPlaneConfig:
         assert config.harness_plane.registry_paths == []
 
     def test_unknown_key_in_the_section_is_rejected(self) -> None:
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             SabiRouteConfig.from_mapping(
                 {"harness_plane": {"enabled": False, "registry_path": ["typo"]}}
             )
 
     def test_ttl_and_seat_cap_are_positive(self) -> None:
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             HarnessPlaneSettings(seat_key_ttl_seconds=0)
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             HarnessPlaneSettings(max_seats_per_project=0)
 
     def test_registry_paths_reject_empty_strings(self) -> None:
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             HarnessPlaneSettings(registry_paths=["  "])
 
     def test_repository_config_loads_with_the_plane_off(self) -> None:

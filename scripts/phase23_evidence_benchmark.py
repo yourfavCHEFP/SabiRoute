@@ -1,3 +1,4 @@
+# ruff: noqa: E402 -- imports below follow deliberate sys.path setup.
 """Phase 23 benchmark: the capability-evidence gate over a versioned fixture.
 
 Synthetic only, per D-06. No provider call, no cost, no credential. The point
@@ -300,7 +301,6 @@ def _completeness_ratio(
     ``0..n-1``. The denominator is *decisions attempted*, so a missing row or a
     short event chain lowers the ratio instead of shrinking the sample.
     """
-    present = {row[0] for row in decision_rows}
     by_id = {row[0]: row for row in decision_rows}
     ordinals: dict[str, list[int]] = {}
     for logical_request_id, ordinal in event_rows:

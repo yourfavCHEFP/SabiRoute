@@ -564,6 +564,19 @@ def _free_pool_from_env() -> FreePoolPolicy:
     return FreePoolPolicy(enabled=enabled, eligible_deployments=eligible)
 
 
+def _policy_names(config: Any) -> dict[str, Any]:
+    """Aliases from the loaded policy file, or an empty map when none is loaded.
+
+    ``policy`` is optional config state, and a loaded policy may not have a
+    document yet. Both are legitimate at startup, so neither may be deferred
+    as an attribute access on None.
+    """
+    policy = getattr(config, "policy", None)
+    document = getattr(policy, "document", None)
+    routes = getattr(document, "routes", None) or []
+    return {route.alias: route.policy for route in routes}
+
+
 def empty_gateway_state(*, client: LiteLLMClient | None = None) -> GatewayState:
     """Degraded state with no deployments, used when startup fails."""
 
@@ -591,12 +604,7 @@ def empty_gateway_state(*, client: LiteLLMClient | None = None) -> GatewayState:
         registry=registry,
         policies=policies,
         policy=getattr(config, "policy", None),
-        policy_names={
-            route.alias: route.policy
-            for route in getattr(getattr(config, "policy", None), "document", None).routes
-        }
-        if getattr(config, "policy", None) is not None
-        else {},
+        policy_names=_policy_names(config),
         combos=ComboRegistry(),
         router=router,
         health=health,

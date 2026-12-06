@@ -44,9 +44,7 @@ def _parts(
     currency=None,
     version="prices-2026-12-v1",
 ):
-    return [
-        ("primary", input_price, output_price, prompt, completion, currency, version)
-    ]
+    return [("primary", input_price, output_price, prompt, completion, currency, version)]
 
 
 def test_known_prices_label_actual_config_price() -> None:
@@ -58,7 +56,9 @@ def test_known_prices_label_actual_config_price() -> None:
     assert result.cost_source == COST_SOURCE_ACTUAL_CONFIG_PRICE
     assert result.currency == "USD"
     assert result.price_version == "prices-2026-12-v1"
-    assert result.cost_usd == (Decimal(10) * Decimal(1) + Decimal(5) * Decimal(2)) / Decimal(1_000_000)
+    assert result.cost_usd == (Decimal(10) * Decimal(1) + Decimal(5) * Decimal(2)) / Decimal(
+        1_000_000
+    )
 
 
 def test_missing_input_price_is_unknown_not_zero() -> None:
@@ -162,10 +162,7 @@ def test_new_columns_default_to_unknown_and_leave_existing_columns_untouched() -
         )
 
     with engine.connect() as connection:
-        rows = {
-            row.request_id: row
-            for row in connection.execute(select(_REQUEST_USAGE)).all()
-        }
+        rows = {row.request_id: row for row in connection.execute(select(_REQUEST_USAGE)).all()}
 
     # The backfill runs when the column is created, which is before these rows
     # exist, so a fresh insert keeps the column default 'unknown'.
@@ -189,15 +186,23 @@ def test_backfill_labels_only_rows_with_a_real_actual_cost() -> None:
     with engine.begin() as connection:
         connection.execute(
             _REQUEST_USAGE.insert().values(
-                request_id="bf-1", key_id="k", project_id="p", created_at=now,
-                actual_cost_usd=Decimal("0.25"), estimated_cost_usd=Decimal("0.30"),
+                request_id="bf-1",
+                key_id="k",
+                project_id="p",
+                created_at=now,
+                actual_cost_usd=Decimal("0.25"),
+                estimated_cost_usd=Decimal("0.30"),
                 cost_source=COST_SOURCE_UNKNOWN,
             )
         )
         connection.execute(
             _REQUEST_USAGE.insert().values(
-                request_id="bf-2", key_id="k", project_id="p", created_at=now,
-                actual_cost_usd=None, estimated_cost_usd=Decimal("0.30"),
+                request_id="bf-2",
+                key_id="k",
+                project_id="p",
+                created_at=now,
+                actual_cost_usd=None,
+                estimated_cost_usd=Decimal("0.30"),
                 cost_source=COST_SOURCE_UNKNOWN,
             )
         )
