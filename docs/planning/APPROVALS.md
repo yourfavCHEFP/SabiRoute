@@ -84,6 +84,27 @@ Approved by: SabiRoute owner Date: 2026-12-04 Conditions: none
 
 *Recording note 2026-12-04: entered by the agent on the owner's explicit instruction ("Accept both"); the acceptance is the owner's.*
 
+## TBR-06, 07, 08, 09 and 11 (slice 2): **Accepted (2026-12-06, owner)**
+Status: **Accepted (2026-12-06, owner).** The owner signed
+`docs/planning/TBR-SLICE2-SIGNATURE.md`, checking the fast-path box and the
+per-spec and decision boxes for these five specs. The recommended defaults were
+accepted for D-06-A…D, D-07-A…D, D-08-A…D, D-09-A…D and D-11-A…C.
+
+- [x] TBR-06 PostgreSQL-backed, tenant-keyed job state; manual delete; fail closed.
+- [x] TBR-07 fail-closed tool-call filtering on the projected response path.
+- [x] TBR-08 one Streamable HTTP MCP surface, fixed registry, tailnet/loopback only.
+- [x] TBR-09 default-off in-process worker, concurrency 2, no retry.
+- [x] TBR-11 fleet stays outside the gateway; no fleet config or DB tables.
+
+*Recording note 2026-12-06: transcribed from the owner's pasted signature page
+("Owner: CHEF P Date: 2026-12-06") and instruction "'yeah, start building on them
+instantly !". The acceptance is the owner's.*
+
+## TBR-10 (memory storage): **Proposed, NOT Accepted**
+The owner left every TBR-10 box unchecked, despite checking the fast-path box;
+the specific per-spec boxes govern. No memory storage, injection or admin route
+may start. See `docs/planning/TBR-SLICE2-SIGNATURE.md`.
+
 ## TBR-01 to TBR-05 (Tier B rows reopened 2026-12-06)
 Status: **Accepted (2026-12-06, owner).**
 - [x] TBR-01 free-tier rankings: read-only, no routing change, unprobed stays unprobed.
