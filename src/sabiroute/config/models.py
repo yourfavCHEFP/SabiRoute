@@ -28,6 +28,19 @@ class DeploymentConfig(BaseModel):
     input_cost_per_million_tokens: Decimal | None = Field(default=None, ge=0)
     output_cost_per_million_tokens: Decimal | None = Field(default=None, ge=0)
     capabilities: dict[Capability, CapabilityDeclaration] | None = None
+    #: FS-002 optional per-deployment evidence block, keyed by capability name.
+    #: Declared explicitly so it validates at startup like every other config
+    #: section instead of riding through ``extra="allow"`` unvalidated. Absent
+    #: means the evidence layer stays unconfigured and declarations alone
+    #: continue to admit a capability.
+    capability_evidence: dict[str, dict[str, Any]] | None = None
+    #: FS-003 cost provenance (spec line 88). ``price_version`` is the
+    #: owner-supplied label identifying which prices produced a cost, so a past
+    #: settlement can be re-explained against the prices it used.
+    price_version: str | None = None
+    #: Per-deployment currency override. Null means unknown, never an implied
+    #: unit; a disagreement with the config default makes the cost unknown.
+    currency: str | None = None
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @field_validator("capabilities", mode="before")
@@ -45,6 +58,34 @@ class DeploymentConfig(BaseModel):
             for declaration in value.values()
         ):
             raise ValueError("capability declarations must be true, false, or unknown")
+        return value
+
+    @field_validator("capability_evidence", mode="before")
+    @classmethod
+    def validate_capability_evidence_keys(cls, value: Any) -> Any:
+        """Reject unknown capability names at config load.
+
+        The keys are what the evidence layer resolves against, so a typo would
+        otherwise become dead evidence: the deployment would be denied at
+        request time with no error at startup, which reads as a routing
+        mystery rather than a config mistake. Failing here makes the gateway
+        refuse to start instead.
+        """
+        if value is None:
+            return value
+        if not isinstance(value, dict):
+            raise ValueError(
+                "capability_evidence must map capability names to evidence blocks"
+            )
+        known = {capability.value for capability in Capability}
+        unknown = sorted(str(key) for key in value if str(key) not in known)
+        if unknown:
+            raise ValueError(
+                "capability_evidence has unknown capability name(s): "
+                + ", ".join(unknown)
+                + "; known names are "
+                + ", ".join(sorted(known))
+            )
         return value
 
 
@@ -160,6 +201,37 @@ class ProtocolAliasesConfig(BaseModel):
     model_config = ConfigDict(extra="allow", frozen=True)
 
 
+class HarnessPlaneSettings(BaseModel):
+    """FS-007 H0: the harness plane. Off by default, and inert while off.
+
+    H0 ships the manifest model, validator, registry loader and JSON Schema
+    only; nothing in the request path reads this block. ``enabled`` is the
+    single switch later milestones must consult before a seat can be created
+    or launched, and while it is false the gateway behaves exactly as it did
+    before this section existed.
+
+    ``registry_paths`` are extra manifest sources on top of the built-in
+    registry: each entry is one ``*.harness.yaml`` file or a directory of
+    them. The default empty list means "built-in only".
+    """
+
+    enabled: bool = False
+    registry_paths: list[str] = Field(default_factory=list)
+    # ADR-002 D-12 / Q1: ephemeral seat keys, 12 hours by default. Recorded
+    # here as data in H0; issuing and expiring a key is H2 work.
+    seat_key_ttl_seconds: int = Field(default=43200, gt=0)
+    max_seats_per_project: int = Field(default=8, ge=1)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    @field_validator("registry_paths")
+    @classmethod
+    def _validate_registry_paths(cls, value: list[str]) -> list[str]:
+        for entry in value:
+            if not isinstance(entry, str) or not entry.strip():
+                raise ValueError("registry_paths entries must be non-empty strings")
+        return value
+
+
 class SabiRouteConfig(BaseModel):
     """The full configuration shape used by SabiRoute."""
 
@@ -175,6 +247,12 @@ class SabiRouteConfig(BaseModel):
     )
     # FS-001 M5b: export is off unless this section or the env says otherwise.
     otel: OtelConfig = Field(default_factory=OtelConfig)
+    #: FS-003: optional account-wide currency default. Null means unknown; no
+    #: code path may substitute USD for it.
+    currency: str | None = None
+    # FS-007 H0: manifests only. No route, key or seat code reads this yet;
+    # see the harness package docstring for the H0 claim boundary.
+    harness_plane: HarnessPlaneSettings = Field(default_factory=HarnessPlaneSettings)
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @classmethod

@@ -18,6 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 from conftest import (
     InMemoryApiKeyStore,
     StubLiteLLMClient,
@@ -163,6 +164,61 @@ def test_absent_aliases_leave_resolution_untouched(monkeypatch) -> None:
         response = client.post(call, json=body, headers=_auth(key))
         assert response.status_code == 200, call
     assert state.client.calls == ["sonnet", "sonnet", "sonnet"]
+
+
+def test_an_alias_target_named_by_a_policy_file_resolves_through_the_file(
+    monkeypatch, tmp_path
+) -> None:
+    """FS-007 and FS-005 compose: the alias picks a name, the file resolves it.
+
+    The protocol hop recurses with ``protocol=None``, so the target re-enters
+    the shared namespace. If the deployment short-circuit ran first, ``sonnet``
+    would resolve to the ``secondary`` deployment and the policy file would
+    never be consulted.
+    """
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "model_list": [
+                    _deployment("primary"),
+                    _deployment("secondary"),
+                    _deployment("sonnet"),
+                ],
+                "protocol_aliases": {"messages": {"sonnet": "secondary"}},
+            }
+        )
+    )
+    routes_dir = tmp_path / "routes"
+    routes_dir.mkdir()
+    (routes_dir / "fast.yaml").write_text(
+        "name: fast\ndeployments:\n  - primary\nstrategy: priority\nmax_attempts: 1\n"
+    )
+    policy_path = tmp_path / "policies.yaml"
+    policy_path.write_text(
+        "schema_version: 1\npolicy_name: from-disk\n"
+        "routes:\n  - alias: secondary\n    policy: fast\n"
+    )
+    combos_dir = tmp_path / "combos"
+    combos_dir.mkdir()
+
+    monkeypatch.setenv(MESSAGES_FLAG, "1")
+    monkeypatch.setenv("SABIROUTE_ADMIN_KEY", ADMIN_KEY)
+    monkeypatch.setenv("SABIROUTE_CONFIG_PATH", str(config_path))
+    monkeypatch.setenv("SABIROUTE_ROUTES_PATH", str(routes_dir))
+    monkeypatch.setenv("SABIROUTE_POLICY_FILE", str(policy_path))
+    monkeypatch.setenv("SABIROUTE_COMBOS_PATH", str(combos_dir))
+
+    state = build_gateway_state(
+        client=StubLiteLLMClient(), key_store=InMemoryApiKeyStore()
+    )
+    key = provision_test_key(state)
+    client = TestClient(create_app(state=state))
+
+    response = client.post("/v1/messages", json=_messages(), headers=_auth(key))
+
+    assert response.status_code == 200
+    assert state.client.calls == ["primary"]
 
 
 # --- startup validation -----------------------------------------------------

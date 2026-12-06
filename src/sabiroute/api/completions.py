@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..capabilities import RequestType, classify_request
 from ..config.validation import resolve_optimization_policy
+from ..cost import COST_SOURCE_UNKNOWN, CostProvenance, resolve_actual_cost
 from ..freepool.eligibility import (
     FREE_CHAT_MARKER,
     FREE_POOL_NO_CAPABLE_DEPLOYMENT,
@@ -178,6 +179,11 @@ def _resolve_target(
     alias resolves as the shared name, not as a second alias. ``protocol=None``
     (chat completions, and any caller that does not name a protocol) reads the
     shared namespace untouched — the pre-FS-007 path.
+
+    Because that hop recurses with ``protocol=None``, the alias only selects a
+    target *name*; the shared namespace then resolves that name. So an FS-005
+    policy file that names the target still applies, and the two features
+    compose rather than compete.
     """
 
     alias = model.strip()
@@ -186,7 +192,11 @@ def _resolve_target(
         target = declared.get(protocol, {}).get(alias)
         if target is not None:
             return _resolve_target(state, target)
-    if state.registry.has_deployment(alias):
+    # FS-005: a policy file naming this alias outranks the alias itself.
+    # Without this, the short-circuit below returns before the file's choice
+    # is ever consulted, so the file changed nothing observable.
+    chosen_by_file = alias in getattr(state, "policy_names", {})
+    if state.registry.has_deployment(alias) and not chosen_by_file:
         return (
             [alias],
             RoutingPolicy(name="alias", max_attempts=2, strategy="priority"),
@@ -210,7 +220,11 @@ def _resolve_target(
             ),
         )
 
-    policy_key = alias.lower().removeprefix("sabiroute_")
+    # FS-005: a policy file may name the policy for this alias. That mapping is
+    # what makes the file live; without it the merged table had no reader.
+    policy_key = getattr(state, "policy_names", {}).get(
+        alias
+    ) or alias.lower().removeprefix("sabiroute_")
     try:
         policy = state.policies.get(policy_key)
     except ValueError as exc:
@@ -723,8 +737,15 @@ async def chat_completions(
         tokens: tuple[int | None, int | None, int | None] = (None, None, None),
         failure_category: str | None = None,
         actual_cost: Decimal | None = None,
+        cost_fields: dict[str, Any] | None = None,
         release_budget: bool = False,
     ) -> JSONResponse:
+        # A cost with no labels cannot be stored: that is the defect this
+        # feature exists to remove. Reachable only by a programming error.
+        if actual_cost is not None and cost_fields is None:
+            raise RuntimeError(
+                "a settled request computed a cost but supplied no provenance"
+            )
         nonlocal budget_reserved, quota_reserved, recent_recorded
         # Wait for any in-flight accounting worker before inspecting state:
         # cleanup decisions must observe committed outcomes, not races.
@@ -840,6 +861,16 @@ async def chat_completions(
             _rd = list(routing_decisions)
         except (UnboundLocalError, NameError):
             _rd = []
+        try:
+            _cls = classification
+        except (UnboundLocalError, NameError):
+            _cls = None
+        try:
+            _rid = request_id
+        except (UnboundLocalError, NameError):
+            _rid = ""
+        if not _persist_decision_record(store, _rid, _cls, _rd):
+            state.metrics.record_decision_record_write_failure()
         n_features = len(_prf)
         n_outcomes = len(_rd)
         if n_features < n_outcomes:
@@ -860,6 +891,7 @@ async def chat_completions(
             estimated_cost_usd=estimated_cost,
             actual_cost_usd=actual_cost,
             routing_decisions=tuple(_rd),
+            **(cost_fields if cost_fields is not None else _NO_COST_FIELDS),
             feature_schema_version=FEATURE_SCHEMA_VERSION if _prf else None,
             pre_routing_features=tuple(_prf),
         )
@@ -1022,6 +1054,20 @@ async def chat_completions(
                 await done.wait()  # pragma: no cover
             except asyncio.CancelledError:  # pragma: no cover
                 continue  # pragma: no cover
+        try:
+            _final_decisions = list(routing_decisions)
+        except (UnboundLocalError, NameError):
+            _final_decisions = []
+        try:
+            _fcls = classification
+        except (UnboundLocalError, NameError):
+            _fcls = None
+        try:
+            _frid = request_id
+        except (UnboundLocalError, NameError):
+            _frid = ""
+        if not _persist_decision_record(store, _frid, _fcls, _final_decisions):
+            state.metrics.record_decision_record_write_failure()
         final_event = replace(
             event,
             final_deployment=None,
@@ -1033,8 +1079,11 @@ async def chat_completions(
             estimated_input_tokens=estimated_input or None,
             reserved_tokens=reserved_tokens if budget_reserved else None,
             estimated_cost_usd=estimated_cost,
+            # A cancelled request settles no cost, so it carries no provenance.
+            # Unchanged from before FS-003's fix: only the settled path labels.
             actual_cost_usd=None,
             routing_decisions=tuple(routing_decisions),
+            **_NO_COST_FIELDS,
             feature_schema_version=FEATURE_SCHEMA_VERSION if pre_routing_features else None,
             pre_routing_features=tuple(pre_routing_features),
         )
@@ -1630,9 +1679,10 @@ async def chat_completions(
                 if provider_usage_unknown
                 else _sum_actual_tokens(actual_usage_parts),
                 failure_category="client_cancelled",
-                actual_cost=_actual_cost(
+                actual_cost=(_prov := _cost_provenance(
                     state, cost_usage_parts, provider_usage_unknown
-                ),
+                )).cost_usd,
+                cost_fields=_cost_fields(state, _prov),
                 release_budget=False,
             )
             raise exc
@@ -1696,9 +1746,10 @@ async def chat_completions(
                     tokens=(None, None, None)
                     if provider_usage_unknown
                     else _sum_actual_tokens(actual_usage_parts),
-                    actual_cost=_actual_cost(
+                    actual_cost=(_prov := _cost_provenance(
                         state, cost_usage_parts, provider_usage_unknown
-                    ),
+                    )).cost_usd,
+                    cost_fields=_cost_fields(state, _prov),
                     release_budget=not attempted,
                     failure_category=attempt_denial,
                 )
@@ -1785,7 +1836,10 @@ async def chat_completions(
                 tokens=(None, None, None)
                 if provider_usage_unknown
                 else _sum_actual_tokens(actual_usage_parts),
-                actual_cost=_actual_cost(state, cost_usage_parts, provider_usage_unknown),
+                actual_cost=(_prov := _cost_provenance(
+                    state, cost_usage_parts, provider_usage_unknown
+                )).cost_usd,
+                cost_fields=_cost_fields(state, _prov),
                 release_budget=not attempted,
                 failure_category="telemetry_snapshot_invalid",
             )
@@ -1814,7 +1868,10 @@ async def chat_completions(
                 tokens=(None, None, None)
                 if provider_usage_unknown
                 else _sum_actual_tokens(actual_usage_parts),
-                actual_cost=_actual_cost(state, cost_usage_parts, provider_usage_unknown),
+                actual_cost=(_prov := _cost_provenance(
+                    state, cost_usage_parts, provider_usage_unknown
+                )).cost_usd,
+                cost_fields=_cost_fields(state, _prov),
                 release_budget=not attempted,
                 failure_category="telemetry_snapshot_invalid",
             )
@@ -2049,9 +2106,10 @@ async def chat_completions(
                 tokens=(None, None, None)
                 if provider_usage_unknown
                 else _sum_actual_tokens(actual_usage_parts),
-                actual_cost=_actual_cost(
+                actual_cost=(_prov := _cost_provenance(
                     state, cost_usage_parts, provider_usage_unknown
-                ),
+                )).cost_usd,
+                cost_fields=_cost_fields(state, _prov),
                 release_budget=not attempted,
                 failure_category="provider_exception",
             )
@@ -2208,7 +2266,10 @@ async def chat_completions(
                     if provider_usage_unknown
                     else (usage or _sum_actual_tokens(actual_usage_parts)),
                     failure_category=category,
-                    actual_cost=_actual_cost(state, cost_usage_parts, provider_usage_unknown),
+                    actual_cost=(_prov := _cost_provenance(
+                state, cost_usage_parts, provider_usage_unknown
+            )).cost_usd,
+            cost_fields=_cost_fields(state, _prov),
                     release_budget=not attempted,
                 )
                 if client_cancelled:
@@ -2288,7 +2349,10 @@ async def chat_completions(
             tokens=(None, None, None)
             if provider_usage_unknown
             else _sum_actual_tokens(actual_usage_parts),
-            actual_cost=_actual_cost(state, cost_usage_parts, provider_usage_unknown),
+            actual_cost=(_prov := _cost_provenance(
+                state, cost_usage_parts, provider_usage_unknown
+            )).cost_usd,
+            cost_fields=_cost_fields(state, _prov),
             release_budget=not attempted,
         )
         return durable
@@ -2306,7 +2370,10 @@ async def chat_completions(
             tokens=(None, None, None)
             if provider_usage_unknown
             else _sum_actual_tokens(actual_usage_parts),
-            actual_cost=_actual_cost(state, cost_usage_parts, provider_usage_unknown),
+            actual_cost=(_prov := _cost_provenance(
+                state, cost_usage_parts, provider_usage_unknown
+            )).cost_usd,
+            cost_fields=_cost_fields(state, _prov),
             release_budget=not attempted,
             failure_category="deadline_exceeded",
         )
@@ -2323,9 +2390,59 @@ async def chat_completions(
         tokens=(None, None, None)
         if provider_usage_unknown
         else _sum_actual_tokens(actual_usage_parts),
-        actual_cost=_actual_cost(state, cost_usage_parts, provider_usage_unknown),
+        actual_cost=(_prov := _cost_provenance(
+                state, cost_usage_parts, provider_usage_unknown
+            )).cost_usd,
+            cost_fields=_cost_fields(state, _prov),
         release_budget=not attempted,
         failure_category=last_error_category or "upstream_error",
+    )
+
+
+def _cost_provenance(
+    state: GatewayState,
+    parts: list[tuple[str, tuple[int | None, int | None, int | None]]],
+    has_unknown_usage: bool,
+) -> CostProvenance:
+    """Labelled actual cost for one logical request.
+
+    The parts are joined to config prices, currency and price_version here, then
+    handed to :func:`sabiroute.cost.resolve_actual_cost`. That function owns the
+    cost/provenance invariant, so returning a priced figure under an ``unknown``
+    label — or summing two units — is impossible by construction rather than by
+    the caller remembering to check.
+    """
+    # Prices are authoritative on the registered deployment; currency and the
+    # price label come from the matching config entry, which is where an owner
+    # sets them.
+    config = getattr(state, "config", None)
+    entries = {
+        getattr(entry, "model_name", None): entry
+        for entry in getattr(config, "model_list", ()) or ()
+    }
+    joined = []
+    for deployment, (prompt, completion, _total) in parts:
+        entry = entries.get(deployment)
+        registered = None
+        try:
+            registered = state.registry.get(deployment)
+        except Exception:
+            registered = None
+        joined.append(
+            (
+                deployment,
+                getattr(registered, "input_cost_per_million_tokens", None),
+                getattr(registered, "output_cost_per_million_tokens", None),
+                prompt,
+                completion,
+                getattr(entry, "currency", None),
+                getattr(entry, "price_version", None),
+            )
+        )
+    return resolve_actual_cost(
+        joined,
+        has_unknown_usage=has_unknown_usage,
+        config_currency=getattr(config, "currency", None),
     )
 
 
@@ -2334,23 +2451,82 @@ def _actual_cost(
     parts: list[tuple[str, tuple[int | None, int | None, int | None]]],
     has_unknown_usage: bool,
 ) -> Decimal | None:
-    if has_unknown_usage or not parts:
-        return None
-    total = Decimal(0)
-    for deployment_name, (prompt, completion, _) in parts:
-        if prompt is None or completion is None:
-            return None
-        deployment = state.registry.get(deployment_name)
-        input_price = deployment.input_cost_per_million_tokens
-        output_price = deployment.output_cost_per_million_tokens
-        if input_price is None or output_price is None:
-            return None
-        total += (
-            Decimal(prompt) * Decimal(str(input_price))
-            + Decimal(completion) * Decimal(str(output_price))
-        ) / Decimal(1_000_000)
-    return total
+    """Backwards-compatible view of the labelled cost."""
+    return _cost_provenance(state, parts, has_unknown_usage).cost_usd
 
+def _persist_decision_record(
+    store: Any,
+    request_id: str,
+    classification: Any,
+    routing_decisions: list[dict[str, Any]],
+) -> bool:
+    """Write the normalized decision record for this logical request.
+
+    FS-002 Part 2. Called once per request, after the attempt list is final.
+
+    Fail-soft by contract: the spec states that a debugging surface must not be
+    able to fail the traffic it observes. Any failure here is swallowed, and the
+    JSON column on the usage row still carries the same facts, so the record is
+    degraded rather than lost. A store with no engine (the in-memory test
+    double) is a normal absence, not an error, and returns silently.
+    """
+    engine = getattr(store, "_engine", None)
+    if engine is None or not routing_decisions:
+        return True
+    # Imported here rather than at module scope: sabiroute.decisions pulls in
+    # security.store, and importing that during completions' own module load
+    # perturbs the exception identity other tests rely on.
+    from ..decisions import (
+        DecisionRecord,
+        events_from_attempts,
+        redacted_candidates,
+        write_decision,
+    )
+
+    last = routing_decisions[-1]
+    first = routing_decisions[0]
+    explanation = first.get("capability_excluded_deployments") or {}
+    record = DecisionRecord(
+        logical_request_id=request_id,
+        request_type=first.get("request_type"),
+        policy_id=first.get("policy_id"),
+        policy_version=first.get("policy_version"),
+        scoring_policy_version=first.get("scoring_policy_version"),
+        classifier_source=getattr(classification, "source", None),
+        requirements=tuple(first.get("required_capabilities") or ()),
+        candidates=redacted_candidates(
+            explanation,
+            eligible=first.get("capability_eligible_deployments"),
+            unhealthy=first.get("unhealthy_deployments"),
+        ),
+        selected_deployment=last.get("deployment"),
+        selection_reason=last.get("selection_reason"),
+        events=events_from_attempts(routing_decisions),
+    )
+    return write_decision(engine, record)
+
+
+#: Labels for a path that computed no cost at all. Never used on a settled
+#: request: a real cost without labels raises below rather than defaulting.
+_NO_COST_FIELDS: dict[str, Any] = {
+    "cost_source": COST_SOURCE_UNKNOWN,
+    "currency": None,
+    "price_version": None,
+}
+
+
+def _cost_fields(state: GatewayState, provenance: CostProvenance) -> dict[str, Any]:
+    """FS-003 provenance columns, taken verbatim from the resolved record."""
+    if provenance.currency_mismatch:
+        try:
+            state.metrics.record_cost_currency_mismatch()
+        except Exception:  # pragma: no cover - a metric must never fail a request
+            pass
+    return {
+        "cost_source": provenance.cost_source,
+        "currency": provenance.currency,
+        "price_version": provenance.price_version,
+    }
 
 def _routing_attempt_event(
     *,

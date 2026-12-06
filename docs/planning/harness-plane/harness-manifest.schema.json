@@ -1,0 +1,373 @@
+{
+  "$defs": {
+    "seat_relative_path": {
+      "description": "Relative to the seat home. No absolute path, no '~', no '..', no drive letter.",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!~)(?![A-Za-z]:)(?!.*(^|/)\\.\\.(/|$)).*$",
+      "type": "string"
+    }
+  },
+  "$id": "https://sabiroute.local/schemas/harness-manifest-1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Declarative description of how one coding harness connects to the SabiRoute gateway. Data, never code. Normative specification: docs/planning/harness-plane/HARNESS_MANIFEST_SPEC_v1.md. This schema is structural only, so a schema-valid document may still be refused at load time by sabiroute.harness.validator.",
+  "properties": {
+    "connect": {
+      "additionalProperties": false,
+      "properties": {
+        "env": {
+          "additionalProperties": {
+            "pattern": "^(?![\\s\\S]*\\{\\{\\s*(?!(?:gateway\\.base_url|gateway\\.openai_base_url|seat\\.cwd|seat\\.home|seat\\.id|seat\\.key|seat\\.model|seat\\.name)\\s*\\}\\})[a-zA-Z_.]+\\s*\\}\\})",
+            "type": "string"
+          },
+          "propertyNames": {
+            "pattern": "^[A-Z_][A-Z0-9_]*$"
+          },
+          "type": "object"
+        },
+        "files": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "default": "0600",
+                "enum": [
+                  "0600",
+                  "0644"
+                ]
+              },
+              "path": {
+                "$ref": "#/$defs/seat_relative_path"
+              },
+              "template": {
+                "allOf": [
+                  {
+                    "pattern": "^(?![\\s\\S]*\\{\\{\\s*(?!(?:gateway\\.base_url|gateway\\.openai_base_url|seat\\.cwd|seat\\.home|seat\\.id|seat\\.key|seat\\.model|seat\\.name)\\s*\\}\\})[a-zA-Z_.]+\\s*\\}\\})"
+                  },
+                  {
+                    "pattern": "^(?![\\s\\S]*\\{\\{\\s*seat\\.key\\s*\\}\\})"
+                  }
+                ],
+                "description": "seat.key is refused here: a secret may live only in an environment value.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "model": {
+          "additionalProperties": false,
+          "properties": {
+            "method": {
+              "enum": [
+                "env",
+                "flag",
+                "config_file",
+                "none"
+              ]
+            }
+          },
+          "required": [
+            "method"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "format": {
+      "const": 1
+    },
+    "guidance": {
+      "properties": {
+        "mode": {
+          "enum": [
+            "none",
+            "managed_block"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "homepage": {
+      "pattern": "^https?://",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+      "type": "string"
+    },
+    "install": {
+      "additionalProperties": false,
+      "properties": {
+        "detect": {
+          "items": {
+            "allOf": [
+              {
+                "pattern": "^(?![\\s\\S]*\\{\\{\\s*seat\\.key\\s*\\}\\})"
+              }
+            ],
+            "minLength": 1,
+            "pattern": "^(?![\\s\\S]*\\{\\{\\s*(?!(?:gateway\\.base_url|gateway\\.openai_base_url|seat\\.cwd|seat\\.home|seat\\.id|seat\\.key|seat\\.model|seat\\.name)\\s*\\}\\})[a-zA-Z_.]+\\s*\\}\\})",
+            "type": "string"
+          },
+          "minItems": 1,
+          "prefixItems": [
+            {
+              "minLength": 1,
+              "not": {
+                "enum": [
+                  "bash",
+                  "busybox",
+                  "cmd",
+                  "cmd.exe",
+                  "csh",
+                  "dash",
+                  "fish",
+                  "ksh",
+                  "powershell",
+                  "pwsh",
+                  "sh",
+                  "tcsh",
+                  "wsl",
+                  "zsh"
+                ]
+              },
+              "pattern": "^([^/\\\\]|/|~).*$",
+              "type": "string"
+            }
+          ],
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "launch": {
+      "additionalProperties": false,
+      "properties": {
+        "argv": {
+          "items": {
+            "allOf": [
+              {
+                "pattern": "^(?![\\s\\S]*\\{\\{\\s*seat\\.key\\s*\\}\\})"
+              }
+            ],
+            "minLength": 1,
+            "pattern": "^(?![\\s\\S]*\\{\\{\\s*(?!(?:gateway\\.base_url|gateway\\.openai_base_url|seat\\.cwd|seat\\.home|seat\\.id|seat\\.key|seat\\.model|seat\\.name)\\s*\\}\\})[a-zA-Z_.]+\\s*\\}\\})",
+            "type": "string"
+          },
+          "minItems": 1,
+          "prefixItems": [
+            {
+              "minLength": 1,
+              "not": {
+                "enum": [
+                  "bash",
+                  "busybox",
+                  "cmd",
+                  "cmd.exe",
+                  "csh",
+                  "dash",
+                  "fish",
+                  "ksh",
+                  "powershell",
+                  "pwsh",
+                  "sh",
+                  "tcsh",
+                  "wsl",
+                  "zsh"
+                ]
+              },
+              "pattern": "^([^/\\\\]|/|~).*$",
+              "type": "string"
+            }
+          ],
+          "type": "array"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "pattern": "^(?![\\s\\S]*\\{\\{\\s*(?!(?:gateway\\.base_url|gateway\\.openai_base_url|seat\\.cwd|seat\\.home|seat\\.id|seat\\.key|seat\\.model|seat\\.name)\\s*\\}\\})[a-zA-Z_.]+\\s*\\}\\})",
+            "type": "string"
+          },
+          "propertyNames": {
+            "pattern": "^[A-Z_][A-Z0-9_]*$"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "argv"
+      ],
+      "type": "object"
+    },
+    "limits": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "maintainer": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "name": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "on_budget_exhausted": {
+      "type": "string"
+    },
+    "permissions": {
+      "properties": {
+        "default": {
+          "description": "Must name an entry in modes; only the validator can check that.",
+          "minLength": 1,
+          "not": {
+            "enum": [
+              "bypass",
+              "danger",
+              "full",
+              "full_access",
+              "unrestricted",
+              "yolo"
+            ]
+          },
+          "type": "string"
+        },
+        "modes": {
+          "additionalProperties": {
+            "properties": {
+              "argv_append": {
+                "items": {
+                  "allOf": [
+                    {
+                      "pattern": "^(?![\\s\\S]*\\{\\{\\s*seat\\.key\\s*\\}\\})"
+                    }
+                  ],
+                  "minLength": 1,
+                  "pattern": "^(?![\\s\\S]*\\{\\{\\s*(?!(?:gateway\\.base_url|gateway\\.openai_base_url|seat\\.cwd|seat\\.home|seat\\.id|seat\\.key|seat\\.model|seat\\.name)\\s*\\}\\})[a-zA-Z_.]+\\s*\\}\\})",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "minProperties": 1,
+          "type": "object"
+        }
+      },
+      "required": [
+        "default",
+        "modes"
+      ],
+      "type": "object"
+    },
+    "protocols": {
+      "items": {
+        "enum": [
+          "openai_chat",
+          "anthropic_messages",
+          "openai_responses"
+        ]
+      },
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "ready": {
+      "properties": {
+        "kind": {
+          "enum": [
+            "process",
+            "stdout_regex",
+            "none"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "requires": {
+      "additionalProperties": false,
+      "properties": {
+        "min_context_tokens": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "streaming": {
+          "type": "boolean"
+        },
+        "tools": {
+          "type": "boolean"
+        },
+        "vision": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "resume": {
+      "description": "Only on a tested manifest; the validator decides, the schema does not.",
+      "type": "object"
+    },
+    "verified_against": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "harness_version": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "protocols_tested": {
+          "items": {
+            "enum": [
+              "openai_chat",
+              "anthropic_messages",
+              "openai_responses"
+            ]
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "tested",
+            "untested"
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "date"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "format",
+    "id",
+    "name",
+    "maintainer",
+    "verified_against",
+    "protocols",
+    "connect",
+    "launch",
+    "permissions"
+  ],
+  "title": "SabiRoute harness manifest, format 1",
+  "type": "object"
+}

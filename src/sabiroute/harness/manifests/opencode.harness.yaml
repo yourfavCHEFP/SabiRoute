@@ -1,0 +1,54 @@
+# ILLUSTRATIVE and UNTESTED. Setting names below must be verified against the pinned OpenCode version in R-0.
+format: 1
+id: opencode
+name: OpenCode
+maintainer: SabiRoute project (example)
+homepage: https://opencode.ai
+verified_against:
+  status: untested
+  harness_version: unknown
+  date: "2026-11-27"
+install:
+  detect: ["opencode", "--version"]
+protocols: [openai_chat]
+requires:
+  tools: true
+  streaming: true
+  min_context_tokens: 64000
+connect:
+  env:
+    SABIROUTE_SEAT_KEY: "{{seat.key}}"
+  files:
+    - path: "opencode/opencode.json"
+      mode: "0600"
+      template: |
+        {
+          "provider": {
+            "sabiroute": {
+              "npm": "@ai-sdk/openai-compatible",
+              "name": "SabiRoute",
+              "options": { "baseURL": "{{gateway.openai_base_url}}", "apiKey": "{env:SABIROUTE_SEAT_KEY}" },
+              "models": { "{{seat.model}}": { "name": "{{seat.model}}" } }
+            }
+          },
+          "model": "sabiroute/{{seat.model}}"
+        }
+  model:
+    method: config_file
+launch:
+  argv: ["opencode"]
+  cwd: "{{seat.cwd}}"
+  env:
+    OPENCODE_CONFIG: "{{seat.home}}/opencode/opencode.json"   # [Unverified] confirm the variable name in R-0
+ready:
+  kind: process
+permissions:
+  default: ask
+  modes:
+    ask: {}
+    auto_edit: {}
+guidance:
+  mode: none
+on_budget_exhausted: "harness shows the upstream 429 error; confirm in R-0"
+limits:
+  - "Resume and fork are not declared"

@@ -14,6 +14,7 @@ from .chat.store import SabiChatStore
 from .config.loader import load_config
 from .config.models import SabiRouteConfig
 from .config.validation import OptimizationSettings, load_optimization_settings
+from .evidence import build_evidence_from_config
 from .freepool.eligibility import FreePoolPolicy
 from .monitoring.errors import ErrorTracker
 from .monitoring.latency import LatencyTracker
@@ -155,6 +156,13 @@ class GatewayState:
     # default accepts the call and emits nothing, so an unconfigured gateway
     # performs no OTel import and no outbound traffic.
     otel: SpanExporter = field(default_factory=DisabledExporter)
+    #: FS-005: the policy file this config was loaded from, if any. Carried on
+    #: the state so the admin endpoint reports what actually loaded rather than
+    #: a value a caller injected.
+    policy: Any = None
+    #: FS-005: alias -> policy name from the merged policy file. Empty when no
+    #: policy file is adopted, so resolution falls back to the alias itself.
+    policy_names: dict[str, str] = field(default_factory=dict)
 
 
 class AllowlistStartupError(RuntimeError):
@@ -301,6 +309,32 @@ def build_gateway_state(
         config = load_config(path)
 
     registry = registry_from_config(config)
+    # FS-005: alias -> policy name from the adopted policy file, or empty when
+    # no file is adopted. Derived from the config's loaded policy so BOTH
+    # construction paths carry it; the registry-backed validation below only
+    # exists where a real registry is built.
+    _adopted = getattr(config, "policy", None)
+    if _adopted is not None:
+        # Unconditional on every construction path: an injected config must not
+        # carry an unknown policy name into a running router.
+        from .policy import CODE_UNKNOWN_POLICY, PolicyError, shipped_policy_names
+
+        _known = shipped_policy_names(Path(DEFAULT_ROUTES_PATH))
+        _named = {route.policy for route in _adopted.document.routes}
+        _unknown = sorted(_named - _known)
+        if _unknown:
+            raise PolicyError(
+                CODE_UNKNOWN_POLICY,
+                "routes name policies that do not exist: "
+                + ", ".join(_unknown)
+                + "; known: "
+                + ", ".join(sorted(_known)),
+            )
+    policy_names: dict[str, str] = (
+        {route.alias: route.policy for route in _adopted.document.routes}
+        if _adopted is not None
+        else {}
+    )
     if load_runtime_routes:
         # Blank means unset: an empty SABIROUTE_ROUTES_PATH must select the
         # repository default, not the process working directory.
@@ -308,6 +342,27 @@ def build_gateway_state(
             DEFAULT_ROUTES_PATH
         )
         policies = PolicyRegistry.from_directory(routes_path, registry)
+        # FS-005: the policy file decides which policy an alias resolves to.
+        # Validated against the registry that actually exists, so a file naming
+        # a policy that is not there refuses the start.
+        loaded_policy = getattr(config, "policy", None)
+        if loaded_policy is not None:
+            known = {policy.name for policy in policies.list()}
+            named = {
+                route.alias: route.policy for route in loaded_policy.document.routes
+            }
+            unknown = sorted(set(named.values()) - known)
+            if unknown:
+                from .policy import CODE_UNKNOWN_POLICY, PolicyError
+
+                raise PolicyError(
+                    CODE_UNKNOWN_POLICY,
+                    "routes name policies that do not exist: "
+                    + ", ".join(unknown)
+                    + "; known: "
+                    + ", ".join(sorted(known)),
+                )
+            policy_names = named
         # A1: combos are optional. A missing directory is a supported state
         # (no combos), but an unreadable or invalid one is not: like routes,
         # a malformed chain fails startup instead of silently not existing.
@@ -359,6 +414,13 @@ def build_gateway_state(
             max_signal_age_seconds=config.routing_scoring.max_signal_age_seconds,
         ),
         latency=latency,
+        # FS-002: the loader has to be called or nothing loads, and an empty
+        # set is falsy so an unconfigured deployment keeps declaration-only
+        # behaviour (spec: loading is off unless configured).
+        evidence=build_evidence_from_config(
+            (deployment.model_name, deployment.capability_evidence)
+            for deployment in config.model_list
+        ),
     )
 
     if client is None:
@@ -463,6 +525,8 @@ def build_gateway_state(
         config=config,
         registry=registry,
         policies=policies,
+        policy=getattr(config, "policy", None),
+        policy_names=policy_names,
         combos=combos,
         otel=otel,
         router=router,
@@ -500,6 +564,19 @@ def _free_pool_from_env() -> FreePoolPolicy:
     return FreePoolPolicy(enabled=enabled, eligible_deployments=eligible)
 
 
+def _policy_names(config: Any) -> dict[str, Any]:
+    """Aliases from the loaded policy file, or an empty map when none is loaded.
+
+    ``policy`` is optional config state, and a loaded policy may not have a
+    document yet. Both are legitimate at startup, so neither may be deferred
+    as an attribute access on None.
+    """
+    policy = getattr(config, "policy", None)
+    document = getattr(policy, "document", None)
+    routes = getattr(document, "routes", None) or []
+    return {route.alias: route.policy for route in routes}
+
+
 def empty_gateway_state(*, client: LiteLLMClient | None = None) -> GatewayState:
     """Degraded state with no deployments, used when startup fails."""
 
@@ -514,12 +591,20 @@ def empty_gateway_state(*, client: LiteLLMClient | None = None) -> GatewayState:
         health=health,
         policies=policies,
         latency=latency,
+        # FS-002: same loader at this site. A default-constructed config has an
+        # empty model_list, so this yields an empty (falsy) evidence set.
+        evidence=build_evidence_from_config(
+            (deployment.model_name, deployment.capability_evidence)
+            for deployment in config.model_list
+        ),
     )
 
     return GatewayState(
         config=config,
         registry=registry,
         policies=policies,
+        policy=getattr(config, "policy", None),
+        policy_names=_policy_names(config),
         combos=ComboRegistry(),
         router=router,
         health=health,

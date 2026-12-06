@@ -1,0 +1,42 @@
+# ILLUSTRATIVE and UNTESTED. Blocked on FS-001 (Anthropic Messages route). Verify names and paths in R-0.
+format: 1
+id: claude-code
+name: Claude Code
+maintainer: SabiRoute project (example)
+homepage: https://code.claude.com
+verified_against:
+  status: untested
+  harness_version: unknown
+  date: "2026-11-27"
+install:
+  detect: ["claude", "--version"]
+protocols: [anthropic_messages]
+requires:
+  tools: true
+  streaming: true
+  min_context_tokens: 100000
+connect:
+  env:
+    ANTHROPIC_BASE_URL: "{{gateway.base_url}}"
+    ANTHROPIC_AUTH_TOKEN: "{{seat.key}}"
+  model:
+    method: env
+launch:
+  argv: ["claude"]
+  cwd: "{{seat.cwd}}"
+  env:
+    CLAUDE_CONFIG_DIR: "{{seat.home}}/claude"
+    ANTHROPIC_MODEL: "{{seat.model}}"     # [Unverified] confirm the model variable name and gateway path handling
+ready:
+  kind: process
+permissions:
+  default: ask
+  modes:
+    ask: {}
+    accept_edits:
+      argv_append: ["--permission-mode", "acceptEdits"]
+guidance:
+  mode: none
+on_budget_exhausted: "harness shows the upstream error; confirm in R-0"
+limits:
+  - "Requires the Anthropic Messages route and tool-use streaming fidelity from FS-001"
