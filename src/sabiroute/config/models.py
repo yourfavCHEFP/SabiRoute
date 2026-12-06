@@ -232,6 +232,17 @@ class HarnessPlaneSettings(BaseModel):
         return value
 
 
+class ToolProjectPolicy(BaseModel):
+    """TBR-07: one project's terminal-tool allowlist.
+
+    An empty allowlist denies every tool call. Unknown keys are a startup
+    fault: a typo must not silently turn into deny-all at request time.
+    """
+
+    allowlist: frozenset[str] = frozenset()
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
 class SabiRouteConfig(BaseModel):
     """The full configuration shape used by SabiRoute."""
 
@@ -253,6 +264,9 @@ class SabiRouteConfig(BaseModel):
     # FS-007 H0: manifests only. No route, key or seat code reads this yet;
     # see the harness package docstring for the H0 claim boundary.
     harness_plane: HarnessPlaneSettings = Field(default_factory=HarnessPlaneSettings)
+    # TBR-07: keyed by the authenticated project id. Absent means no project
+    # has an allowlist, so every tool call is denied on the response path.
+    tool_policy: dict[str, ToolProjectPolicy] = Field(default_factory=dict)
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @classmethod
