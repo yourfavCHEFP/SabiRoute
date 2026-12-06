@@ -80,6 +80,10 @@ Status: **Accepted (2026-12-04, owner).**
 - [x] I accept that eligibility enforcement lives before health and scoring.
 - [x] I accept that the console remains read-only and key writes stay at the existing admin endpoints.
 
+Approved by: SabiRoute owner Date: 2026-12-04 Conditions: none
+
+*Recording note 2026-12-04: entered by the agent on the owner's explicit instruction ("Accept both"); the acceptance is the owner's.*
+
 ## TBR-01 to TBR-05 (Tier B rows reopened 2026-12-06)
 Status: **Accepted (2026-12-06, owner).**
 - [x] TBR-01 free-tier rankings: read-only, no routing change, unprobed stays unprobed.
@@ -92,7 +96,3 @@ Status: **Accepted (2026-12-06, owner).**
 Approved by: SabiRoute owner Date: 2026-12-06 Conditions: slice 1 scope only; each later slice needs its own acceptance.
 
 *Recording note 2026-12-06: entered by the agent on the owner's explicit instruction ("okay, let's accept the specs then, bring it on !"); the acceptance is the owner's.*
-
-Approved by: SabiRoute owner  Date: 2026-12-04  Conditions: none
-
-*Recording note 2026-12-04: entered by the agent on the owner's explicit instruction ("Accept both"); the acceptance is the owner's.*
