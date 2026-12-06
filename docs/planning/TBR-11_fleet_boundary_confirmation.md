@@ -44,3 +44,8 @@ harness-plane implementation. No code in this slice.
 ## Approval
 
 Accepted 2026-12-06 by the owner; see `docs/planning/TBR-SLICE2-SIGNATURE.md`. The recommended defaults were checked.
+
+## Cross-plane references
+
+- Harness-plane scope: [HARNESS_PLANE_SCOPE.md](harness-plane/HARNESS_PLANE_SCOPE.md)
+- Harness-plane index: [README.md](harness-plane/README.md)

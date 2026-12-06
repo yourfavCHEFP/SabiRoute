@@ -243,6 +243,15 @@ class ToolProjectPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class BatchWorkerSettings(BaseModel):
+    """TBR-09: bounded in-process batch worker, disabled by default."""
+
+    enabled: bool = False
+    concurrency: int = Field(default=2, ge=1, le=2)
+    poll_interval_seconds: float = Field(default=1.0, gt=0)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
 class SabiRouteConfig(BaseModel):
     """The full configuration shape used by SabiRoute."""
 
@@ -267,6 +276,7 @@ class SabiRouteConfig(BaseModel):
     # TBR-07: keyed by the authenticated project id. Absent means no project
     # has an allowlist, so every tool call is denied on the response path.
     tool_policy: dict[str, ToolProjectPolicy] = Field(default_factory=dict)
+    batch_worker: BatchWorkerSettings = Field(default_factory=BatchWorkerSettings)
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @classmethod
