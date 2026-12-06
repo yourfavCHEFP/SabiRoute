@@ -19,7 +19,7 @@ from sabiroute.decisions import (
     redacted_candidates,
     write_decision,
 )
-from sabiroute.security.store import ensure_schema, _DECISION_EVENT, _ROUTE_DECISION
+from sabiroute.security.store import _DECISION_EVENT, _ROUTE_DECISION, ensure_schema
 
 
 @pytest.fixture

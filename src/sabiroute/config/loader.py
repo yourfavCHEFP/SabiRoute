@@ -246,8 +246,8 @@ def load_config(config_path: str | Path | None = None) -> SabiRouteConfig:
 
     base = config_routing_table(config)
     try:
-        from ..policy import shipped_policy_names
         from ..gateway import DEFAULT_ROUTES_PATH
+        from ..policy import shipped_policy_names
 
         loaded = load_policy(
             path,
@@ -269,8 +269,9 @@ def load_config(config_path: str | Path | None = None) -> SabiRouteConfig:
 
 def _default_policy_path() -> Path | None:
     """The repo's policy file, if the caller did not override it."""
-    from ..policy import POLICY_ENV_VAR
     import os
+
+    from ..policy import POLICY_ENV_VAR
 
     if os.environ.get(POLICY_ENV_VAR, "").strip():
         return None

@@ -8,16 +8,14 @@ production path. Not reachable from the HTTP server.
 from __future__ import annotations
 
 import os
-from dataclasses import replace
 from typing import Any
 
+from conftest import InMemoryApiKeyStore, make_config, provision_test_key
 from fastapi.testclient import TestClient
 
 from sabiroute.gateway import build_gateway_state
 from sabiroute.main import create_app
 from sabiroute.routing.health import HealthRegistry
-
-from conftest import InMemoryApiKeyStore, make_config, provision_test_key
 
 from .client import DrillClient, DrillMode
 from .scenarios import BREAKER_DRILLS, SCENARIOS, fixture_digest

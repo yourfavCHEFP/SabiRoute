@@ -21,8 +21,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import yaml
-from fastapi.testclient import TestClient
 from conftest import child_env
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect
 
 REPO_ROOT = Path(__file__).resolve().parents[1]

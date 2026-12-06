@@ -27,8 +27,8 @@ import yaml
 
 from sabiroute.config.models import HarnessPlaneSettings, SabiRouteConfig
 from sabiroute.harness import (
-    MANIFEST_SCHEMA,
     EXTRA_RULES,
+    MANIFEST_SCHEMA,
     HarnessManifest,
     ManifestLoadError,
     ManifestRegistry,

@@ -19,7 +19,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
-import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.pool import StaticPool
 

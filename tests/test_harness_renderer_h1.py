@@ -11,7 +11,6 @@ and the refusal is atomic rather than half-applied.
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import json
 import os

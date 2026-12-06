@@ -22,9 +22,10 @@ database, no clock, no I/O, so every branch is reachable in a unit test.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Iterable
+from typing import Any
 
 #: Cost came from the worst-case admission quote. Written at admission.
 COST_SOURCE_ESTIMATED_CONFIG = "estimated_config"

@@ -24,9 +24,10 @@ where ``CapabilityDeclaration = bool | Literal["unknown"]``.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Iterable, Literal
+from typing import Any, Literal
 
 #: What a single evidence row asserts about a (deployment, capability) pair.
 EvidenceClaim = Literal["verified", "unsupported"]

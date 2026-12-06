@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from sabiroute.capabilities import Capability
+from sabiroute.capabilities import Capability, DeploymentCapabilities
 from sabiroute.evidence import (
     REASON_EVIDENCE_CONFLICT,
     REASON_EVIDENCE_EXPIRED,
@@ -21,7 +21,6 @@ from sabiroute.evidence import (
 )
 from sabiroute.providers.base import ProviderDeployment, ProviderInfo
 from sabiroute.providers.registry import ProviderRegistry
-from sabiroute.capabilities import DeploymentCapabilities
 from sabiroute.routing.router import Router
 
 NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)

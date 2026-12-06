@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..capabilities import RequestType, classify_request
 from ..config.validation import resolve_optimization_policy
+from ..cost import COST_SOURCE_UNKNOWN, CostProvenance, resolve_actual_cost
 from ..freepool.eligibility import (
     FREE_CHAT_MARKER,
     FREE_POOL_NO_CAPABLE_DEPLOYMENT,
@@ -46,7 +47,6 @@ from ..request_transform import run as run_transform
 from ..routing.policies import RoutingPolicy
 from ..routing.router import NoCapableDeploymentError, NoHealthyDeploymentError
 from ..security.auth import require_client_key
-from ..cost import COST_SOURCE_UNKNOWN, CostProvenance, resolve_actual_cost
 from ..security.budgets import UnsupportedBudgetRequest, estimate_input_tokens, estimated_cost_usd
 from ..security.keys import (
     MAX_USER_ID_CHARS,

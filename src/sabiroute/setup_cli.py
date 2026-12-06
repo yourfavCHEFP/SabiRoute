@@ -10,12 +10,10 @@ from __future__ import annotations
 
 import shutil
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 
 from .policy import (
     LoadedPolicy,
-    PolicyError,
     load_policy,
     policy_routing_table,
     unified_diff,

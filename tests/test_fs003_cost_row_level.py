@@ -17,11 +17,8 @@ unknown.
 from __future__ import annotations
 
 import ast
-from pathlib import Path
-
 from decimal import Decimal
-
-import pytest
+from pathlib import Path
 
 from sabiroute.api import completions as completions_module
 from sabiroute.cost import COST_SOURCE_ACTUAL_CONFIG_PRICE, COST_SOURCE_UNKNOWN

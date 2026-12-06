@@ -10,12 +10,11 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
-from sabiroute.routing.health import HealthRegistry
-
 from drills.client import DrillClient, DrillMode
 from drills.runner import DRILL_COOLDOWN_SECONDS, run_all, run_breaker_drills, run_request_drills
 from drills.scenarios import BREAKER_DRILLS, SCENARIOS, fixture_digest
+
+from sabiroute.routing.health import HealthRegistry
 
 # --- unit: the breaker state machine -------------------------------------
 
