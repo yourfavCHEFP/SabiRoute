@@ -29,6 +29,13 @@ Owner decisions are D-01 to D-06 in `SCOPE_v1.md` plus anything the owner states
 | `TBR-03_tool_call_firewall.md` | Deny-by-default tool-call filter, first slice (Tier B §3 row 5) | agents | Accepted (2026-12-06) |
 | `TBR-04_batch_jobs.md` | Bounded in-memory batch state machine (Tier B §3 row 4) | agents | Accepted (2026-12-06) |
 | `TBR-05_cli_agent_fleet_boundary.md` | Fleet boundary: accepted, not absorbed (Tier B §3 row 6) | owner and agents | Accepted (2026-12-06) |
+| `TBR-SLICE2-SIGNATURE.md` | Signature page for the six slice-2 proposals | owner | **Proposed, unsigned** |
+| `TBR-06_persistence_slice2.md` | Durable job state, tenant-keyed | agents | **Proposed** |
+| `TBR-07_gateway_tool_filter_wiring.md` | Tool-call filter on the response path | agents | **Proposed** |
+| `TBR-08_mcp_server_slice2.md` | One MCP HTTP surface | agents | **Proposed** |
+| `TBR-09_batch_worker_slice2.md` | Bounded in-process worker | agents | **Proposed** |
+| `TBR-10_memory_storage_slice2.md` | ADR-001 in-memory activation | agents | **Proposed** |
+| `TBR-11_fleet_boundary_confirmation.md` | Fleet stays outside the gateway | owner and agents | **Proposed** |
 | `BUILD_GUIDE.md` | Working manual, templates, definition of done, status tracker | agents | Working document |
 | `BUILD_MAP.md` | Phase-mapped plan (sequencing superseded by `SCOPE_v1.md`) | agents | Working document |
 | `APPROVALS.md` | How and when the owner accepts a document | owner | Open |

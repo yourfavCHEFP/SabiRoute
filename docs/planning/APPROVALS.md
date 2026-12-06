@@ -84,6 +84,11 @@ Approved by: SabiRoute owner Date: 2026-12-04 Conditions: none
 
 *Recording note 2026-12-04: entered by the agent on the owner's explicit instruction ("Accept both"); the acceptance is the owner's.*
 
+## TBR-06 to TBR-11 (slice-2 package): **Proposed, NOT Accepted**
+See `docs/planning/TBR-SLICE2-SIGNATURE.md`. No code may start from these six
+specs until the owner checks the acceptance boxes there and the corresponding
+blocks are added to this file. The signature page is currently unsigned.
+
 ## TBR-01 to TBR-05 (Tier B rows reopened 2026-12-06)
 Status: **Accepted (2026-12-06, owner).**
 - [x] TBR-01 free-tier rankings: read-only, no routing change, unprobed stays unprobed.
