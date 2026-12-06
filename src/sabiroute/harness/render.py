@@ -31,10 +31,11 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 from .errors import HarnessManifestError
 from .model import FILE_MODES, TEMPLATE_VARIABLE
@@ -331,7 +332,7 @@ class Journal:
                 record: dict[str, Any] = {
                     "version": JOURNAL_VERSION,
                     "seq": seq,
-                    "ts": datetime.now(timezone.utc).isoformat(),
+                    "ts": datetime.now(UTC).isoformat(),
                 }
                 record.update(dict(entry))
                 self._seam()

@@ -23,9 +23,10 @@ re-parse a manifest from a path and trust it; that is what the checksum is for.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 import yaml
 
@@ -318,7 +319,7 @@ def registry_from_config(config: Any) -> ManifestRegistry:
                 f"{type(config).__name__}: expected SabiRouteConfig, "
                 "HarnessPlaneSettings or a mapping"
             )
-        paths = getattr(holder, "registry_paths") or ()
+        paths = holder.registry_paths or ()
 
     if not isinstance(paths, (list, tuple)):
         raise ManifestLoadError("harness_plane.registry_paths must be a list of paths")

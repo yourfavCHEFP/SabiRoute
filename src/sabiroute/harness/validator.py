@@ -21,11 +21,12 @@ turn a rule into a traceback.
 from __future__ import annotations
 
 import re
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from .model import (
-    CONNECT_FILE_FIELDS,
     CONNECT_FIELDS,
+    CONNECT_FILE_FIELDS,
     CONNECT_MODEL_FIELDS,
     CONNECT_MODEL_METHODS,
     DEFAULT_FILE_MODE,
@@ -40,8 +41,8 @@ from .model import (
     READY_KINDS,
     REQUIRES_FIELDS,
     RESUME_FIELDS,
-    TOP_LEVEL_FIELDS,
     TEMPLATE_VARIABLES,
+    TOP_LEVEL_FIELDS,
     VERIFICATION_STATUSES,
     VERIFIED_AGAINST_FIELDS,
     argv_problems,
