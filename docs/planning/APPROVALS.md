@@ -103,7 +103,10 @@ instantly !". The acceptance is the owner's.*
 ## TBR-10 (memory storage): **Proposed, NOT Accepted**
 The owner left every TBR-10 box unchecked, despite checking the fast-path box;
 the specific per-spec boxes govern. No memory storage, injection or admin route
-may start. See `docs/planning/TBR-SLICE2-SIGNATURE.md`.
+may start. See `docs/planning/TBR-SLICE2-SIGNATURE.md`. A dedicated unsigned
+signature page was drafted on 2026-12-06 at the owner's instruction:
+`docs/planning/TBR-10-SIGNATURE.md`. Status stays Proposed until the owner
+checks its boxes.
 
 ## TBR-01 to TBR-05 (Tier B rows reopened 2026-12-06)
 Status: **Accepted (2026-12-06, owner).**
