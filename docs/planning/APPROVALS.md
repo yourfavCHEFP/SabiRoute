@@ -53,6 +53,14 @@ Approved by: SabiRoute owner  Date: 2026-12-04  Conditions: none
 
 *Recording note 2026-12-04: entered by the agent on the owner's explicit instruction ("Accept both"); the acceptance is the owner's.*
 
+## FS-005 (setup CLI, narrowed to FS-001 M4)
+Status: **Accepted (2026-12-05, owner).**
+- [x] Open questions 1–3 answered (Claude Code then Codex; no default write path; templates state a date and that they are unverified).
+- [x] I accept that this document covers **only FS-001 M4** and leaves the rest of feature 9 unaccepted.
+- [x] I accept that the CLI never reads or writes a key and writes no default destination.
+- [x] I accept that a second `--write` refuses rather than replacing the existing `.bak`.
+  *Owner's words, 2026-12-05: "i accept all recommendations, build now !" — the narrow scope is recommendation D5.*
+
 ## FS-007 (per-protocol endpoint and alias management)
 Status: **Accepted (2026-12-05, owner).**
 - [x] Open questions 1–4 answered or defaults accepted (`/v1/models` stays the shared namespace; targets accept deployment, combo or policy; a disabled protocol's aliases are inert and listed; shadowing is the feature, not an error).

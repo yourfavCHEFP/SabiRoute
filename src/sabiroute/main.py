@@ -17,9 +17,9 @@ from .api.admin import router as admin_router
 from .api.body_limit import BodySizeMiddleware, request_max_body_bytes
 from .api.chat import router as chat_router
 from .api.completions import router as completions_router
+from .api.cost_admin import router as cost_admin_router
 from .api.dashboard import mount_dashboard
 from .api.deadline import DeadlineMiddleware, request_deadline_seconds
-from .api.cost_admin import router as cost_admin_router
 from .api.decisions_admin import router as decisions_admin_router
 from .api.health import router as health_router
 from .api.model_discovery import router as model_discovery_router
