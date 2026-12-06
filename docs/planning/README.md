@@ -34,7 +34,7 @@ Owner decisions are D-01 to D-06 in `SCOPE_v1.md` plus anything the owner states
 | `TBR-07_gateway_tool_filter_wiring.md` | Tool-call filter on the response path | agents | Accepted (2026-12-06) |
 | `TBR-08_mcp_server_slice2.md` | One MCP HTTP surface | agents | Accepted (2026-12-06) |
 | `TBR-09_batch_worker_slice2.md` | Bounded in-process worker | agents | Accepted (2026-12-06) |
-| `TBR-10_memory_storage_slice2.md` | ADR-001 in-memory activation | agents | **Proposed — not accepted**; unsigned `TBR-10-SIGNATURE.md` awaiting owner |
+| `TBR-10_memory_storage_slice2.md` | ADR-001 in-memory activation | agents | Accepted (2026-12-06); signed `TBR-10-SIGNATURE.md` |
 | `TBR-11_fleet_boundary_confirmation.md` | Fleet stays outside the gateway | owner and agents | Accepted (2026-12-06) |
 | `BUILD_GUIDE.md` | Working manual, templates, definition of done, status tracker | agents | Working document |
 | `BUILD_MAP.md` | Phase-mapped plan (sequencing superseded by `SCOPE_v1.md`) | agents | Working document |

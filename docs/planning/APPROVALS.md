@@ -100,13 +100,23 @@ accepted for D-06-A…D, D-07-A…D, D-08-A…D, D-09-A…D and D-11-A…C.
 ("Owner: CHEF P Date: 2026-12-06") and instruction "'yeah, start building on them
 instantly !". The acceptance is the owner's.*
 
-## TBR-10 (memory storage): **Proposed, NOT Accepted**
-The owner left every TBR-10 box unchecked, despite checking the fast-path box;
-the specific per-spec boxes govern. No memory storage, injection or admin route
-may start. See `docs/planning/TBR-SLICE2-SIGNATURE.md`. A dedicated unsigned
-signature page was drafted on 2026-12-06 at the owner's instruction:
-`docs/planning/TBR-10-SIGNATURE.md`. Status stays Proposed until the owner
-checks its boxes.
+## TBR-10 (memory storage): **Accepted (2026-12-06, owner)**
+Basis: the owner's word "APPROVED", given after a signature page
+(`docs/planning/TBR-10-SIGNATURE.md`) was prepared with the recommended
+defaults pre-ticked. The earlier slice-2 package page (`TBR-SLICE2-SIGNATURE.md`)
+left every TBR-10 box unchecked; this dedicated page supersedes that silence
+for TBR-10 only.
+
+- [x] Accept spec `docs/planning/TBR-10_memory_storage_slice2.md`.
+- [x] D-10-A: all capabilities default off.
+- [x] D-10-B: first active scope `assign` only.
+- [x] D-10-C: no persistence in this slice.
+- [x] D-10-D: admin routes return counts, never text.
+
+*Recording note 2026-12-06: transcribed from the owner's verbatim "APPROVED"
+after the agent asked for the word ("bring the code with the boxes ticked, i
+will say the word 'APPROVED' and you implement and go build it"); the
+acceptance is the owner's.*
 
 ## TBR-01 to TBR-05 (Tier B rows reopened 2026-12-06)
 Status: **Accepted (2026-12-06, owner).**
