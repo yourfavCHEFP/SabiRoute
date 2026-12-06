@@ -79,3 +79,7 @@ Rebuilding OpenRig's messaging, queue, workflow or TUI features; supporting ever
 
 ## Rules carried over
 No ML-router claims; no "nobody has this" claim without a recorded search; unknown stays unknown; secrets never printed, logged or stored; all work inside authorized scope and the accepted documents.
+
+## Gateway boundary
+
+Fleet work stays in this plane, outside the gateway. [TBR-11 fleet boundary confirmation](../TBR-11_fleet_boundary_confirmation.md) records the owner-accepted boundary and the tests that keep it true.

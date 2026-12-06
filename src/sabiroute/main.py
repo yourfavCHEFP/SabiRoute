@@ -204,8 +204,85 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
             start = getattr(dispatcher, "start", None)
             if callable(start):
                 start()
+            import asyncio
+            import os
+
+            from fastapi import Request
+
+            from sabiroute.api.completions import chat_completions
+            from sabiroute.jobs.batch import JobQueue
+            from sabiroute.jobs.store import PostgresJobStore
+            from sabiroute.jobs.worker import JobWorker, WorkerSettings
+            from sabiroute.security.keys import ApiKeyIdentity
+
+            worker_task: Any = None
+            batch_gateway: Any = getattr(app.state, "gateway", None)
+            batch_settings = getattr(getattr(batch_gateway, "config", None), "batch_worker", None)
+            if batch_settings is not None and getattr(batch_settings, "enabled", False):
+                try:
+                    url = os.environ.get("SABIROUTE_JOB_DATABASE_URL") or os.environ.get(
+                        "SABIROUTE_TEST_PG_URL", ""
+                    )
+                    if not url:
+                        raise ValueError("SABIROUTE_JOB_DATABASE_URL is not set")
+                    job_store = PostgresJobStore(url)
+                    key_store = getattr(batch_gateway, "key_store", None)
+                    records = tuple(key_store.list_keys()) if key_store is not None else ()
+                    if not records:
+                        raise ValueError("no admin key exists for the worker tenant")
+                    tenant_id = records[0].project_id
+                    identity = ApiKeyIdentity(
+                        key_id=records[0].key_id,
+                        project_id=records[0].project_id,
+                        lineage_id=records[0].lineage_id,
+                        allowed_models=records[0].allowed_models,
+                    )
+
+                    def worker_request(tenant: str) -> Request:
+                        del tenant
+                        scope: dict[str, Any] = {
+                            "type": "http",
+                            "asgi": {"version": "3.0"},
+                            "http_version": "1.1",
+                            "method": "POST",
+                            "scheme": "http",
+                            "path": "/v1/chat/completions",
+                            "raw_path": b"/v1/chat/completions",
+                            "query_string": b"",
+                            "headers": [],
+                        }
+                        scope["app"] = app
+                        request = Request(scope)
+                        request.state.api_identity = identity
+                        return request
+
+                    models = getattr(
+                getattr(batch_gateway, "config", None), "model_list", []
+            )
+                    worker = JobWorker(
+                        queue=JobQueue(1000, store=job_store, tenant_id=tenant_id),
+                        store=job_store,
+                        tenant_id=tenant_id,
+                        pipeline=chat_completions,
+                        request_factory=worker_request,
+                        model=models[0].model_name if models else "primary",
+                        settings=WorkerSettings(
+                            enabled=True,
+                            concurrency=batch_settings.concurrency,
+                            poll_interval_seconds=batch_settings.poll_interval_seconds,
+                        ),
+                    )
+                    app.state.batch_worker = worker
+                    worker_task = asyncio.create_task(worker.run_forever())
+                except Exception as exc:
+                    logger.warning("Batch worker not started: %s", redact_secrets(exc))
             yield
         finally:
+            batch_worker: Any = getattr(app.state, "batch_worker", None)
+            if batch_worker is not None:
+                batch_worker.stop()
+            if worker_task is not None:
+                await worker_task
             dispatcher = getattr(app.state.gateway, "webhooks", None)
             stop = getattr(dispatcher, "stop", None)
             if callable(stop):
@@ -270,11 +347,13 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     if messages_protocol_enabled():
         app.include_router(messages_router)
 
+    from sabiroute.mcp.server import router as mcp_router
     from sabiroute.protocols.responses import responses_protocol_enabled
     from sabiroute.protocols.responses import router as responses_router
 
     if responses_protocol_enabled():
         app.include_router(responses_router)
+    app.include_router(mcp_router)
     app.include_router(shutdown_router)
 
     web_dir = _web_dir()

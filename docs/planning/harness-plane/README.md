@@ -39,3 +39,7 @@ Everything here is **Proposed** until you sign `APPROVALS_ADDENDUM.md`. If a doc
 python3 docs/planning/harness-plane/tools/test_validate_manifest.py     # 19 tests, needs PyYAML
 python3 docs/planning/harness-plane/tools/validate_manifest.py docs/planning/harness-plane/manifests/examples/*.yaml
 ```
+
+## Gateway boundary
+
+The gateway does not own the agent fleet. See [TBR-11 fleet boundary confirmation](../TBR-11_fleet_boundary_confirmation.md) for the accepted boundary: setup templates and `/v1/*` are the supported interfaces; no fleet config, routes or DB tables live in the gateway.

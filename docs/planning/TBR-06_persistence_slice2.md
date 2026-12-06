@@ -1,6 +1,6 @@
 # TBR-06: Persistence for batch and insights (slice 2) — **Proposed**
 
-- **Status:** **Proposed (2026-12-06). Not Accepted. No code may start.**
+- **Status:** **Accepted (2026-12-06, owner).** Signed in `docs/planning/TBR-SLICE2-SIGNATURE.md`; implementation authorised.
 - **Depends on:** TBR-04's in-memory queue, TBR-02's read-only insights.
 - **Signer:** owner. See `docs/planning/TBR-SLICE2-SIGNATURE.md`.
 
@@ -25,12 +25,12 @@ the storage choice determines the tenant boundary and the deletion contract.
 No worker, HTTP job routes, file uploads, Redis cluster, new dependency,
 prompt/memory storage, or change to the API request path.
 
-## Owner decisions (unchecked = not accepted)
+## Owner decisions (checked by owner 2026-12-06)
 
-- [ ] **D-06-A:** store backend = PostgreSQL (`SABIROUTE_TEST_PG_URL` pattern) or Redis. Recommended: **PostgreSQL** for durable job state.
-- [ ] **D-06-B:** tenant key source = existing admin key's `tenant_id`. Recommended: **yes**.
-- [ ] **D-06-C:** retention = manual admin delete only. Recommended: **yes**.
-- [ ] **D-06-D:** unknown tenant at startup = fail closed. Recommended: **yes**.
+- [x] **D-06-A:** store backend = PostgreSQL (`SABIROUTE_TEST_PG_URL` pattern) or Redis. Recommended: **PostgreSQL** for durable job state.
+- [x] **D-06-B:** tenant key source = existing admin key's `tenant_id`. Recommended: **yes**.
+- [x] **D-06-C:** retention = manual admin delete only. Recommended: **yes**.
+- [x] **D-06-D:** unknown tenant at startup = fail closed. Recommended: **yes**.
 
 ## Acceptance tests
 
@@ -41,4 +41,4 @@ prompt/memory storage, or change to the API request path.
 
 ## Approval
 
-Not accepted. Owner signs in `docs/planning/TBR-SLICE2-SIGNATURE.md`.
+Accepted 2026-12-06 by the owner; see `docs/planning/TBR-SLICE2-SIGNATURE.md`. The recommended defaults were checked.

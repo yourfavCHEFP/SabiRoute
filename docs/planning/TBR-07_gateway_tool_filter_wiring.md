@@ -1,6 +1,6 @@
 # TBR-07: Gateway tool-call filter wiring (slice 2) — **Proposed**
 
-- **Status:** **Proposed (2026-12-06). Not Accepted. No code may start.**
+- **Status:** **Accepted (2026-12-06, owner).** Signed in `docs/planning/TBR-SLICE2-SIGNATURE.md`; implementation authorised.
 - **Depends on:** TBR-03's `filter_tool_calls`, FS-001's protocol projection.
 - **Signer:** owner. See `docs/planning/TBR-SLICE2-SIGNATURE.md`.
 
@@ -28,12 +28,12 @@ policy decision, and the console correctly reports `filter_unwired_first_slice`.
 No MCP/A2A/ACP server, no tool execution, no changes to provider requests,
 no new response format outside the existing protocol contract.
 
-## Owner decisions (unchecked = not accepted)
+## Owner decisions (checked by owner 2026-12-06)
 
-- [ ] **D-07-A:** failure policy = **fail closed** (deny all tool calls on filter error). Recommended: **fail closed**.
-- [ ] **D-07-B:** allowlist source = per-project config, default empty. Recommended: **yes**.
-- [ ] **D-07-C:** streaming behavior = buffer tool-call deltas. Recommended: **yes**.
-- [ ] **D-07-D:** denied calls also produce a rate-limit-safe audit row. Recommended: **yes**.
+- [x] **D-07-A:** failure policy = **fail closed** (deny all tool calls on filter error). Recommended: **fail closed**.
+- [x] **D-07-B:** allowlist source = per-project config, default empty. Recommended: **yes**.
+- [x] **D-07-C:** streaming behavior = buffer tool-call deltas. Recommended: **yes**.
+- [x] **D-07-D:** denied calls also produce a rate-limit-safe audit row. Recommended: **yes**.
 
 ## Acceptance tests
 
@@ -44,4 +44,4 @@ no new response format outside the existing protocol contract.
 
 ## Approval
 
-Not accepted. Owner signs in `docs/planning/TBR-SLICE2-SIGNATURE.md`.
+Accepted 2026-12-06 by the owner; see `docs/planning/TBR-SLICE2-SIGNATURE.md`. The recommended defaults were checked.

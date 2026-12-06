@@ -44,6 +44,7 @@ from .security.store import (
     check_shared_inference_schema,
 )
 from .security.store_executor import BoundedStoreExecutor
+from .security.tool_policy import ToolAuditLog
 
 DEFAULT_PROXY_URL = "http://127.0.0.1:4000"
 DEFAULT_ROUTES_PATH = Path(__file__).resolve().parents[2] / "config" / "routes"
@@ -116,6 +117,9 @@ class GatewayState:
     errors: ErrorTracker
     usage: UsageTracker
     client: LiteLLMClient
+    # TBR-07: bounded, content-free audit rows for denied tool calls. Shared
+    # by every protocol surface because they all call chat_completions.
+    tool_audit: ToolAuditLog = field(default_factory=ToolAuditLog)
     startup_error: str | None = None
     key_store: ApiKeyStore | None = None
     rate_limiter: RedisTokenBucket | None = None

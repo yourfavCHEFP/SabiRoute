@@ -11,7 +11,7 @@ from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import ROUND_FLOOR, Decimal
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Request
@@ -56,6 +56,14 @@ from ..security.keys import (
     UsageEventValidationError,
 )
 from ..security.redaction import redact_secrets
+from ..security.tool_policy import (
+    STREAM_HEADER,
+    ToolPolicyError,
+    allowlist_for,
+    apply_to_body,
+    decision_headers,
+    filter_stream_frames,
+)
 
 router = APIRouter(tags=["completions"], dependencies=[Depends(require_client_key)])
 
@@ -482,6 +490,17 @@ async def chat_completions(
             "Authenticated request identity is unavailable.",
             "request_identity_unavailable",
         )
+    # TBR-07: resolve the project's terminal-tool allowlist once, before the
+    # provider call, but apply it only to the final projected response. A
+    # policy failure is a SabiRoute failure and fails closed (empty allowlist)
+    # instead of becoming a provider error.
+    policy_error: str | None = None
+    try:
+        tool_allowlist = allowlist_for(state.config, identity.project_id)
+    except ToolPolicyError as exc:
+        tool_allowlist = frozenset()
+        policy_error = exc.category
+
     store = state.key_store
     if store is None:
         return _error_response(
@@ -2286,8 +2305,18 @@ async def chat_completions(
                     "X-SabiRoute-Policy": policy.name,
                     "X-SabiRoute-Attempt": str(attempt),
                     "X-SabiRoute-Request-ID": request_id,
+                    **( {STREAM_HEADER: "buffered"} if tool_allowlist is not None else {} ),
+                    **({"X-Sabiroute-Tool-Policy-Error": policy_error} if policy_error else {}),
                 },
             )
+            if tool_allowlist is not None:
+                stream_response.body_iterator = filter_stream_frames(
+                    cast("AsyncIterator[bytes]", stream_response.body_iterator),
+                    allowlist=tool_allowlist,
+                    audit=state.tool_audit,
+                    project_id=identity.project_id,
+                    request_id=request_id,
+                )
             return stream_response
 
         attempt_completed_at = datetime.now(UTC)
@@ -2333,6 +2362,16 @@ async def chat_completions(
             "X-SabiRoute-Policy": policy.name,
             "X-SabiRoute-Attempt": str(attempt),
         }
+        if isinstance(body, dict) and tool_allowlist is not None:
+            body, tool_decisions = apply_to_body(body, tool_allowlist)
+            state.tool_audit.record(
+                project_id=identity.project_id,
+                request_id=request_id,
+                decisions=tool_decisions,
+            )
+            success_headers.update(decision_headers(tool_decisions))
+        if policy_error:
+            success_headers["X-Sabiroute-Tool-Policy-Error"] = policy_error
         if sabi_user_id is not None:
             # Gateway attestation of the accepted identity, for the calling
             # backend only. Never set from client input (see provenance
