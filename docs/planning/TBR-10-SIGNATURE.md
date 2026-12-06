@@ -1,7 +1,7 @@
 # Signature page — TBR-10 memory storage and injection (slice 2)
 
-- **Status:** **PENDING OWNER APPROVAL — boxes pre-filled with the recommended
-  defaults; NOT Accepted until the owner says "APPROVED".**
+- **Status:** **Accepted (2026-12-06, owner).** The owner said the word
+  "APPROVED"; the signature line below was filled from that instruction.
 - **Spec:** `docs/planning/TBR-10_memory_storage_slice2.md`
 - **Depends on:** Accepted ADR-001 and the built trust primitives. This page is
   separate from the slice-2 package page (`TBR-SLICE2-SIGNATURE.md`), where every
@@ -13,15 +13,15 @@ and no memory storage, injection or admin route may be built.
 
 ## Owner decisions (all pre-filled with recommended defaults; NOT accepted until the owner says "APPROVED")
 
-- [x] **Accept spec** `docs/planning/TBR-10_memory_storage_slice2.md` — pending owner "APPROVED".
+- [x] **Accept spec** `docs/planning/TBR-10_memory_storage_slice2.md` — approved by owner 2026-12-06.
 - [x] **D-10-A:** all capabilities default off; no scope becomes active without
-  explicit config. Recommended: **yes**. — pending owner "APPROVED".
+  explicit config. Recommended: **yes** — approved by owner 2026-12-06.
 - [x] **D-10-B:** first active scope = `assign` only; model blocks may never use
-  `user` or `project` (ADR-001 §4.1). Recommended: **yes**. — pending owner "APPROVED".
+  `user` or `project` (ADR-001 §4.1). Recommended: **yes** — approved by owner 2026-12-06.
 - [x] **D-10-C:** memory stays in-memory in this slice; no persistence, no
-  TBR-06 coupling. Persistence needs a fresh acceptance. Recommended: **no**. — pending owner "APPROVED".
+  TBR-06 coupling. Persistence needs a fresh acceptance. Recommended: **no** — approved by owner 2026-12-06.
 - [x] **D-10-D:** the three admin routes return counts/status only, never block
-  text. Recommended: **yes**. — pending owner "APPROVED".
+  text. Recommended: **yes** — approved by owner 2026-12-06.
 
 ## Acceptance tests required on completion
 
@@ -38,13 +38,12 @@ generation, conversation storage, public bind, injection into tools, or any
 behaviour change when memory is off. Each needs its own future spec and
 signature.
 
-Owner: ____________________ (CHEF P)  Date: ____________________
+Owner: CHEF P  Date: 2026-12-06
 
 ---
 
 *Agent transcription note 2026-12-06:* boxes pre-ticked at the owner's request
 ("bring the code with the boxes ticked, i will say the word 'APPROVED' and you
-implement and go build it"). **The acceptance is the owner's alone:** it counts
-only when the owner says "APPROVED" — at that word the agent will fill the
-signature line, flip `APPROVALS.md` to Accepted and start building. Until that
-word, TBR-10 remains **Proposed, NOT Accepted** and no code may start.
+implement and go build it"), then transcribed after the owner replied
+**"APPROVED"** the same day. The acceptance is the owner's: the word
+"APPROVED" is the signature; the boxes and line above record it.

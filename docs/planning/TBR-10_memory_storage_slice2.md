@@ -1,6 +1,6 @@
-# TBR-10: Memory storage and injection (slice 2) — **Proposed**
+# TBR-10: Memory storage and injection (slice 2) — **Accepted**
 
-- **Status:** **Proposed (2026-12-06). Not Accepted. No code may start.**
+- **Status:** **Accepted (2026-12-06, owner — signature page `TBR-10-SIGNATURE.md`).**
 - **Depends on:** Accepted ADR-001 and the built trust primitives; TBR-06 for storage only if the owner chooses persistent memory.
 - **Signer:** owner. See the dedicated `docs/planning/TBR-10-SIGNATURE.md`; the
   slice-2 package page left every TBR-10 box unchecked on 2026-12-06.
@@ -31,12 +31,12 @@ trust level — the exact poisoning path the ADR exists to prevent.
 No durable memory, no embedding search, no prompt-injection classifier, no
 canary generation, no conversation storage, no change when memory is off.
 
-## Owner decisions (unchecked = not accepted)
+## Owner decisions (all approved 2026-12-06)
 
-- [ ] **D-10-A:** default capabilities remain empty (all memory off). Recommended: **yes**.
-- [ ] **D-10-B:** first active scope = `assign` only. Recommended: **yes**.
-- [ ] **D-10-C:** memory persists in this slice = **no**. Recommended: **no**.
-- [ ] **D-10-D:** admin routes return counts only, never text. Recommended: **yes**.
+- [x] **D-10-A:** default capabilities remain empty (all memory off). Recommended: **yes**.
+- [x] **D-10-B:** first active scope = `assign` only. Recommended: **yes**.
+- [x] **D-10-C:** memory persists in this slice = **no**. Recommended: **no**.
+- [x] **D-10-D:** admin routes return counts only, never text. Recommended: **yes**.
 
 ## Acceptance tests
 
@@ -48,4 +48,4 @@ canary generation, no conversation storage, no change when memory is off.
 
 ## Approval
 
-Not accepted. Owner signs in `docs/planning/TBR-10-SIGNATURE.md`.
+Accepted 2026-12-06. Owner signed in `docs/planning/TBR-10-SIGNATURE.md`.
