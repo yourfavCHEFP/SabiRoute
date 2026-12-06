@@ -6,10 +6,12 @@ model, the validator, the registry loader and the JSON Schema export. The
 normative specification is
 ``docs/planning/harness-plane/HARNESS_MANIFEST_SPEC_v1.md``.
 
-Nothing here executes a harness, renders a file, issues a key or touches the
-network. Seat keys, isolation and the change journal are later milestones
-(H1/H2); see ``docs/planning/reports/PHASE29-2026-12-05.md`` for the boundary
-of what these modules actually enforce.
+H1 added the isolated home renderer and change journal; H2 adds the seat
+service policy core (key bindings, virtual-model scoping, budgets, limits and
+the capability gate). Nothing here executes a harness or touches the network:
+the seat service holds protocols for the caller's store and key issuer, and
+refuses to act at all while ``harness_plane.enabled`` is false. See
+``docs/planning/reports/PHASE29-2026-12-05.md`` for the H0/H1 boundary.
 """
 
 from __future__ import annotations
@@ -36,6 +38,34 @@ from .render import (
     seat_environment,
 )
 from .schema import MANIFEST_SCHEMA, export_schema
+from .seats import (
+    CapabilityBlock,
+    GateResult,
+    KeyIssuer,
+    SeatBudget,
+    SeatEvent,
+    SeatKeyBinding,
+    SeatRecord,
+    SeatRefused,
+    SeatService,
+    SeatStore,
+)
+from .telemetry import (
+    InMemoryTelemetryStore,
+    Reconciliation,
+    SeatEventRecord,
+    SeatLedgerEntry,
+    SeatState,
+    SeatTelemetry,
+    StateInference,
+    TelemetryDisabled,
+    TelemetryStore,
+    UsageSample,
+    build_ledger,
+    export_csv,
+    infer_state,
+    reconcile,
+)
 from .validator import EXTRA_RULES, validate_manifest
 
 __all__ = [
@@ -52,7 +82,31 @@ __all__ = [
     "ManifestValidationError",
     "RenderRefused",
     "RenderResult",
+    "CapabilityBlock",
+    "GateResult",
+    "KeyIssuer",
+    "SeatBudget",
     "SeatContext",
+    "SeatEvent",
+    "SeatKeyBinding",
+    "SeatRecord",
+    "SeatRefused",
+    "SeatService",
+    "SeatStore",
+    "InMemoryTelemetryStore",
+    "Reconciliation",
+    "SeatEventRecord",
+    "SeatLedgerEntry",
+    "SeatState",
+    "SeatTelemetry",
+    "StateInference",
+    "TelemetryDisabled",
+    "TelemetryStore",
+    "UsageSample",
+    "build_ledger",
+    "export_csv",
+    "infer_state",
+    "reconcile",
     "atomic_write",
     "export_schema",
     "render_manifest",
