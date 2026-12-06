@@ -2,7 +2,8 @@
 
 - **Status:** **Proposed (2026-12-06). Not Accepted. No code may start.**
 - **Depends on:** Accepted ADR-001 and the built trust primitives; TBR-06 for storage only if the owner chooses persistent memory.
-- **Signer:** owner. See `docs/planning/TBR-SLICE2-SIGNATURE.md`.
+- **Signer:** owner. See the dedicated `docs/planning/TBR-10-SIGNATURE.md`; the
+  slice-2 package page left every TBR-10 box unchecked on 2026-12-06.
 
 ## Problem
 
@@ -47,4 +48,4 @@ canary generation, no conversation storage, no change when memory is off.
 
 ## Approval
 
-Not accepted. Owner signs in `docs/planning/TBR-SLICE2-SIGNATURE.md`.
+Not accepted. Owner signs in `docs/planning/TBR-10-SIGNATURE.md`.
