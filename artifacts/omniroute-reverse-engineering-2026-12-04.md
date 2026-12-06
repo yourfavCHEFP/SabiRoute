@@ -277,6 +277,23 @@ Alongside the rows, FS-001 closed on 2026-12-05: M0 under FS-003, M1-M3
 complete, M4 built as `setup_cli.py` under the narrowed FS-005, M5a PR #59 and
 M5b PR #60 (merged 14:57Z).
 
+### 10.1 Reopened by owner 2026-12-06 (TBR-01 to TBR-05)
+
+The owner accepted five specs in `docs/planning/APPROVALS.md`, reversing the
+terminal states of rows 4, 5, 7 and 10 **for these first slices only**:
+
+| Row | New terminal state | Spec |
+|---|---|---|
+| 4 Batch / file jobs | Accepted first slice: bounded in-memory state machine; no worker | `docs/planning/TBR-04_batch_jobs.md` |
+| 5 MCP / a2a / acp | Accepted first slice: deny-by-default tool-call filter; no server | `docs/planning/TBR-03_tool_call_firewall.md` |
+| 6 CLI-agent fleet | Accepted as a boundary, not absorbed | `docs/planning/TBR-05_cli_agent_fleet_boundary.md` |
+| 7 Free-tier discovery / rankings | Accepted read-only ranking over probe evidence | `docs/planning/TBR-01_free_tier_rankings.md` |
+| 10 Playground / radar / search-tools | Accepted read-only insights; memory remains ADR-001 | `docs/planning/TBR-02_console_insights.md` |
+
+§10 above remains the historical 2026-12-05 closure record; this section is the
+later owner decision and takes precedence. Each spec's slice 2 needs its own
+acceptance before code.
+
 **What "100%" does not mean.** It does not mean ten features exist. It means
 the question "when is Tier B finished" now has an answer that does not depend on
 another engineering session: three rows shipped, seven were decided against, and

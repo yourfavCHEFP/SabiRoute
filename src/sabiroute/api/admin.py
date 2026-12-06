@@ -44,6 +44,7 @@ from ..security.keys import (
     revoke_api_key,
     rotate_api_key,
 )
+from ..security.tool_firewall import ENFORCEMENT_STATE
 from .freshness import (
     AGGREGATE_MAX_AGE_SECONDS,
     CAPABILITIES_MAX_AGE_SECONDS,
@@ -53,6 +54,7 @@ from .freshness import (
     USAGE_MAX_AGE_SECONDS,
     declare_freshness,
 )
+from .insights import build_insights
 
 router = APIRouter(
     prefix="/admin",
@@ -621,6 +623,26 @@ async def translate_scenarios(response: Response) -> dict[str, Any]:
     """A5: the fixed conformance set, scored. This is FS-001's compatibility %."""
     declare_freshness(response, CAPABILITIES_MAX_AGE_SECONDS)
     return run_scenarios()
+
+
+@router.get("/insights")
+async def insights_snapshot(request: Request, response: Response) -> dict[str, Any]:
+    """TBR-02: one read-only view over playground, radar and tool state.
+
+    Reuses the scenario runner and the router's own health snapshot; nothing is
+    executed, fetched from a provider or written.
+    """
+    state = _state(request)
+    rows = [
+        {"deployment": name, "status": _health_status(row)}
+        for name, row in sorted(state.health.snapshot().items())
+    ]
+    declare_freshness(response, CAPABILITIES_MAX_AGE_SECONDS)
+    return build_insights(
+        run_scenarios(),
+        {"items": rows},
+        {"tool_call_filter": ENFORCEMENT_STATE},
+    )
 
 
 class TransformPreviewRequest(BaseModel):
