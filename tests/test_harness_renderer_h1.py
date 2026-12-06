@@ -11,7 +11,6 @@ and the refusal is atomic rather than half-applied.
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import json
 import os
@@ -49,9 +48,7 @@ def _child_env() -> dict[str, str]:
     env = dict(os.environ)
     env.pop("PYTEST_CURRENT_TEST", None)
     existing = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = (
-        f"{SRC_ROOT}{os.pathsep}{existing}" if existing else str(SRC_ROOT)
-    )
+    env["PYTHONPATH"] = f"{SRC_ROOT}{os.pathsep}{existing}" if existing else str(SRC_ROOT)
     return env
 
 
@@ -99,9 +96,7 @@ def _manifest_with(files: list[dict], *, manifest_id: str = "crafted") -> Harnes
 
 
 class TestRendering:
-    def test_renders_the_opencode_manifest_into_the_seat_home(
-        self, tmp_path: Path
-    ) -> None:
+    def test_renders_the_opencode_manifest_into_the_seat_home(self, tmp_path: Path) -> None:
         home = _home(tmp_path)
         result = render_manifest(_manifest("opencode"), _context(home), _journal(tmp_path))
 
@@ -347,9 +342,7 @@ class TestIsolation:
 
 
 class TestAtomicity:
-    def test_failed_write_leaves_the_old_content(
-        self, tmp_path: Path, monkeypatch
-    ) -> None:
+    def test_failed_write_leaves_the_old_content(self, tmp_path: Path, monkeypatch) -> None:
         home = _home(tmp_path)
         target = home / "cfg.json"
         target.write_text("original\n")
@@ -457,7 +450,6 @@ class TestSeatEnvironment:
 # ---------------------------------------------------------------------------
 
 
-
 _DRIVER = """
 import json, sys, time
 from pathlib import Path
@@ -547,13 +539,11 @@ def _run_two_writers(
                 }
             ),
         ]
-        running.append(
-            (seat, subprocess.Popen(argv, cwd=str(SRC_ROOT), env=_child_env()))
-        )
+        running.append((seat, subprocess.Popen(argv, cwd=str(SRC_ROOT), env=_child_env())))
 
     # Both children wait on `gate`, so the race is between the renders rather
     # than between interpreter startup times.
-    for seat, process in running:
+    for seat, _process in running:
         deadline = time.time() + 60
         while not (sandbox / f"ready-{seat}").exists() and time.time() < deadline:
             time.sleep(0.02)
@@ -614,9 +604,7 @@ class TestConcurrentWrites:
         assert refused.value.reason == "journal-corrupt"
         assert "duplicate seq 1" in str(refused.value)
 
-    def test_render_refuses_a_corrupt_journal_instead_of_extending_it(
-        self, tmp_path: Path
-    ) -> None:
+    def test_render_refuses_a_corrupt_journal_instead_of_extending_it(self, tmp_path: Path) -> None:
         home = _home(tmp_path)
         journal_path = tmp_path / "journal" / "journal.jsonl"
         journal_path.parent.mkdir(parents=True)
@@ -663,7 +651,8 @@ def test_no_file_appears_beside_the_seat_home(tmp_path: Path) -> None:
     stray = [
         path
         for path in root.rglob("*")
-        if path.is_file() and not any(a in path.resolve().parents or path.resolve() == a for a in allowed)
+        if path.is_file()
+        and not any(a in path.resolve().parents or path.resolve() == a for a in allowed)
     ]
     assert stray == []
 

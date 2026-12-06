@@ -13,8 +13,9 @@ must not drift after the fact.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any
 
 # What a harness speaks to the gateway. Not the gateway's own route names.
 PROTOCOLS: frozenset[str] = frozenset(
@@ -262,7 +263,7 @@ class HarnessManifest:
         *,
         source_path: str | None = None,
         sha256: str | None = None,
-    ) -> "HarnessManifest":
+    ) -> HarnessManifest:
         """Validate ``document`` and build the typed manifest.
 
         Raises :class:`ManifestValidationError` listing every violation.
@@ -289,7 +290,7 @@ class HarnessManifest:
         *,
         source_path: str | None,
         sha256: str | None,
-    ) -> "HarnessManifest":
+    ) -> HarnessManifest:
         verified = document["verified_against"]
         connect = document["connect"]
         launch = document["launch"]

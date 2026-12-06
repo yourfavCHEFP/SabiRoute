@@ -10,12 +10,12 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-
-from sabiroute.routing.health import HealthRegistry
-
 from drills.client import DrillClient, DrillMode
 from drills.runner import DRILL_COOLDOWN_SECONDS, run_all, run_breaker_drills, run_request_drills
 from drills.scenarios import BREAKER_DRILLS, SCENARIOS, fixture_digest
+
+from sabiroute.providers.litellm_client import LiteLLMClientError
+from sabiroute.routing.health import HealthRegistry
 
 # --- unit: the breaker state machine -------------------------------------
 
@@ -140,7 +140,7 @@ def test_drill_client_records_every_call() -> None:
         deployment = "primary"
 
     client = DrillClient(script={"primary": [DrillMode(kind="status", status=500)]})
-    with pytest.raises(Exception):
+    with pytest.raises(LiteLLMClientError):
         asyncio.run(client.chat_completion(_Decision(), []))
 
     assert client.calls == ["primary"]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+# ruff: noqa: E402 -- imports below follow deliberate sys.path setup.
 # ---------------------------------------------------------------------------
 # Make spawned subprocesses test THIS tree, not the main checkout.
 #

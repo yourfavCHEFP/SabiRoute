@@ -19,7 +19,7 @@ from sabiroute.decisions import (
     redacted_candidates,
     write_decision,
 )
-from sabiroute.security.store import ensure_schema, _DECISION_EVENT, _ROUTE_DECISION
+from sabiroute.security.store import _DECISION_EVENT, _ROUTE_DECISION, ensure_schema
 
 
 @pytest.fixture
@@ -58,7 +58,9 @@ def test_ordinals_are_monotonic_from_zero_in_insertion_order():
     record = _record(
         events=(
             DecisionEventRecord(deployment_id="a", action="considered"),
-            DecisionEventRecord(deployment_id="a", action="excluded", reason_code="evidence_expired"),
+            DecisionEventRecord(
+                deployment_id="a", action="excluded", reason_code="evidence_expired"
+            ),
             DecisionEventRecord(deployment_id="a", action="attempted", attempt=1),
         )
     )
@@ -73,8 +75,7 @@ def test_ordinals_are_monotonic_from_zero_in_insertion_order():
 def test_ordinals_do_not_depend_on_clock_resolution():
     """Two events created in the same microsecond still order deterministically."""
     events = tuple(
-        DecisionEventRecord(deployment_id="a", action="attempted", attempt=n)
-        for n in range(5)
+        DecisionEventRecord(deployment_id="a", action="attempted", attempt=n) for n in range(5)
     )
     assert [e.ordinal for e in _record(events=events).ordered_events()] == [0, 1, 2, 3, 4]
 
@@ -162,7 +163,12 @@ def test_redacted_candidates_carry_no_content_fields():
         unhealthy=["c"],
     )
     assert candidates == (
-        {"deployment": "a", "eligible": False, "unhealthy": False, "excluded_reasons": ["evidence_expired"]},
+        {
+            "deployment": "a",
+            "eligible": False,
+            "unhealthy": False,
+            "excluded_reasons": ["evidence_expired"],
+        },
         {"deployment": "b", "eligible": True, "unhealthy": False, "excluded_reasons": []},
         {"deployment": "c", "eligible": False, "unhealthy": True, "excluded_reasons": []},
     )
@@ -195,7 +201,14 @@ def test_redacted_candidates_has_no_parameter_that_could_carry_prompt_text():
 
 def test_known_failure_category_is_stored_verbatim():
     events = events_from_attempts(
-        [{"attempt": 1, "deployment": "a", "outcome": "failure", "failure_category": "deadline_exceeded"}]
+        [
+            {
+                "attempt": 1,
+                "deployment": "a",
+                "outcome": "failure",
+                "failure_category": "deadline_exceeded",
+            }
+        ]
     )
     assert events[-1].action == "failed"
     assert events[-1].reason_code == "deadline_exceeded"
@@ -204,7 +217,14 @@ def test_known_failure_category_is_stored_verbatim():
 def test_unknown_provider_string_is_mapped_not_stored_raw():
     """A provider string must never reach the record."""
     events = events_from_attempts(
-        [{"attempt": 1, "deployment": "a", "outcome": "failure", "failure_category": "weird_vendor_thing_XYZ"}]
+        [
+            {
+                "attempt": 1,
+                "deployment": "a",
+                "outcome": "failure",
+                "failure_category": "weird_vendor_thing_XYZ",
+            }
+        ]
     )
     assert events[-1].reason_code == "upstream_error"
     assert "weird_vendor" not in str(events)
@@ -212,7 +232,14 @@ def test_unknown_provider_string_is_mapped_not_stored_raw():
 
 def test_router_capability_reason_codes_pass_through():
     events = events_from_attempts(
-        [{"attempt": 1, "deployment": "a", "outcome": "failure", "failure_category": "unsupported:tool_use"}]
+        [
+            {
+                "attempt": 1,
+                "deployment": "a",
+                "outcome": "failure",
+                "failure_category": "unsupported:tool_use",
+            }
+        ]
     )
     assert events[-1].reason_code == "unsupported:tool_use"
 
@@ -229,9 +256,7 @@ def test_evidence_reason_codes_pass_through():
 
 
 def test_success_attempt_yields_attempted_then_succeeded():
-    events = events_from_attempts(
-        [{"attempt": 1, "deployment": "a", "outcome": "success"}]
-    )
+    events = events_from_attempts([{"attempt": 1, "deployment": "a", "outcome": "success"}])
     assert [e.action for e in events] == ["attempted", "succeeded"]
     assert all(e.attempt == 1 for e in events)
 
@@ -239,7 +264,12 @@ def test_success_attempt_yields_attempted_then_succeeded():
 def test_multiple_attempts_keep_their_own_numbers():
     events = events_from_attempts(
         [
-            {"attempt": 1, "deployment": "a", "outcome": "failure", "failure_category": "upstream_error"},
+            {
+                "attempt": 1,
+                "deployment": "a",
+                "outcome": "failure",
+                "failure_category": "upstream_error",
+            },
             {"attempt": 2, "deployment": "b", "outcome": "success"},
         ]
     )

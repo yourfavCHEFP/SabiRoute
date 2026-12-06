@@ -348,7 +348,6 @@ def test_an_unknown_alias_refuses_the_start(monkeypatch, tmp_path) -> None:
 
 def test_effective_table_matches_config_alone_when_policy_agrees(monkeypatch, tmp_path) -> None:
     """Compare the table WITH the merge against the same table WITHOUT it."""
-    from sabiroute.config import loader as loader_module
     from sabiroute.config.loader import load_config
     from sabiroute.policy import config_routing_table
 
@@ -359,7 +358,7 @@ def test_effective_table_matches_config_alone_when_policy_agrees(monkeypatch, tm
     path.write_text(
         "schema_version: 1\npolicy_name: agrees\n"
         + "".join(
-            f"routes:\n" if index == 0 else ""
+            "routes:\n" if index == 0 else ""
             for index in [0]
         )
     )
@@ -385,9 +384,10 @@ def test_effective_table_matches_config_alone_when_policy_agrees(monkeypatch, tm
 
 def _real_policy_names() -> set[str]:
     """The policy names this repo actually ships."""
+    from sabiroute.routing.registry import registry_from_config
+
     from sabiroute.config.loader import load_config
     from sabiroute.routing.policies import PolicyRegistry
-    from sabiroute.routing.registry import registry_from_config
 
     config = load_config()
     registry = registry_from_config(config)
@@ -398,7 +398,7 @@ def _real_policy_names() -> set[str]:
 
 
 def test_an_unknown_policy_name_refuses_the_start(monkeypatch, tmp_path) -> None:
-    from sabiroute.config.loader import ConfigLoadError, load_config
+    from sabiroute.config.loader import load_config
     from sabiroute.gateway import build_gateway_state
     from sabiroute.policy import CODE_UNKNOWN_POLICY
 
@@ -429,7 +429,6 @@ def test_a_policy_file_changes_what_a_request_actually_resolves_to(
     from sabiroute.config.loader import load_config
     from sabiroute.gateway import build_gateway_state
     from sabiroute.main import create_app
-    from sabiroute.providers.base import ProviderDeployment
 
     monkeypatch.delenv("SABIROUTE_POLICY_FILE", raising=False)
 

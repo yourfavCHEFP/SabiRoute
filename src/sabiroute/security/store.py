@@ -367,7 +367,6 @@ def _migrate_usage_columns(connection: Any, engine: Engine) -> None:
     # Re-running it on every startup would relabel rows written after this
     # release, which is why it is keyed to the column's first appearance rather
     # than to the migration revision alone.
-    backfill_cost_source = "cost_source" not in existing
     dialect = connection.dialect.name or engine.dialect.name
     for name, sql_type in additions.items():
         if name not in existing:

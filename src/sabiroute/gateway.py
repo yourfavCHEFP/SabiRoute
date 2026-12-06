@@ -14,6 +14,7 @@ from .chat.store import SabiChatStore
 from .config.loader import load_config
 from .config.models import SabiRouteConfig
 from .config.validation import OptimizationSettings, load_optimization_settings
+from .evidence import build_evidence_from_config
 from .freepool.eligibility import FreePoolPolicy
 from .monitoring.errors import ErrorTracker
 from .monitoring.latency import LatencyTracker
@@ -32,7 +33,6 @@ from .quotas import QuotaPolicy
 from .routing.combos import ComboRegistry
 from .routing.health import HealthRegistry
 from .routing.policies import PolicyRegistry
-from .evidence import build_evidence_from_config
 from .routing.router import Router
 from .routing.scoring import ScoringSettings
 from .security.keys import ApiKeyStore

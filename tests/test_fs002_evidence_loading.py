@@ -152,10 +152,10 @@ def test_failing_write_through_the_call_site_increments_the_counter(
     with a store whose engine cannot begin() and asserts both that the client
     still gets 200 and that the operator-visible counter moved 0 -> 1.
     """
+    from conftest import InMemoryApiKeyStore, StubLiteLLMClient, make_config
     from fastapi.testclient import TestClient
     from redis.asyncio import Redis
 
-    from conftest import InMemoryApiKeyStore, StubLiteLLMClient, make_config
     from sabiroute.main import create_app
     from sabiroute.routing.policies import RoutingPolicy
     from sabiroute.security.keys import issue_api_key

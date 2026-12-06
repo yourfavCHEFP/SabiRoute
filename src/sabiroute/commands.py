@@ -6,12 +6,12 @@ so these paths can be exercised without importing uvicorn's runtime.
 
 from __future__ import annotations
 
-import sys
 import os
+import sys
 from pathlib import Path
 
 from .policy import PolicyError
-from .setup_cli import SetupError, build_setup, setup_dry_run, setup_write
+from .setup_cli import SetupError, setup_dry_run, setup_write
 
 EXIT_OK = 0
 EXIT_POLICY = 2

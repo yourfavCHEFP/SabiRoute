@@ -17,8 +17,8 @@ from __future__ import annotations
 from .errors import HarnessManifestError, ManifestLoadError, ManifestValidationError
 from .loader import ManifestRegistry, load_manifest, load_registry
 from .model import (
-    PROTOCOLS,
     PROTOCOL_KINDS,
+    PROTOCOLS,
     TEMPLATE_VARIABLES,
     HarnessManifest,
     parse_argv,

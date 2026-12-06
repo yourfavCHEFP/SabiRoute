@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..capabilities import Capability, RequestType
-from ..evidence import ELIGIBLE_SOURCES, CapabilityEvidence
+from ..evidence import CapabilityEvidence
 from ..monitoring.latency import LatencyTracker
 from ..providers.registry import ProviderRegistry
 from .health import HealthRegistry
