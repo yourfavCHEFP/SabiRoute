@@ -243,6 +243,18 @@ class ToolProjectPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class MemoryPolicy(BaseModel):
+    """TBR-10: one project's memory capabilities.
+
+    An empty set means memory stays off for the project — D-10-A default.
+    The store reads nothing for a project without an entry or with an empty
+    set; injection is gated by this set and by ``can_read``.
+    """
+
+    capabilities: frozenset[str] = frozenset()
+    model_config = ConfigDict(extra="forbid")
+
+
 class BatchWorkerSettings(BaseModel):
     """TBR-09: bounded in-process batch worker, disabled by default."""
 
@@ -276,6 +288,10 @@ class SabiRouteConfig(BaseModel):
     # TBR-07: keyed by the authenticated project id. Absent means no project
     # has an allowlist, so every tool call is denied on the response path.
     tool_policy: dict[str, ToolProjectPolicy] = Field(default_factory=dict)
+    # TBR-10: per-project memory capabilities, all default off (D-10-A).
+    # Absent means no injection for that project; no store is read unless a
+    # capability is configured for it.
+    memory_policy: dict[str, MemoryPolicy] = Field(default_factory=dict)
     batch_worker: BatchWorkerSettings = Field(default_factory=BatchWorkerSettings)
     model_config = ConfigDict(extra="allow", frozen=True)
 
