@@ -57,13 +57,13 @@ Call the conductor anytime: `/sabi-build status`, `/sabi-build next` (or paste `
 |---|---|---|---|---|---|---|
 | S0 | Phase 0 hygiene (A4) | prompts/00 | none | n/a | | Not started |
 | D1 | FS-001 discovery (read-only) | prompts/01 | none | n/a | | Not started |
-| A-1 | Capability evidence + route-decision record (features 1, 4) | FS-002 (to write) | S0 | No | | Not started |
-| A-2 | Cost provenance (feature 3) | FS-003 (to write) | A-1 | No | | Not started |
-| A-3 | Failure drills (feature 2) | FS-004 (to write) | A-1 | No | | Not started |
+| A-1 | Capability evidence + route-decision record (features 1, 4) | FS-002_capability_evidence_and_route_decision_record.md | S0 | Yes | feat/phase23-capability-evidence | In review |
+| A-2 | Cost provenance (feature 3) | FS-003_cost_provenance.md | A-1 | Yes | feat/phase24-cost-provenance | In review |
+| A-3 | Failure drills (feature 2) | FS-004_failure_drills.md | A-1 | Yes | feat/phase25-failure-drills | In review |
 | K-1 | `/v1/models` + Anthropic Messages, non-streaming (A1 M0, M1) | FS-001 | S0, D1 | No | | Not started |
 | K-2 | Anthropic streaming + tool use (A1 M2) | FS-001 | K-1 | No | | Not started |
 | K-3 | OpenAI Responses (A1 M3) | FS-001 | K-2 | No | | Not started |
-| K-4 | Config-as-code policies + setup CLI (feature 9, FS-001 M4) | FS-005 (to write) | K-1 | No | | Not started |
+| K-4 | Config-as-code policies + setup CLI (feature 9, FS-001 M4) | FS-005_config_as_code_policies_and_setup_cli.md | K-1 | Yes | feat/phase27-config-as-code | In review |
 | K-5 | Prompt-cache passthrough + OpenTelemetry (A2, A3) | FS-001 M5 | K-2 | No | | Not started |
 | B-1 | Memory trust boundary (feature 5) | ADR-001 + FS-006 (to write) | K-3, A-1 | No | | Not started |
 | B-2 | Memory lifecycle controls (feature 8) | FS-006 | B-1 | No | | Not started |

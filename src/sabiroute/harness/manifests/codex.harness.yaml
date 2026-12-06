@@ -1,0 +1,54 @@
+# ILLUSTRATIVE and UNTESTED. Blocked on FS-001 (Responses route). Profile file location and flags depend on the Codex version.
+format: 1
+id: codex
+name: Codex CLI
+maintainer: SabiRoute project (example)
+homepage: https://developers.openai.com/codex
+verified_against:
+  status: untested
+  harness_version: unknown
+  date: "2026-11-27"
+install:
+  detect: ["codex", "--version"]
+protocols: [openai_responses]
+requires:
+  tools: true
+  streaming: true
+  min_context_tokens: 100000
+connect:
+  env:
+    SABIROUTE_SEAT_KEY: "{{seat.key}}"
+  files:
+    - path: "codex/config.toml"
+      mode: "0600"
+      template: |
+        model = "{{seat.model}}"
+        model_provider = "sabiroute"
+
+        [model_providers.sabiroute]
+        name = "SabiRoute"
+        base_url = "{{gateway.openai_base_url}}"
+        env_key = "SABIROUTE_SEAT_KEY"
+        wire_api = "responses"
+  model:
+    method: config_file
+launch:
+  argv: ["codex"]
+  cwd: "{{seat.cwd}}"
+  env:
+    CODEX_HOME: "{{seat.home}}/codex"
+ready:
+  kind: process
+permissions:
+  default: workspace_write
+  modes:
+    workspace_write:
+      argv_append: ["--sandbox", "workspace-write"]
+    read_only:
+      argv_append: ["--sandbox", "read-only"]
+guidance:
+  mode: none
+on_budget_exhausted: "harness shows the upstream error; confirm in R-0"
+limits:
+  - "base_url must be a literal value at render time; Codex does not expand environment variables in it"
+  - "Flag names above are to be verified against the pinned Codex version"

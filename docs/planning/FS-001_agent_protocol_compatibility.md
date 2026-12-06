@@ -80,7 +80,7 @@ A developer or small team (D-01) points a coding agent at SabiRoute by setting a
 | ID | Milestone | Ideal days (estimate) | Status | Done when |
 |---|---|---|---|---|
 | M0 | `GET /v1/models` | 2-3 | Complete (under FS-003) | Lists only the virtual models the key may use; no provider secrets or hidden deployments. **Settled 2026-12-05:** shipped under FS-003 as `api/model_discovery.py` (FS-003 Q4: "`/v1/models` ships here, not in FS-001 M0"); the key allowlist it reads is FS-003's own field. |
-| M1 | Anthropic Messages, non-streaming, text and system prompts | 3-5 | Complete | A stub-upstream conformance suite passes; policies identical to chat path |
+| M1 | Anthropic Messages, non-streaming, text and system prompts | 3-5 | Complete | A stub-upstream conformance suite passes; the **policy decision** is identical to the chat path (refuse, no provider attempt, no settlement) while the **error surface is protocol-appropriate** — pinned: 503 `api_error` on Messages, 400 `invalid_request_error` on Responses |
 | M2 | Anthropic streaming and tool use | 4-6 | Complete | Event ordering, tool ids and argument fragments correct; mid-stream error event |
 | M3 | OpenAI Responses (text, streaming, function tools) | 5-8 | Complete | Conformance suite passes against a stub upstream |
 | M4 | Setup CLI | 2-4 (inside feature 9) | Complete | Dry run prints valid config; write mode backs up and never writes secrets. **Narrowed 2026-12-05 (owner D5):** `docs/planning/FS-005_setup_cli.md` covers only this milestone; the rest of feature 9 stays unaccepted. Implemented in `setup_cli.py`; templates are unverified against real client binaries. |
@@ -92,8 +92,8 @@ A developer or small team (D-01) points a coding agent at SabiRoute by setting a
 
 | Milestone | Where | Tests | Commit |
 |---|---|---|---|
-| M1 | `protocols/anthropic_messages.py`, `protocols/projection.py`, `protocols/messages.py` | `tests/test_fs001_messages_route.py` | on `phase15-followups-20261203` |
-| M2 | `protocols/streaming.py` (Anthropic event re-framing) | `tests/test_fs001_messages_route.py` (streaming section) | `3446084` |
+| M1 | `protocols/anthropic_messages.py`, `protocols/projection.py`, `protocols/messages.py` | `tests/test_fs001_messages_route.py` | `7065805`, `4635220`, `7a0063f` (corrected in phase 26; the earlier branch citation did not describe this line) |
+| M2 | `protocols/streaming.py` (Anthropic event re-framing) | `tests/test_fs001_messages_route.py` (streaming section) | `69c9d8b` (tools), `3446084` (streaming) |
 | M3 | `protocols/openai_responses.py`, `protocols/responses.py`, `protocols/responses_streaming.py` | `tests/test_fs001_responses_route.py` (28 tests) | `06fbba8` (text), `623f7af` (tools + streaming) |
 | M5a | `protocols/projection.py` (`_carry_markers`), `protocols/messages.py`, `protocols/responses.py` (`X-Sabiroute-Cache-Markers`) | `tests/test_fs001_cache_passthrough.py` (13 tests) | PR #59 (merged) |
 | M5b | `monitoring/otel.py`, `gateway.py` (`GatewayState.otel`), `api/completions.py` (terminal point) | `tests/test_fs001_otel_export.py` (16 tests) | M5b branch |

@@ -1,0 +1,20 @@
+# FS-005 policy file.
+#
+# Precedence: merged OVER config.yaml. A conflicting redefinition is an ERROR in
+# v1, never a silent override (spec Q1's safe default).
+#
+# v1 scope: deployments stay in config.yaml. This file names which POLICY an
+# alias resolves to; it does not introduce new deployments.
+#
+# `policy` must name a real policy from config/routes/, or the start is refused.
+schema_version: 1
+policy_name: example
+routes:
+  - alias: sabiroute-openai
+    policy: fast
+    deployment: openai/gpt-4o-mini
+  - alias: sabiroute-groq
+    policy: coding
+    deployment: groq/openai/gpt-oss-120b
+defaults:
+  fallback: true

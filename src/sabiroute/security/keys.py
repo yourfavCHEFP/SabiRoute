@@ -131,6 +131,15 @@ class RequestUsageEvent:
     feature_schema_version: str | None = "1.0"
     pre_routing_features: tuple[dict[str, Any], ...] = ()
     usage_source: str = "unknown"
+    #: FS-003 cost provenance. ``cost_source`` labels where ``actual_cost_usd``
+    #: came from; a null cost is always labelled 'unknown' and never zero.
+    cost_source: str = "unknown"
+    #: ISO-4217 code. Null means the unit is unknown; no code path implies USD.
+    currency: str | None = None
+    #: Owner-supplied label identifying the prices that produced the cost.
+    price_version: str | None = None
+    #: Reserved for a verified provider-reported figure (spec Q2). Never written.
+    provider_reported_cost_usd: Decimal | None = None
 
 
 class UsageEventValidationError(ValueError):

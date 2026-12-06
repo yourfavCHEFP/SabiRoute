@@ -17,8 +17,10 @@ from .api.admin import router as admin_router
 from .api.body_limit import BodySizeMiddleware, request_max_body_bytes
 from .api.chat import router as chat_router
 from .api.completions import router as completions_router
+from .api.cost_admin import router as cost_admin_router
 from .api.dashboard import mount_dashboard
 from .api.deadline import DeadlineMiddleware, request_deadline_seconds
+from .api.decisions_admin import router as decisions_admin_router
 from .api.health import router as health_router
 from .api.model_discovery import router as model_discovery_router
 from .api.shutdown import router as shutdown_router
@@ -177,6 +179,10 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
                 for _name in ("key_store", "chat_store"):
                     setattr(gateway, _name, None)
             app.state.gateway = gateway
+            # FS-005: report the policy that was actually loaded, not one a
+            # caller injected, so the endpoint is a consequence of the load.
+            app.state.policy = getattr(gateway, "policy", None)
+            app.state.policy_loaded_at = None
         else:
             try:
                 app.state.gateway = build_gateway_state()
@@ -246,6 +252,13 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     app.include_router(completions_router)
     app.include_router(model_discovery_router)
     app.include_router(admin_router)
+    # FS-002. Read-only capability and decision-record surface; carries its own
+    # require_admin_key dependency, so it is admin-authenticated like admin_router.
+    app.include_router(decisions_admin_router)
+    app.include_router(cost_admin_router)
+    from sabiroute.api.config_admin import router as config_admin_router
+
+    app.include_router(config_admin_router)
     app.include_router(chat_router)
     from sabiroute.protocols.messages import (
         messages_protocol_enabled,
@@ -287,17 +300,12 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
 
 
 CLI_USAGE = """Usage: sabiroute [OPTIONS]
-       sabiroute setup <client> [--base-url URL] [--write PATH]
 
 Run the SabiRoute API with uvicorn. Configuration comes from environment
 variables (see .env.example); this command takes no positional arguments.
 
 Options:
   -h, --help   Show help without starting the server.
-
-Commands:
-  setup        Print a client configuration that points at SabiRoute.
-               Dry run by default; see `sabiroute setup --help`.
 """
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -310,12 +318,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args in (["-h"], ["--help"]):
         print(CLI_USAGE)
         return
-    if args and args[0] == "setup":
-        # FS-001 M4: `sabiroute setup <client>` prints client config and is a
-        # dry run unless --write names a path. It never reads or writes a key.
-        from .setup_cli import run_setup  # noqa: PLC0415 - keeps startup lean
+    # FS-005: subcommands dispatch before the server starts, so `sabiroute setup`
+    # and `sabiroute config ...` never bind a port or start traffic.
+    if args and args[0] in {"config", "setup"}:
+        from sabiroute.commands import dispatch
 
-        raise SystemExit(run_setup(args[1:]))
+        raise SystemExit(dispatch(args))
     if args:
         print(CLI_USAGE, file=sys.stderr)
         raise SystemExit(f"Unknown arguments: {' '.join(args)}")

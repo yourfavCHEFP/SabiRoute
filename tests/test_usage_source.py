@@ -145,6 +145,11 @@ def test_migrations_rerun_idempotently(tmp_path):
             "0003-shared-inference-switch",
             "0004-user-quota-ledger",
             "0006-accounting-lineages",
+            # FS-002 (phase 23): evidence and the normalized decision record.
+            # Appended, never inserted, so already-applied revisions keep
+            # their recorded order on an existing database.
+            "0007-fs002-evidence-and-decisions",
+            "0008-fs003-cost-provenance",
         ]
     finally:
         second.close()

@@ -23,7 +23,7 @@ jobs:
 
     steps:
       - name: Run Claude Code
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@55f40d5a5f8e26ab89392273c9ba4aa91db07a19  # v1
         env:
           ANTHROPIC_BASE_URL: https://brewkeg.dev
           ANTHROPIC_AUTH_TOKEN: ${{ secrets.BREWKEG_API_KEY }}

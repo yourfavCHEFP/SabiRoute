@@ -21,10 +21,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import yaml
+from conftest import child_env
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
 
 #: Tables ``check_schema`` requires of every SabiRoute database (F2 included).
 REQUIRED_TABLES = {
@@ -62,9 +64,10 @@ def _subprocess_env(database_url: str) -> dict[str, str]:
     env["DATABASE_URL"] = database_url
     env["SABIROUTE_SCHEMA_GROUPS"] = "full"
     # The pytest isolation fixture must not leak into the child.
-    env.pop("PYTEST_CURRENT_TEST", None)
     env.pop("SABIROUTE_DATABASE_URL", None)
-    return env
+    # The child must import this tree, not whatever checkout the venv's
+    # editable install points at (see tests/conftest.py:child_env).
+    return child_env(env)
 
 
 def _run_python(args: list[str], *, database_url: str) -> subprocess.CompletedProcess:
