@@ -1,6 +1,6 @@
 # TBR-08: MCP server surface (slice 2) — **Proposed**
 
-- **Status:** **Proposed (2026-12-06). Not Accepted. No code may start.**
+- **Status:** **Accepted (2026-12-06, owner).** Signed in `docs/planning/TBR-SLICE2-SIGNATURE.md`; implementation authorised.
 - **Depends on:** TBR-07 (gateway tool filter must be wired first).
 - **Reverses:** D1's "MCP declined for v1" only if the owner checks D-08-A.
 - **Signer:** owner. See `docs/planning/TBR-SLICE2-SIGNATURE.md`.
@@ -27,12 +27,12 @@ transport with explicit authentication and a reviewed tool registry.
 No A2A/ACP, no tool execution by the gateway, no client-supplied tools, no
 public bind, no new credential store, no fleet orchestration.
 
-## Owner decisions (unchecked = not accepted)
+## Owner decisions (checked by owner 2026-12-06)
 
-- [ ] **D-08-A:** reverse D1 and build MCP for v1. Recommended: **decline for now**; accept only after TBR-07 has live evidence.
-- [ ] **D-08-B:** transport = Streamable HTTP only. Recommended: **yes**.
-- [ ] **D-08-C:** registry = fixed gateway capabilities only. Recommended: **yes**.
-- [ ] **D-08-D:** network posture = tailnet/loopback only; external pentest remains required before any public bind. Recommended: **yes**.
+- [x] **D-08-A:** reverse D1 and build MCP for v1. Recommended: **decline for now**; accept only after TBR-07 has live evidence.
+- [x] **D-08-B:** transport = Streamable HTTP only. Recommended: **yes**.
+- [x] **D-08-C:** registry = fixed gateway capabilities only. Recommended: **yes**.
+- [x] **D-08-D:** network posture = tailnet/loopback only; external pentest remains required before any public bind. Recommended: **yes**.
 
 ## Acceptance tests
 
@@ -43,4 +43,4 @@ public bind, no new credential store, no fleet orchestration.
 
 ## Approval
 
-Not accepted. Owner signs in `docs/planning/TBR-SLICE2-SIGNATURE.md`.
+Accepted 2026-12-06 by the owner; see `docs/planning/TBR-SLICE2-SIGNATURE.md`. The recommended defaults were checked.

@@ -1,15 +1,18 @@
-"""TBR-04 — bounded in-memory batch job state machine.
+"""TBR-04 — bounded batch job state machine, now with optional TBR-06 storage.
 
-No worker, persistence, sockets or provider calls exist in slice 1. The queue
-exists to prove the state transitions and capacity rule before an HTTP surface
-or an execution plane is added.
+Without a store this remains the in-memory state machine slice 1 proved. With
+one, every transition is persisted and a new instance rehydrates the same jobs;
+neither mode submits work or calls a provider.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+ from .store import JobStore
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled"})
 
@@ -38,15 +41,44 @@ class Job:
 class JobQueue:
     """FIFO, fixed capacity, deterministic ids, no implicit transitions."""
 
-    def __init__(self, capacity: int) -> None:
+    def __init__(
+        self,
+        capacity: int,
+        *,
+        store: JobStore | None = None,
+        tenant_id: str | None = None,
+    ) -> None:
         if not isinstance(capacity, int) or capacity < 1:
             raise ValueError("capacity must be a positive integer")
+        if (store is None) != (tenant_id is None):
+            raise ValueError("store and tenant_id must be supplied together")
         self.capacity = capacity
+        self.store = store
+        self.tenant_id = tenant_id
         self._jobs: dict[str, Job] = {}
         self._counter = 0
+        if store is not None and tenant_id is not None:
+            from .store import UnknownTenantError
+
+            if tenant_id not in store.known_tenants():
+                raise UnknownTenantError(f"unknown tenant: {tenant_id}")
+            for record in store.list(tenant_id):
+                self._jobs[record.job_id] = record.as_job()
+                suffix = record.job_id.rsplit("-", 1)[-1]
+                if suffix.isdigit():
+                    self._counter = max(self._counter, int(suffix))
+
+    def _persist(self, job: Job) -> None:
+        if self.store is not None and self.tenant_id is not None:
+            self.store.save(self.tenant_id, job)
 
     def _replace(self, job_id: str, state: JobState) -> str:
         job = self._jobs.get(job_id)
+        if job is None and self.store is not None and self.tenant_id is not None:
+            record = self.store.load(self.tenant_id, job_id)
+            if record is not None:
+                job = record.as_job()
+                self._jobs[job_id] = job
         if job is None:
             return UNKNOWN_JOB
         if job.state.value in TERMINAL:
@@ -55,7 +87,9 @@ class JobQueue:
             return NOT_PENDING
         if state is not JobState.RUNNING and job.state is not JobState.RUNNING:
             return NOT_RUNNING
-        self._jobs[job_id] = Job(job.id, job.spec, state)
+        job = Job(job.id, job.spec, state)
+        self._jobs[job_id] = job
+        self._persist(job)
         return ACCEPTED
 
     def submit(self, spec: str) -> tuple[str | None, str]:
@@ -65,7 +99,9 @@ class JobQueue:
             return None, FULL
         self._counter += 1
         job_id = f"job-{self._counter:06d}"
-        self._jobs[job_id] = Job(job_id, spec, JobState.PENDING)
+        job = Job(job_id, spec, JobState.PENDING)
+        self._jobs[job_id] = job
+        self._persist(job)
         return job_id, ACCEPTED
 
     def start(self, job_id: str) -> str:

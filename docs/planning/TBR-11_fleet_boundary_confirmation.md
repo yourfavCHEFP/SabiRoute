@@ -1,6 +1,6 @@
 # TBR-11: Fleet boundary confirmation (slice 2) — **Proposed**
 
-- **Status:** **Proposed (2026-12-06). Not Accepted. No code may start.**
+- **Status:** **Accepted (2026-12-06, owner).** Signed in `docs/planning/TBR-SLICE2-SIGNATURE.md`; implementation authorised.
 - **Depends on:** Accepted TBR-05 boundary, harness-plane planning docs.
 - **Signer:** owner. See `docs/planning/TBR-SLICE2-SIGNATURE.md`.
 
@@ -29,11 +29,11 @@ a second control plane.
 No supervisor, conductor, seat registry, tunnel, cloud-agent control plane or
 harness-plane implementation. No code in this slice.
 
-## Owner decisions (unchecked = not accepted)
+## Owner decisions (checked by owner 2026-12-06)
 
-- [ ] **D-11-A:** confirm fleet stays outside the gateway. Recommended: **yes**.
-- [ ] **D-11-B:** only setup templates and `/v1/*` are supported interfaces. Recommended: **yes**.
-- [ ] **D-11-C:** no fleet-specific config or DB table. Recommended: **yes**.
+- [x] **D-11-A:** confirm fleet stays outside the gateway. Recommended: **yes**.
+- [x] **D-11-B:** only setup templates and `/v1/*` are supported interfaces. Recommended: **yes**.
+- [x] **D-11-C:** no fleet-specific config or DB table. Recommended: **yes**.
 
 ## Acceptance tests
 
@@ -43,4 +43,4 @@ harness-plane implementation. No code in this slice.
 
 ## Approval
 
-Not accepted. Owner signs in `docs/planning/TBR-SLICE2-SIGNATURE.md`.
+Accepted 2026-12-06 by the owner; see `docs/planning/TBR-SLICE2-SIGNATURE.md`. The recommended defaults were checked.

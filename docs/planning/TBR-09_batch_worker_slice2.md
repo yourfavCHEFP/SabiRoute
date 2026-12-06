@@ -1,6 +1,6 @@
 # TBR-09: Batch worker (slice 2) — **Proposed**
 
-- **Status:** **Proposed (2026-12-06). Not Accepted. No code may start.**
+- **Status:** **Accepted (2026-12-06, owner).** Signed in `docs/planning/TBR-SLICE2-SIGNATURE.md`; implementation authorised.
 - **Depends on:** TBR-06 (persistence), TBR-04's state machine.
 - **Reverses:** D4's "batch/file jobs are a non-goal" only if the owner checks D-09-A.
 - **Signer:** owner. See `docs/planning/TBR-SLICE2-SIGNATURE.md`.
@@ -27,12 +27,12 @@ introduce its own auth, retry or budget bypass.
 No HTTP submit/list routes, no file upload, no multi-process leader election,
 no retry, no new credential store, no provider-specific code.
 
-## Owner decisions (unchecked = not accepted)
+## Owner decisions (checked by owner 2026-12-06)
 
-- [ ] **D-09-A:** reverse D4 and build a worker. Recommended: **yes, after TBR-06 lands**.
-- [ ] **D-09-B:** worker default = off. Recommended: **yes**.
-- [ ] **D-09-C:** max concurrency = 2; poll interval = 1s. Recommended: **yes**.
-- [ ] **D-09-D:** failed remains terminal (no automatic retry). Recommended: **yes**.
+- [x] **D-09-A:** reverse D4 and build a worker. Recommended: **yes, after TBR-06 lands**.
+- [x] **D-09-B:** worker default = off. Recommended: **yes**.
+- [x] **D-09-C:** max concurrency = 2; poll interval = 1s. Recommended: **yes**.
+- [x] **D-09-D:** failed remains terminal (no automatic retry). Recommended: **yes**.
 
 ## Acceptance tests
 
@@ -43,4 +43,4 @@ no retry, no new credential store, no provider-specific code.
 
 ## Approval
 
-Not accepted. Owner signs in `docs/planning/TBR-SLICE2-SIGNATURE.md`.
+Accepted 2026-12-06 by the owner; see `docs/planning/TBR-SLICE2-SIGNATURE.md`. The recommended defaults were checked.
