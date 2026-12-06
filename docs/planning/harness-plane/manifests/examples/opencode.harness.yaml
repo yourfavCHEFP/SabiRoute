@@ -1,13 +1,16 @@
-# ILLUSTRATIVE and UNTESTED. Setting names below must be verified against the pinned OpenCode version in R-0.
+# Pinned opencode v2.4.5 completed one prompt through the H4 loopback stub.
+# OPENCODE_CONFIG was confirmed against the binary itself. Evidence:
+# tests/test_harness_conformance_h4.py::test_opencode_conformance_passes.
 format: 1
 id: opencode
 name: OpenCode
 maintainer: SabiRoute project (example)
 homepage: https://opencode.ai
 verified_against:
-  status: untested
-  harness_version: unknown
-  date: "2026-11-27"
+  status: tested
+  harness_version: "2.4.5"
+  date: "2026-12-06"
+  protocols_tested: [openai_chat]
 install:
   detect: ["opencode", "--version"]
 protocols: [openai_chat]
@@ -39,7 +42,7 @@ launch:
   argv: ["opencode"]
   cwd: "{{seat.cwd}}"
   env:
-    OPENCODE_CONFIG: "{{seat.home}}/opencode/opencode.json"   # [Unverified] confirm the variable name in R-0
+    OPENCODE_CONFIG: "{{seat.home}}/opencode/opencode.json" # [Unverified] confirm the variable name in R-0
 ready:
   kind: process
 permissions:

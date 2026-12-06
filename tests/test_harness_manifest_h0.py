@@ -85,6 +85,11 @@ class TestReferenceRulesPorted:
 
     def setup_method(self) -> None:
         self.manifest = load_example("opencode.harness.yaml")
+        self.manifest["verified_against"] = {
+            "status": "untested",
+            "harness_version": "unknown",
+            "date": "2026-11-27",
+        }
 
     def bad(self, needle: str) -> list[str]:
         errors = validate_manifest(self.manifest)
@@ -305,6 +310,11 @@ def test_reference_tested_manifest_accepted_by_both() -> None:
 class TestExtraRules:
     def setup_method(self) -> None:
         self.manifest = load_example("opencode.harness.yaml")
+        self.manifest["verified_against"] = {
+            "status": "untested",
+            "harness_version": "unknown",
+            "date": "2026-11-27",
+        }
 
     def test_boolean_format_is_not_integer_one(self) -> None:
         self.manifest["format"] = True
@@ -475,8 +485,10 @@ class TestBuiltinRegistry:
             assert len(entry.sha256) == 64
             assert entry.sha256 == read_manifest_document(Path(entry.path))[1]
 
-    def test_builtin_manifests_are_untrusted_by_default(self) -> None:
-        assert load_registry().status_counts() == {"tested": 0, "untested": 3}
+    def test_builtin_manifests_report_verified_status(self) -> None:
+        registry = load_registry()
+        assert registry.status_counts() == {"tested": 1, "untested": 2}
+        assert registry.resolve("opencode").manifest.verified_against.status == "tested"
 
     def test_default_registry_has_no_user_paths(self) -> None:
         assert load_registry().user_paths == ()
@@ -880,6 +892,11 @@ class TestSchemaExport:
             document["permissions"]["default"] = "not_declared"
 
         def tested_without_evidence(document: dict) -> None:
+            document["verified_against"] = {
+                "status": "untested",
+                "harness_version": "unknown",
+                "date": "2026-11-27",
+            }
             document["verified_against"]["status"] = "tested"
 
         def relative_entry_point(document: dict) -> None:

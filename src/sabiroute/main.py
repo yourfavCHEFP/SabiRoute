@@ -389,6 +389,7 @@ Options:
               Dry run by default; see `sabiroute setup --help`.
   config      Manage the local config file.
   free-tiers  Rank recorded capability probes; no network and no writes.
+  seat        Connect a harness to an isolated seat; see `sabiroute seat --help`.
 """
 
 
@@ -413,6 +414,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         from .freepool.rankings import run_free_tiers
 
         raise SystemExit(run_free_tiers(args[1:]))
+    if args and args[0] == "seat":
+        from .seat_cli import run as run_seat_cli
+
+        raise SystemExit(run_seat_cli(args[1:]))
     if args:
         print(CLI_USAGE, file=sys.stderr)
         raise SystemExit(f"Unknown arguments: {' '.join(args)}")
