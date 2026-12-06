@@ -298,6 +298,7 @@ Options:
 Commands:
   setup        Print a client configuration that points at SabiRoute.
                Dry run by default; see `sabiroute setup --help`.
+  free-tiers Rank recorded capability probes; no network and no writes.
 """
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -316,6 +317,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         from .setup_cli import run_setup  # noqa: PLC0415 - keeps startup lean
 
         raise SystemExit(run_setup(args[1:]))
+    if args and args[0] == "free-tiers":
+        # TBR-01: read-only ranking over an existing probe JSON file.
+        from .freepool.rankings import run_free_tiers
+
+        raise SystemExit(run_free_tiers(args[1:]))
     if args:
         print(CLI_USAGE, file=sys.stderr)
         raise SystemExit(f"Unknown arguments: {' '.join(args)}")

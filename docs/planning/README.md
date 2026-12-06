@@ -24,6 +24,11 @@ Owner decisions are D-01 to D-06 in `SCOPE_v1.md` plus anything the owner states
 | `FS-002_event_webhooks.md` | Buildable spec for signed event webhooks (request failure, budget exhaustion, cooldown) — Tier B | agents | Accepted (2026-12-04) |
 | `FS-003_api_key_lifecycle.md` | Buildable spec for key listing, per-key model allowlist, and `GET /v1/models` — Tier B | agents | Accepted (2026-12-04) |
 | `FS-007_per_protocol_endpoints.md` | Per-protocol endpoint and alias management (Tier B §3 row) | owner and agents | Accepted (2026-12-05) |
+| `TBR-01_free_tier_rankings.md` | Read-only free-tier ranking over probe evidence (Tier B §3 row 7) | agents | Accepted (2026-12-06) |
+| `TBR-02_console_insights.md` | Read-only playground / radar / tools aggregation (Tier B §3 row 10) | agents | Accepted (2026-12-06) |
+| `TBR-03_tool_call_firewall.md` | Deny-by-default tool-call filter, first slice (Tier B §3 row 5) | agents | Accepted (2026-12-06) |
+| `TBR-04_batch_jobs.md` | Bounded in-memory batch state machine (Tier B §3 row 4) | agents | Accepted (2026-12-06) |
+| `TBR-05_cli_agent_fleet_boundary.md` | Fleet boundary: accepted, not absorbed (Tier B §3 row 6) | owner and agents | Accepted (2026-12-06) |
 | `BUILD_GUIDE.md` | Working manual, templates, definition of done, status tracker | agents | Working document |
 | `BUILD_MAP.md` | Phase-mapped plan (sequencing superseded by `SCOPE_v1.md`) | agents | Working document |
 | `APPROVALS.md` | How and when the owner accepts a document | owner | Open |

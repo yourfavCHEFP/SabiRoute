@@ -80,6 +80,19 @@ Status: **Accepted (2026-12-04, owner).**
 - [x] I accept that eligibility enforcement lives before health and scoring.
 - [x] I accept that the console remains read-only and key writes stay at the existing admin endpoints.
 
+## TBR-01 to TBR-05 (Tier B rows reopened 2026-12-06)
+Status: **Accepted (2026-12-06, owner).**
+- [x] TBR-01 free-tier rankings: read-only, no routing change, unprobed stays unprobed.
+- [x] TBR-02 console insights: three read-only sections; no new frontend or provider call.
+- [x] TBR-03 tool-call firewall: deny-by-default first slice; no MCP/A2A/ACP server.
+- [x] TBR-04 batch jobs: bounded in-memory state machine; no worker, file I/O or HTTP.
+- [x] TBR-05 CLI-agent fleet: accepted as a boundary — the fleet product is not absorbed.
+- [x] This acceptance reopens ledger rows 4, 5, 7 and 10 at spec level, superseding D1, D2 and D4 for these slices only.
+
+Approved by: SabiRoute owner Date: 2026-12-06 Conditions: slice 1 scope only; each later slice needs its own acceptance.
+
+*Recording note 2026-12-06: entered by the agent on the owner's explicit instruction ("okay, let's accept the specs then, bring it on !"); the acceptance is the owner's.*
+
 Approved by: SabiRoute owner  Date: 2026-12-04  Conditions: none
 
 *Recording note 2026-12-04: entered by the agent on the owner's explicit instruction ("Accept both"); the acceptance is the owner's.*

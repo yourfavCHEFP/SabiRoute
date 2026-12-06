@@ -199,6 +199,26 @@ above. Do not edit it by hand; edit the table and regenerate.
 
 ---
 
+## Tier B rows reopened (owner, 2026-12-06)
+
+"okay, let's accept the specs then, bring it on !" reopens rows 4, 5, 7 and 10
+of the Tier B ledger at spec level, and records row 6 as an accepted boundary.
+D1 (agent protocols declined), D2 (playground deferred), D4 (batch non-goal) and
+D3's free-tier deferral are superseded **only for the five TBR slice-1 specs**;
+
+| Spec | Row | Scope accepted now |
+|---|---|---|
+| TBR-01 | 7 | Read-only free-tier rankings; no routing change |
+| TBR-02 | 10 | Read-only insights; memory stays ADR-001 |
+| TBR-03 | 5 | Deny-by-default tool filter; no MCP/A2A/ACP server |
+| TBR-04 | 4 | Bounded in-memory batch state machine; no worker |
+| TBR-05 | 6 | Fleet boundary, not absorbed |
+
+Acceptance is recorded in `docs/planning/APPROVALS.md`. Slice 2 of each spec
+still needs a fresh owner decision.
+
+---
+
 ## Tier B decisions (owner, 2026-12-05)
 
 Five questions blocked the remaining Tier B rows. All five were answered, and

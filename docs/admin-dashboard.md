@@ -167,6 +167,19 @@ limit and revoking are `POST`/`PUT` calls on the admin router; the console
 prints what to call rather than calling it. No key hash and no plaintext are
 ever returned by the list endpoint, so none can be displayed.
 
+## Insights view (TBR-02)
+
+`GET /admin/insights` is a read-only aggregation of three snapshots the console
+already had: translator scenarios (`playground`), the router's own deployment
+health (`radar`), and declared implementation state for tools. It declares the
+same freshness window as `/admin/translate/scenarios`, requires the admin key,
+and adds no frontend, provider call or write.
+
+Its `unobserved` count is deliberately separate from `healthy`: a deployment
+with no recorded success or failure is not promoted by being displayed. The
+tool section says `filter_unwired_first_slice` — TBR-03's decision function is
+proven, but no tool call is filtered in the gateway yet.
+
 ## What it will not do
 
 - No `POST`, `PUT`, `PATCH`, or `DELETE`. Nothing in the UI mutates gateway
