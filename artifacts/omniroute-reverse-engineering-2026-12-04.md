@@ -294,6 +294,26 @@ terminal states of rows 4, 5, 7 and 10 **for these first slices only**:
 later owner decision and takes precedence. Each spec's slice 2 needs its own
 acceptance before code.
 
+### 10.2 Slice-2 build record (2026-12-06 to 2026-12-07)
+
+Every reopened row's slice 2 was accepted and built, and the memory row closed
+under ADR-001. All of it is on `main`.
+
+| Row | Slice-2 spec | Built | PR |
+|---|---|---|---|
+| 4 Batch / file jobs | TBR-04, TBR-09 | In-memory state machine + optional Postgres store + batch worker | #67 |
+| 5 MCP / a2a / acp | TBR-03, TBR-08 | Deny-by-default tool filter + MCP server surface | #67 |
+| 6 CLI-agent fleet | TBR-05, TBR-11 | Boundary confirmed, not absorbed | #67 |
+| 7 Free-tier rankings | TBR-01 | Read-only ranking over probe evidence | #64 |
+| 10 Playground / radar / memory | TBR-02, TBR-10 | Read-only insights + ADR-001 memory store, injection, admin counts | #64, #71 |
+
+TBR-10 (memory) is the last of these: `memory/store.py`, `memory/injection.py`,
+`api/memory_admin.py`, `MemoryPolicy` config and 13 tests, merged as `fcc3e31`
+(PR #71). It is inert by default (D-10-A), returns counts only (D-10-D), and
+persists nothing (D-10-C). With it, every Tier B row that the owner reopened has
+a built slice on `main`; rows 8 (response caching) and 9 (conversations) remain
+declined and need a new spec and a new owner decision to reopen.
+
 **What "100%" does not mean.** It does not mean ten features exist. It means
 the question "when is Tier B finished" now has an answer that does not depend on
 another engineering session: three rows shipped, seven were decided against, and

@@ -228,6 +228,45 @@ Index(
     _DECISION_EVENT.c.created_at,
 )
 
+# FS-006 phase 34: durable memory facts and per-project memory settings.
+# Additive tables; no existing table is altered and a core-group database
+# simply never sees them (memory is opt-in). Imported by
+# sabiroute.memory.lifecycle and created via _METADATA/ensure_schema.
+_MEMORY_FACTS = Table(
+    "sabiroute_memory_facts",
+    _METADATA,
+    Column("fact_id", String(36), primary_key=True),
+    Column("project_id", String(128), nullable=False),
+    Column("content", String(500), nullable=False),
+    Column("content_hash", String(64), nullable=False),
+    Column("status", String(16), nullable=False),
+    Column("source_client", String(64), nullable=False),
+    Column("proposed_by", String(128), nullable=False),
+    Column("accepted_by", String(128), nullable=True),
+    Column("accepted_at", DateTime(timezone=True), nullable=True),
+    Column("expires_at", DateTime(timezone=True), nullable=True),
+    Column("supersedes", String(36), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+Index(
+    "ix_sabiroute_memory_facts_project_status",
+    _MEMORY_FACTS.c.project_id,
+    _MEMORY_FACTS.c.status,
+)
+Index(
+    "ix_sabiroute_memory_facts_project_hash",
+    _MEMORY_FACTS.c.project_id,
+    _MEMORY_FACTS.c.content_hash,
+)
+_MEMORY_SETTINGS = Table(
+    "sabiroute_memory_settings",
+    _METADATA,
+    Column("project_id", String(128), primary_key=True),
+    Column("enabled", Boolean, nullable=False, default=False),
+    Column("retention_days", Integer, nullable=False, default=90),
+    Column("max_injected_tokens", Integer, nullable=False, default=800),
+)
+
 _ACCOUNTING_LINEAGES = Table(
     "sabiroute_accounting_lineages",
     _METADATA,
@@ -495,6 +534,8 @@ def _schema_tables() -> list[Any]:
         _DEPLOYMENT_CAPABILITY,
         _ROUTE_DECISION,
         _DECISION_EVENT,
+        _MEMORY_FACTS,
+        _MEMORY_SETTINGS,
     ]
 
 

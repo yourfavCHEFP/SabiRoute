@@ -78,13 +78,14 @@ the checkboxes are unchecked, and the document status lines still read
 | A | Features 1–4; specs FS-002/003/004 | **DONE — FS-002/003/004 accepted 2026-12-05; A-1 #55, A-2/A-3 merged #62** |
 | A-2, A-3 | Cost provenance, failure drills | **DONE — merged #62** (reports `PHASE24`, `PHASE25`) |
 | Kit | A1–A3 + feature 9 | **DONE — K-1..K-3 #58/#62, K-4 #61, K-5 #59+#60** (phases 26–28) |
-| B | Memory (features 5, 8, 6) | **IN PROGRESS — FS-006 still Proposed; ADR-001 primitives #63, Tier B #67, TBR-10 #71 merged** |
+| B | Memory (features 5, 8, 6) | **IN PROGRESS — FS-006 accepted #76; phase 33 partial (#63, #67, #71); phase 34 DONE merged #77; next 35 (B-3)** |
 | Later | Features 10, 7, 11, 12, local models | DEFERRED by owner |
 
 > **Revised 2026-12-07.** Register 2 above reflects `origin/main`: phases 21–31 merged
 > (S0, D1, A-1..A-3, K-1..K-5, R-0..R-2 via #55, #58–#62, #65, #70); FS-001/002/003/004/005
 > and FS-007 accepted. Harness slices R-0/R-1/R-2 also merged (#62, #65, #70); next is R-2b
-> (phase 32). The approvals paragraph above (signatures 2026-12-02, status lines `Proposed`)
+> (phase 32). **Phase 34 (B-2, FS-006 lifecycle controls) merged #77 on 2026-12-07**; FS-006
+> accepted #76. The approvals paragraph above (signatures 2026-12-02, status lines `Proposed`)
 > is superseded — see `docs/planning/APPROVALS.md`. Live board: `docs/planning/README.md`.
 
 The name "Slice A/B" collides between the two registers. Above it means the
