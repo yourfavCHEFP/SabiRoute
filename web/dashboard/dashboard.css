@@ -1486,6 +1486,31 @@ td.unknown { color: var(--text-3); }
 .ts-btn:hover { color: var(--text); border-color: var(--gray-1); }
 .ts-btn.ghost { background: none; }
 
+/* A3 "Why this route": the decision record for the selected route. It reads
+   as part of the strip rather than as another panel, because it answers the
+   strip's own question -- why this deployment and not the others. */
+.ts-why { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-2); }
+.ts-why-head {
+  font: 10px/1 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.ts-why-empty { font-size: 12px; color: var(--text-3); margin: 6px 0 0; }
+.ts-why-list { list-style: none; margin: 6px 0 0; padding: 0; }
+.ts-why-item {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-2);
+  padding: 3px 0;
+  font-variant-numeric: tabular-nums;
+}
+.ts-why-when { font-family: var(--mono); color: var(--text-3); }
+.ts-why-sel { color: var(--text); }
+.ts-why-id { font-family: var(--mono); color: var(--text-3); }
+
 /* ---------- quick start extras ---------- */
 .qs-copy-row { display: flex; justify-content: flex-end; margin-top: 8px; }
 
