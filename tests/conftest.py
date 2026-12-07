@@ -602,20 +602,38 @@ def _isolate_runtime_environment(
 
 
 def _make_direct_completion_request(state: Any) -> Any:
-    from types import SimpleNamespace
+    from starlette.requests import Request
 
+    from sabiroute.main import create_app
     from sabiroute.security.keys import ApiKeyIdentity
 
     key_id = next(iter(state.key_store.records))
     record = state.key_store.records[key_id]
-    return SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(gateway=state)),
-        state=SimpleNamespace(
-            api_identity=ApiKeyIdentity(
-                key_id=record.key_id, project_id=record.project_id
-            ),
-            sabiroute_deadline_at=None,
-        ),
+    # A real Request (not a namespace stub): the handler reads
+    # ``request.headers`` for the memory opt-out and ``request.state`` for
+    # the identity, both of which only exist on a genuine ASGI request.
+    return Request(
+        {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/v1/chat/completions",
+            "raw_path": b"/v1/chat/completions",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+            "server": ("test", 80),
+            "app": create_app(state=state),
+            "state": {
+                "api_identity": ApiKeyIdentity(
+                    key_id=record.key_id, project_id=record.project_id
+                ),
+                "sabiroute_deadline_at": None,
+            },
+        }
     )
 
 

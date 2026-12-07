@@ -166,6 +166,8 @@ def _entry(
         input_cost_per_million_tokens=None,
         output_cost_per_million_tokens=None,
         capabilities=capabilities,
+        # FS-006 phase 35: the registry reads context_window off every entry.
+        context_window=None,
     )
 
 

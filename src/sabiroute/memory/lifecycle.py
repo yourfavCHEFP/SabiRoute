@@ -328,7 +328,9 @@ def put_settings(
 ) -> dict[str, Any]:
     if retention_days < 1:
         raise LifecycleError("invalid_retention")
-    if max_injected_tokens < 1:
+    # FS-006 phase 35 (work item 6): the hard ceiling is enforced at write.
+    # Retrieval keeps ``min(max_injected_tokens, 800)`` as defence in depth.
+    if max_injected_tokens < 1 or max_injected_tokens > DEFAULT_MAX_INJECTED_TOKENS:
         raise LifecycleError("invalid_token_cap")
     with engine.begin() as connection:
         existing = connection.execute(

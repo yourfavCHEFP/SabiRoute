@@ -34,6 +34,15 @@ from ..freepool.eligibility import (
 )
 from ..gateway import GatewayState
 from ..intelligence.dataset import FEATURE_SCHEMA_VERSION, make_pre_routing_snapshot
+from ..memory.injection import INJECTION_HEADER
+from ..memory.lifecycle import get_settings as get_memory_settings
+from ..memory.retrieval import (
+    RetrievalOutcome,
+    assemble as assemble_memory,
+    memory_cap_bytes,
+)
+from ..memory.trust import Capability as MemoryCapability
+from ..memory.trust import can_read as memory_can_read
 from ..monitoring.request_log import REQUEST_LOG
 from ..providers.litellm_client import LiteLLMClientError, LiteLLMStream
 from ..quotas import (
@@ -578,6 +587,18 @@ async def chat_completions(
     estimated_cost: Decimal | None = None
     routing_decisions: list[dict[str, Any]] = []
     pre_routing_features: list[dict[str, Any]] = []
+    # FS-006 phase 35: memory state for this request. Everything stays inert
+    # unless the project opted in through settings and config, so the
+    # non-memory path is byte-identical (regression test:
+    # test_gateway_body_byte_identical_when_unused).
+    memory_opt_out = (
+        request.headers.get("X-SabiRoute-Memory-Opt-Out", "").strip() == "1"
+    )
+    memory_outcome: RetrievalOutcome | None = None
+    memory_cap = 0
+    memory_reserved = False
+    memory_dropped = False
+    memory_injected_messages: list[dict[str, Any]] | None = None
     quota_reserved = False
     quota_user_id: str | None = None
     # Attempt-loop state is bound here, before the first finish() call, so
@@ -888,6 +909,32 @@ async def chat_completions(
             _rid = request_id
         except (UnboundLocalError, NameError):
             _rid = ""
+        # FS-006 phase 35 (steps 8-9): the audit rides the usage row's JSON
+        # column — ``{"ids": [...], "tokens": N}`` attached to the last
+        # ``routing_decisions`` entry, never a new entry (``validate_usage_
+        # event_finalization`` requires feature/outcome parity) — and the
+        # nullable ``memory_injected`` column. After a context drop the
+        # entry is ``{"ids": [], "tokens": 0}`` and the column stays null:
+        # the record describes what reached the provider (D14). The
+        # normalized ``_ROUTE_DECISION`` table is not extended (named
+        # deviation).
+        _memory_record: dict[str, Any] | None = None
+        _memory_entry: dict[str, Any] | None = None
+        try:
+            if memory_outcome is not None and memory_outcome.injected:
+                if memory_dropped:
+                    _memory_entry = {"ids": [], "tokens": 0}
+                else:
+                    _memory_record = {
+                        "ids": list(memory_outcome.included_ids),
+                        "tokens": memory_outcome.tokens_used,
+                    }
+                    _memory_entry = dict(_memory_record)
+        except (UnboundLocalError, NameError):  # pragma: no cover
+            _memory_record = None
+            _memory_entry = None
+        if _memory_entry is not None and _rd:
+            _rd[-1]["memory"] = _memory_entry
         if not _persist_decision_record(store, _rid, _cls, _rd):
             state.metrics.record_decision_record_write_failure()
         n_features = len(_prf)
@@ -913,6 +960,7 @@ async def chat_completions(
             **(cost_fields if cost_fields is not None else _NO_COST_FIELDS),
             feature_schema_version=FEATURE_SCHEMA_VERSION if _prf else None,
             pre_routing_features=tuple(_prf),
+            memory_injected=_memory_record,
         )
         validation_failed = False
         try:
@@ -1330,6 +1378,43 @@ async def chat_completions(
                 failure_category="budget_request_unsupported",
             )
 
+    # FS-006 phase 35 (work item 3, step 1): compute the retrieval cap in
+    # the cost unit (quarter-bytes) and the reservation in bytes
+    # (``memory_cap = 4 * cap``, the one conversion, D9). 0 when the project
+    # is disabled, has no policy, lacks ``can_read``, or opted out. ``cap``
+    # is what ``assemble`` enforces; ``memory_cap`` is what ``reserved_tokens``
+    # receives. Do not assign ``reserved_tokens`` here.
+    if not memory_opt_out:
+        memory_engine = getattr(store, "engine", None)
+        if memory_engine is not None:
+            try:
+                memory_settings = get_memory_settings(
+                    memory_engine, project_id=identity.project_id
+                )
+            except Exception:
+                memory_settings = None
+            memory_policy = state.config.memory_policy.get(identity.project_id)
+            if (
+                memory_settings is not None
+                and memory_settings["enabled"]
+                and memory_policy is not None
+            ):
+                try:
+                    memory_capabilities = frozenset(
+                        MemoryCapability(name)
+                        for name in memory_policy.capabilities
+                    )
+                except ValueError:
+                    # Step 10: capability names validate at config load; a
+                    # stale row skips instead of raising.
+                    logger.warning(
+                        "memory_capability_invalid project=%s",
+                        identity.project_id,
+                    )
+                    memory_capabilities = frozenset()
+                if memory_can_read(memory_capabilities):
+                    memory_cap = memory_cap_bytes(memory_settings)
+
     classification = classify_request(
         explicit_type=payload.sabi_route_request_type,
         options=payload.model_extra or {},
@@ -1563,7 +1648,11 @@ async def chat_completions(
         )
 
     if budget is not None:
-        reserved_tokens = estimated_input + max_tokens
+        # FS-006 phase 35 (step 2): the memory cap joins the reservation in
+        # bytes. A non-budgeted project has no reservation, so
+        # ``memory_reserved`` stays False and it has nothing to release.
+        reserved_tokens = estimated_input + memory_cap + max_tokens
+        memory_reserved = True
         candidate_deployments = [state.registry.get(name) for name in candidates]
         estimated_cost = estimated_cost_usd(candidate_deployments, estimated_input, max_tokens)
         if (
@@ -1730,6 +1819,69 @@ async def chat_completions(
     )
     attempt_messages = transform_outcome.messages
 
+    # FS-006 phase 35 (work item 3, steps 3-4, D12): assemble the block
+    # once — it never enters ``classify_request``'s messages argument — and
+    # keep the payload for every attempt. The request messages are never
+    # mutated: ``original_messages`` stays untouched and each attempt builds
+    # or sends its own list, so a dropped block is reversible mid-loop and a
+    # fallback attempt sees the original messages.
+    original_messages = attempt_messages
+    if memory_cap > 0 and not memory_opt_out:
+        memory_engine = getattr(store, "engine", None)
+        if memory_engine is None:
+            logger.warning("memory_store_unavailable category=EngineMissing")
+        else:
+            try:
+                memory_outcome = assemble_memory(
+                    memory_engine, state.config, identity.project_id
+                )
+            except Exception:
+                memory_outcome = None
+            if memory_outcome is not None and memory_outcome.injected:
+                # Placement (D2): append to the final system message, after
+                # the stable prompt prefix.
+                system_index = next(
+                    (
+                        index
+                        for index in range(len(attempt_messages) - 1, -1, -1)
+                        if isinstance(attempt_messages[index], dict)
+                        and attempt_messages[index].get("role") == "system"
+                    ),
+                    None,
+                )
+                if system_index is None:
+                    logger.warning(
+                        "memory_no_system_message project=%s",
+                        identity.project_id,
+                    )
+                    memory_outcome = None
+                else:
+                    system_message = attempt_messages[system_index]
+                    system_content = system_message.get("content")
+                    if not isinstance(system_content, str):
+                        # Rev 7 (R6 M2): list content is accepted when no
+                        # budget is configured; memory must not turn an
+                        # accepted request into an error. Messages stay
+                        # untouched.
+                        logger.warning(
+                            "memory_system_message_not_text project=%s",
+                            identity.project_id,
+                        )
+                        memory_outcome = None
+                    else:
+                        memory_injected_messages = list(attempt_messages)
+                        edited_system = dict(system_message)
+                        edited_system["content"] = (
+                            system_content + "\n" + memory_outcome.payload
+                        )
+                        memory_injected_messages[system_index] = edited_system
+    # The reservation covers memory only while the block is actually
+    # injected: an assemble that produced no payload releases its cap right
+    # away, so the retry math is never inflated by unused memory (D6).
+    if memory_reserved and memory_injected_messages is None:
+        reserved_tokens -= memory_cap
+        memory_reserved = False
+
     for attempt in range(1, policy.max_attempts + 1):
         if _deadline_expired(request):
             # Absolute deadline passed before this attempt could start.
@@ -1790,6 +1942,62 @@ async def chat_completions(
             if route_decision.explanation is not None
             and route_decision.explanation.scoring_as_of is not None
             else decision_at or datetime.now(UTC)
+        )
+
+        # FS-006 phase 35 (work item 3, step 5): context recheck for this
+        # attempt. The deployment is only known now (D8), so the recheck
+        # runs per attempt inside the loop — a fallback to a smaller window
+        # is checked too (ADR-001 rule 9). ``context_window`` is in provider
+        # tokens; the compared figure is the byte count with no division
+        # (D11): bytes bound tokens for a byte-oriented tokenizer, so the
+        # comparison is conservative and can drop a block that would have
+        # fit — the direction to err in.
+        if memory_injected_messages is not None and not memory_dropped:
+            attempt_deployment = state.registry.get(route_decision.deployment)
+            context_window = getattr(attempt_deployment, "context_window", None)
+            if context_window is None:
+                # Undeclared means skip and log, never guess (work item 5).
+                logger.warning(
+                    "memory_context_window_unknown deployment=%s",
+                    route_decision.deployment,
+                )
+            else:
+                try:
+                    injected_bytes = estimate_input_tokens(
+                        memory_injected_messages
+                    )
+                except UnsupportedBudgetRequest:
+                    # D13 / rev 7 (R6 H1): ``estimate_input_tokens`` raises
+                    # on shapes the gateway accepts when no budget is
+                    # configured (empty list, non-str content, non-scalar
+                    # fields). Skip the recheck and send the injected
+                    # messages; memory never turns an accepted request into
+                    # an error.
+                    logger.warning(
+                        "memory_context_check_unsupported deployment=%s",
+                        route_decision.deployment,
+                    )
+                else:
+                    if injected_bytes > context_window:
+                        memory_dropped = True
+                        # Release the cap only while it is still held:
+                        # exactly once, and never again in the retry math
+                        # (R4 F1).
+                        if memory_reserved:
+                            reserved_tokens -= memory_cap
+                            memory_reserved = False
+                        logger.warning(
+                            "memory_context_overflow deployment=%s",
+                            route_decision.deployment,
+                        )
+
+        # Step 5 / D12: this attempt sends the injected copy or the original
+        # messages, never a partially edited list. Once dropped, every
+        # later attempt sends the original too.
+        provider_messages = (
+            original_messages
+            if memory_dropped or memory_injected_messages is None
+            else memory_injected_messages
         )
 
         attempt_max_tokens = max_tokens
@@ -1919,7 +2127,7 @@ async def chat_completions(
                 )
                 stream_session = await state.client.start_chat_completion_stream(
                     route_decision,
-                    attempt_messages,
+                    provider_messages,
                     temperature=temperature,
                     max_tokens=attempt_max_tokens,
                     **stream_extras,
@@ -1938,7 +2146,7 @@ async def chat_completions(
             else:
                 body = await state.client.chat_completion(
                     route_decision,
-                    attempt_messages,
+                    provider_messages,
                     temperature=temperature,
                     max_tokens=attempt_max_tokens,
                     **extras,
@@ -2009,7 +2217,13 @@ async def chat_completions(
                 break
             if budget_reserved and failure_usage is not None:
                 used = sum(part[2] or 0 for part in actual_usage_parts)
-                remaining = reserved_tokens - used
+                # FS-006 phase 35 (step 6): the memory cap is subtracted
+                # exactly once — here, while the flag is still set. After an
+                # overflow release the flag is False, so the cap is never
+                # subtracted again.
+                remaining = (
+                    reserved_tokens - (memory_cap if memory_reserved else 0) - used
+                )
                 if remaining <= estimated_input:
                     break
                 max_tokens = min(max_tokens, remaining - estimated_input)
@@ -2307,6 +2521,16 @@ async def chat_completions(
                     "X-SabiRoute-Request-ID": request_id,
                     **( {STREAM_HEADER: "buffered"} if tool_allowlist is not None else {} ),
                     **({"X-Sabiroute-Tool-Policy-Error": policy_error} if policy_error else {}),
+                    # FS-006 phase 35 (step 8): same rule as the buffered
+                    # path — ids only, and no header at all for a dropped
+                    # block.
+                    **(
+                        {INJECTION_HEADER: ",".join(memory_outcome.included_ids)}
+                        if memory_outcome is not None
+                        and memory_outcome.injected
+                        and not memory_dropped
+                        else {}
+                    ),
                 },
             )
             if tool_allowlist is not None:
@@ -2362,6 +2586,18 @@ async def chat_completions(
             "X-SabiRoute-Policy": policy.name,
             "X-SabiRoute-Attempt": str(attempt),
         }
+        if (
+            memory_outcome is not None
+            and memory_outcome.injected
+            and not memory_dropped
+        ):
+            # ADR-001 rule 11 / D14: the response header lists the injected
+            # ids only. A dropped block yields no header at all — the header
+            # and the usage record describe what reached the provider, not
+            # what was assembled.
+            success_headers[INJECTION_HEADER] = ",".join(
+                memory_outcome.included_ids
+            )
         if isinstance(body, dict) and tool_allowlist is not None:
             body, tool_decisions = apply_to_body(body, tool_allowlist)
             state.tool_audit.record(

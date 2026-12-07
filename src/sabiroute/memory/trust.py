@@ -11,6 +11,7 @@ No text is ever included in a log message or an exception in this module.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
@@ -52,14 +53,17 @@ CAPABILITIES: frozenset[Capability] = frozenset()
 class MemoryBlock:
     """One memory fact, with provenance always present.
 
-    ``source`` names the requester identity or ``model``. A block without a
-    source is not representable, which is what makes the accept-gate testable.
+    ``source`` is the proposing identity or ``model`` — never the acceptor.
+    A block without a source is not representable, which is what makes the
+    accept-gate testable. ``fact_id`` is the durable lifecycle id carried on
+    the encoded record (FS-006 phase 35); ``None`` for blocks that predate it.
     """
 
     text: str
     source: str
     scope: MemoryScope
     created_on: date
+    fact_id: str | None = None
 
 
 def can_add(capabilities: frozenset[Capability], block: MemoryBlock) -> bool:
@@ -105,9 +109,38 @@ def _unescape(text: str) -> str:
     return "".join(out)
 
 
+def _escape_attr(value: str) -> str:
+    """Escape a provenance attribute value.
+
+    Attribute values are server-generated (a fact id, an ISO date), but the
+    escaping keeps the mapping injective even for unexpected input: the
+    delimiter can never be forged through an attribute either.
+    """
+    return value.replace(_ESCAPE, _ESCAPE * 2).replace('"', _ESCAPE + '"')
+
+
+#: The opening tag of one record: bare ``<memory>`` (blocks that predate the
+#: provenance attributes) or ``<memory id="..." date="...">``. The attribute
+#: run may not contain ``<`` or ``>``, so a forged tag inside the text can
+#: never be mistaken for the opening tag.
+_OPEN_RE = re.compile(r"<memory(?:\s[^<>]*)?>")
+
+
 def encode_block(block: MemoryBlock) -> str:
-    """Render one block for injection, with its boundary escaped."""
-    return f"{OPEN}{_escape(block.text)}{CLOSE}"
+    """Render one record for injection, with its boundary escaped.
+
+    The record carries its provenance (FS-006 phase 35): ``<memory id="..."
+    date="YYYY-MM-DD">escaped text</memory>``. The text is the only untrusted
+    part and is escaped exactly as before, so a forged boundary inside the
+    text stays escaped and the outer pair remains the only bare delimiter.
+    """
+    fact_id = block.fact_id if block.fact_id is not None else ""
+    date_str = block.created_on.isoformat()
+    return (
+        f'<memory id="{_escape_attr(fact_id)}" date="{_escape_attr(date_str)}">'
+        f"{_escape(block.text)}"
+        f"{CLOSE}"
+    )
 
 
 def decode_block(encoded: str) -> str | None:
@@ -116,13 +149,15 @@ def decode_block(encoded: str) -> str | None:
     ``None`` means the input is not one whole block. A parser that found
     trailing text must not silently return the inside of the first block:
     that would make a forged suffix invisible, which is the attack this
-    escaping exists to stop.
+    escaping exists to stop. Inside the record every ``<`` is escaped, so any
+    remaining raw ``<`` is a forged boundary and the input is refused.
     """
-    if not encoded.startswith(OPEN) or not encoded.endswith(CLOSE):
+    opening = _OPEN_RE.match(encoded)
+    if opening is None or not encoded.endswith(CLOSE):
         return None
-    if len(encoded) < len(OPEN) + len(CLOSE):
+    inner = encoded[opening.end() : -len(CLOSE)]
+    if "<" in inner.replace(_ESCAPE + "<", ""):
         return None
-    inner = encoded[len(OPEN) : -len(CLOSE)]
     return _unescape(inner)
 
 

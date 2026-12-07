@@ -150,6 +150,8 @@ def test_migrations_rerun_idempotently(tmp_path):
             # their recorded order on an existing database.
             "0007-fs002-evidence-and-decisions",
             "0008-fs003-cost-provenance",
+            # FS-006 (phase 35): the additive memory_injected usage column.
+            "0009-fs006-memory-injected",
         ]
     finally:
         second.close()

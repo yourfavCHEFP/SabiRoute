@@ -171,6 +171,7 @@ def registry_from_config(config: SabiRouteConfig) -> ProviderRegistry:
                 metadata=metadata or None,
                 input_cost_per_million_tokens=model_entry.input_cost_per_million_tokens,
                 output_cost_per_million_tokens=model_entry.output_cost_per_million_tokens,
+                context_window=model_entry.context_window,
                 capabilities=DeploymentCapabilities(
                     supported=frozenset(
                         capability

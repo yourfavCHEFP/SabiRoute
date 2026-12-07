@@ -38,6 +38,12 @@ class DeploymentConfig(BaseModel):
     #: owner-supplied label identifying which prices produced a cost, so a past
     #: settlement can be re-explained against the prices it used.
     price_version: str | None = None
+    #: FS-006 phase 35 (work item 5): the deployment's context window, **in
+    #: provider tokens**. The only other estimator in the codebase
+    #: (``security.budgets.estimate_input_tokens``) is byte-based and the two
+    #: must never be confused. Null means undeclared: the memory context
+    #: recheck skips and logs, it is never guessed.
+    context_window: int | None = Field(default=None, ge=1)
     #: Per-deployment currency override. Null means unknown, never an implied
     #: unit; a disagreement with the config default makes the cost unknown.
     currency: str | None = None
@@ -252,7 +258,30 @@ class MemoryPolicy(BaseModel):
     """
 
     capabilities: frozenset[str] = frozenset()
+    #: FS-006 phase 35 (R5 H1): the canary secrets configured for this
+    #: project's memory retrieval. ``assemble`` reads them from here, so a
+    #: caller can never pass a different set than the config declares.
+    memory_canaries: frozenset[str] = frozenset()
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("capabilities")
+    @classmethod
+    def _validate_capability_names(cls, value: object) -> object:
+        """Validate capability names at config load (work item 3, step 10).
+
+        The names mirror ``memory.trust.Capability``; they are restated as
+        literals here because ``config.models`` must not import the memory
+        package (``memory.injection`` imports this module).
+        """
+        if isinstance(value, (list, tuple, set, frozenset)):
+            valid = {"can_read", "can_add", "can_search"}
+            for name in value:
+                if name not in valid:
+                    raise ValueError(
+                        f"unknown memory capability '{name}'; "
+                        f"valid names: {sorted(valid)}"
+                    )
+        return value
 
 
 class BatchWorkerSettings(BaseModel):
