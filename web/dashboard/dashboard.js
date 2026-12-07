@@ -13,6 +13,13 @@
   // starts being a failed poll. Letting a request outlive its period is what
   // lets the interval stack overlapping cycles.
   var FETCH_TIMEOUT_MS = POLL_MS;
+ // A gateway that is down must not be hammered every 15 s by a console nobody
+ // is fixing. The delay doubles per consecutive failed cycle up to this bound
+ // and resets on the first cycle that answers. The topbar badge says how many
+ // cycles have failed, so "poll failing" is a state with a length, not a
+ // moment the reader has to guess at.
+ var POLL_BACKOFF_MAX_MS = POLL_MS * 16;
+ var pollFailures = 0;
   var DASH = "—";
 
   // D-07: a three-state draw-time filter, never a topology-mode selector.
@@ -835,6 +842,22 @@
     return badge;
   }
 
+ /* C14. A failing poll is a state with a length. The badge counts consecutive
+ failed cycles and names the wait before the next attempt, so the operator can
+ tell a blip from a gateway that has been down for ten minutes. */
+ function buildPollFailureBadge() {
+ if (pollFailures < 1) { return null; }
+ var badge = el("span", "alert-badge is-attention",
+ "Poll failed " + pollFailures + (pollFailures === 1 ? " time" : " times"));
+ badge.setAttribute("title",
+ "Next attempt in about " + Math.round(nextPollDelay() / 1000) + "s");
+ return badge;
+ }
+
+ function nextPollDelay() {
+ return Math.min(POLL_MS * Math.pow(2, Math.min(pollFailures, 4)), POLL_BACKOFF_MAX_MS);
+ }
+
   function buildTopbar() {
     var bar = el("div", "topbar");
     var left = el("div");
@@ -848,6 +871,8 @@
     var right = el("div", "topbar-right");
     var alert = buildAlertBadge();
     if (alert) { right.appendChild(alert); }
+ var stalled = buildPollFailureBadge();
+ if (stalled) { right.appendChild(stalled); }
     var live = el("div", "live" + (state.error ? " is-stale" : ""));
     live.appendChild(el("span", "dot"));
     live.appendChild(el("span", null, state.error ? "Poll failing" : "Live · 15s poll"));
@@ -2040,6 +2065,77 @@
     if (strip) { renderIntoStrip(strip, mergedRoutes()); }
   }
 
+ /* A3 "Why this route". GET /admin/decisions is the one place the gateway
+ says why this deployment and not the others, and it was the only admin
+ surface the console never read. Fetched on selection only -- never on a view
+ load, never on a poll -- so the read-only console still drives no traffic of
+ its own between selections. */
+ var decisionsFor = {};
+ var decisionsBusy = {};
+
+ function loadDecisionsFor(route) {
+ if (!route || decisionsBusy[route]) { return; }
+ decisionsBusy[route] = true;
+ getJSON("/admin/decisions?deployment=" + encodeURIComponent(route) + "&limit=5").then(
+ function (out) { decisionsFor[route] = out.value || { items: [] }; },
+ function (e) {
+ decisionsFor[route] = { error: e && e.code === "AUTH" ? "rejected" : "unavailable" };
+ }
+ ).then(function () {
+ decisionsBusy[route] = false;
+ renderTopoStrip();
+ });
+ }
+
+ function buildDecisionDrawer(route) {
+ var box = el("div", "ts-why");
+ box.appendChild(el("div", "ts-why-head", "Why this route"));
+ var payload = decisionsFor[route];
+ if (!payload) {
+ box.appendChild(el("p", "ts-why-empty",
+ "Loading this route's most recent decisions."));
+ return box;
+ }
+ if (payload.error === "rejected") {
+ box.appendChild(el("p", "ts-why-empty",
+ "The admin key was rejected, so decisions cannot be read."));
+ return box;
+ }
+ if (payload.error) {
+ box.appendChild(el("p", "ts-why-empty",
+ "Decision records are unavailable. This route's history is unknown, not empty."));
+ return box;
+ }
+ var items = (payload && Array.isArray(payload.items)) ? payload.items : [];
+ if (!items.length) {
+ box.appendChild(el("p", "ts-why-empty",
+ "No decision recorded for this route yet. A decision is written when a request settles."));
+ return box;
+ }
+ var list = el("ul", "ts-why-list");
+ for (var i = 0; i < items.length; i++) {
+ var d = items[i] || {};
+ var li = el("li", "ts-why-item");
+ li.appendChild(el("span", "ts-why-when",
+ d.created_at ? String(d.created_at) : DASH));
+ li.appendChild(el("span", "ts-why-sel",
+ (d.selected_deployment ? String(d.selected_deployment) : DASH) + " chosen" +
+ (d.selection_reason ? " (" + String(d.selection_reason) + ")" : " (reason unknown)")));
+ li.appendChild(el("span", "ts-why-id",
+ d.logical_request_id ? String(d.logical_request_id) : DASH));
+ list.appendChild(li);
+ }
+ box.appendChild(list);
+ var total = num(payload.total);
+ if (total !== null && total > items.length) {
+ box.appendChild(el("p", "ts-why-empty",
+ String(total) + " decisions recorded for this route; showing the newest " +
+ items.length + "."));
+ }
+ return box;
+ }
+
+
   function renderIntoStrip(strip, routes) {
     clear(strip);
     var name = state.sel || state.hover;
@@ -2094,10 +2190,15 @@
     actions.appendChild(sel);
     row.appendChild(actions);
     strip.appendChild(row);
+    // The drawer is part of the strip, so it survives the SVG rebuild that
+    // selection triggers and keeps its own error states distinct from empty.
+    strip.appendChild(buildDecisionDrawer(name));
   }
 
   function selectTopo(name) {
     state.sel = name || "";
+ 
+ loadDecisionsFor(state.sel);
     state.hover = "";
     renderStage();
   }
@@ -3738,6 +3839,42 @@
     return block;
   }
 
+ /* A8. Export is client-side only: the daily payload is already fetched, so
+ this adds no endpoint and no poll. Estimated and provider-reported tokens
+ stay in separate columns. A summed column would be the README's cardinal
+ sin, and a blank cell is honest where a zero would not be. */
+ function csvCell(v) {
+ var s = String(v);
+ return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+ }
+
+ function exportUsageCSV(payload) {
+ var rows = (payload && Array.isArray(payload.days)) ? payload.days : [];
+ var cols = ["day", "requests", "succeeded", "failed", "unfinished",
+ "total_tokens", "estimated_tokens", "reported_tokens",
+ "requests_with_token_usage"];
+ var out = [cols.join(",")];
+ for (var i = 0; i < rows.length; i++) {
+ var r = rows[i] || {}, line = [];
+ for (var j = 0; j < cols.length; j++) {
+ var v = r[cols[j]];
+ line.push(v === null || v === undefined ? "" : csvCell(v));
+ }
+ out.push(line.join(","));
+ }
+ var blob = new Blob([out.join("\n") + "\n"], { type: "text/csv;charset=utf-8" });
+ var url = URL.createObjectURL(blob);
+ var a = document.createElement("a");
+ a.href = url;
+ a.download = "sabiroute-usage-" + localDayString(new Date()) + ".csv";
+ document.body.appendChild(a);
+ a.click();
+ document.body.removeChild(a);
+ window.setTimeout(function () { URL.revokeObjectURL(url); }, 0);
+ toast(rows.length + " day rows exported");
+ }
+
+
   function buildUsagePanel() {
     var panel = el("section", "panel");
 
@@ -3769,6 +3906,14 @@
         "Last " + USAGE_WINDOW_DAYS + " days · left edge unknown"));
       return panel;
     }
+
+    // A8. Export is offered only where there is something to export: the
+    // button lives past the empty and unreachable returns above, so it never
+    // writes a header-only file for a day range with no ledger rows.
+    var csvBtn = el("button", "btn ghost", "Export CSV");
+    csvBtn.type = "button";
+    csvBtn.addEventListener("click", function () { exportUsageCSV(payload); });
+    head.appendChild(csvBtn);
 
     var byDay = usageBuckets(payload);
     var firstDay = firstLedgerDay(payload);
@@ -4233,6 +4378,11 @@
       state.polledOnce = true;
       state.error = firstErr;
       state.dailyError = dailyErr;
+ // Backoff counts cycles, not endpoints: one cycle that could not answer is
+ // one strike. A 422 on the daily window is a client-side window error and
+ // stays out of the count, so a bad date range never slows the console.
+ var cycleFailed = !!firstErr || !!(dailyErr && dailyErr.status !== 422);
+ pollFailures = cycleFailed ? pollFailures + 1 : 0;
       // Freshness is per endpoint: the snapshots and failure flags were set
       // above, from the headers each endpoint declared. A failed poll leaves
       // the previous snapshot in place, which is what "stale" is for -- the
@@ -4317,10 +4467,20 @@
     // A background tab keeps its last reading rather than driving the gateway
     // from a window nobody is watching, and the operator never comes back to a
     // figure that stopped moving while they were away.
-    window.setInterval(function () {
-      if (document.visibilityState !== "visible") { return; }
-      load();
-    }, POLL_MS);
+    //
+    // C14: one self-scheduling timer rather than a fixed interval, so
+    // consecutive failures back the console off (15s, 30s, 60s, 120s, then
+    // the 240s bound) and one good cycle restores the base rate. The next
+    // timer is armed before load() runs, so a throw inside a cycle can never
+    // stop polling for the life of the page.
+    function schedulePoll() {
+      window.setTimeout(function () {
+        schedulePoll();
+        if (document.visibilityState !== "visible") { return; }
+        load();
+      }, nextPollDelay());
+    }
+    schedulePoll();
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "visible") { load(); }
     });
