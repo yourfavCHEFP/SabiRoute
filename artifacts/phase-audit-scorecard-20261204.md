@@ -166,6 +166,15 @@ Source: `docs/planning/PHASE_MAP.md`. **None of these has started**, so every ro
 `Planned (proposed)` — the README already carries that status for all 28. What differs per
 row is whether a specification exists, which is what makes a row startable.
 
+> **Revised 2026-12-07:** the table below is the original 2026-12-04 reading and is kept
+> for the record. **Phases 21–31 are now merged on `origin/main`** (S0 #62; D1 #62; A-1 #55,
+> #62; A-2 #62; A-3 #62; K-1..K-3 #58, #62; K-4 #61, #62; K-5 #59+#60; R-0 #62; R-1 H0/H1 #62
+> and H4 #70; R-2 H2/H3 #65 and H5 #70). FS-002/003/004/005 and FS-007 are accepted; FS-006
+> is still Proposed, so 33–35 stay gated. Phase 33 has partial progress: ADR-001 primitives
+> #63, Tier B slices #67, TBR-10 memory store #71. Next startable: **32 (R-2b, H6)**. The
+> live status board is `docs/planning/README.md` (synced in PR #73); per-phase evidence lives
+> in `docs/planning/reports/`.
+
 `n/e` means the map records no estimate.
 
 | Phase | Name | Type | Queue | Depends on | Spec | Est. days | Startable now? |

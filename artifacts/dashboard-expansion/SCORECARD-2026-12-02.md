@@ -73,13 +73,19 @@ the checkboxes are unchecked, and the document status lines still read
 
 | Slice | Contents | Status today |
 |---|---|---|
-| S0 | A4 Phase 0 hygiene | DISPATCHED — was not started |
-| D1 | FS-001 discovery (read-only) | DISPATCHED — was not started |
-| A | Features 1–4; specs FS-002/003/004 | DISPATCHED (Part 1, specs only) |
-| A-2, A-3 | Cost provenance, failure drills | BLOCKED on A-1 / FS-002 |
-| Kit | A1–A3 + feature 9 | NOT STARTED |
-| B | Memory (features 5, 8, 6) | NOT STARTED |
+| S0 | A4 Phase 0 hygiene | **DONE — merged #62** (report `docs/planning/reports/SLICE0-2026-12-05.md`) |
+| D1 | FS-001 discovery (read-only) | **DONE — merged #62** (report `docs/planning/reports/D1-PROTOCOL-DISCOVERY-2026-12-05.md`) |
+| A | Features 1–4; specs FS-002/003/004 | **DONE — FS-002/003/004 accepted 2026-12-05; A-1 #55, A-2/A-3 merged #62** |
+| A-2, A-3 | Cost provenance, failure drills | **DONE — merged #62** (reports `PHASE24`, `PHASE25`) |
+| Kit | A1–A3 + feature 9 | **DONE — K-1..K-3 #58/#62, K-4 #61, K-5 #59+#60** (phases 26–28) |
+| B | Memory (features 5, 8, 6) | **IN PROGRESS — FS-006 still Proposed; ADR-001 primitives #63, Tier B #67, TBR-10 #71 merged** |
 | Later | Features 10, 7, 11, 12, local models | DEFERRED by owner |
+
+> **Revised 2026-12-07.** Register 2 above reflects `origin/main`: phases 21–31 merged
+> (S0, D1, A-1..A-3, K-1..K-5, R-0..R-2 via #55, #58–#62, #65, #70); FS-001/002/003/004/005
+> and FS-007 accepted. Harness slices R-0/R-1/R-2 also merged (#62, #65, #70); next is R-2b
+> (phase 32). The approvals paragraph above (signatures 2026-12-02, status lines `Proposed`)
+> is superseded — see `docs/planning/APPROVALS.md`. Live board: `docs/planning/README.md`.
 
 The name "Slice A/B" collides between the two registers. Above it means the
 planning slices; in §2 it means dashboard backend and UI.
