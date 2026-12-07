@@ -338,8 +338,20 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     from sabiroute.api.config_admin import router as config_admin_router
     from sabiroute.api.memory_admin import router as memory_admin_router
 
+    # FS-006 phase 34: durable memory lifecycle surfaces (admin CRUD/export/
+    # settings) plus the client proposal endpoint; same auth dependencies as
+    # every other surface.
+    from sabiroute.api.memory_lifecycle_admin import (
+        proposal_router as memory_proposal_router,
+    )
+    from sabiroute.api.memory_lifecycle_admin import (
+        router as memory_lifecycle_router,
+    )
+
     app.include_router(config_admin_router)
     app.include_router(memory_admin_router)
+    app.include_router(memory_lifecycle_router)
+    app.include_router(memory_proposal_router)
     app.include_router(chat_router)
     from sabiroute.protocols.messages import (
         messages_protocol_enabled,
