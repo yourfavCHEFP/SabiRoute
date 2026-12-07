@@ -255,6 +255,25 @@ class MemoryPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ResponseCacheSettings(BaseModel):
+    """TBR-12: bounded response cache, disabled by default (D-12-A)."""
+
+    enabled: bool = False
+    max_entries: int = Field(default=256, ge=1, le=10_000)
+    ttl_seconds: float = Field(default=300.0, gt=0)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ConversationSettings(BaseModel):
+    """TBR-13: opt-in conversation store, disabled by default (D-13-B)."""
+
+    enabled: bool = False
+    max_turns_per_conversation: int = Field(default=50, ge=1, le=1000)
+    max_bytes_per_turn: int = Field(default=8192, ge=1, le=1_048_576)
+    retention_days: int = Field(default=30, ge=1, le=3650)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
 class BatchWorkerSettings(BaseModel):
     """TBR-09: bounded in-process batch worker, disabled by default."""
 
@@ -293,6 +312,12 @@ class SabiRouteConfig(BaseModel):
     # capability is configured for it.
     memory_policy: dict[str, MemoryPolicy] = Field(default_factory=dict)
     batch_worker: BatchWorkerSettings = Field(default_factory=BatchWorkerSettings)
+    # TBR-12: response caching is off unless this section enables it.
+    response_cache: ResponseCacheSettings = Field(
+        default_factory=ResponseCacheSettings
+    )
+    # TBR-13: conversation storage is off unless this section enables it.
+    conversations: ConversationSettings = Field(default_factory=ConversationSettings)
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @classmethod

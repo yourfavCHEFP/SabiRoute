@@ -335,7 +335,9 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     app.include_router(cost_admin_router)
     # TBR-10: three read-only memory admin routes (status/counts/search), carrying
     # the same require_admin_key dependency as every other /admin surface.
+    from sabiroute.api.cache_admin import router as cache_admin_router
     from sabiroute.api.config_admin import router as config_admin_router
+    from sabiroute.api.conversations_admin import router as conversations_admin_router
     from sabiroute.api.memory_admin import router as memory_admin_router
 
     # FS-006 phase 34: durable memory lifecycle surfaces (admin CRUD/export/
@@ -352,6 +354,9 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     app.include_router(memory_admin_router)
     app.include_router(memory_lifecycle_router)
     app.include_router(memory_proposal_router)
+    # TBR-12 / TBR-13: read-only cache status and conversation metadata/delete.
+    app.include_router(cache_admin_router)
+    app.include_router(conversations_admin_router)
     app.include_router(chat_router)
     from sabiroute.protocols.messages import (
         messages_protocol_enabled,

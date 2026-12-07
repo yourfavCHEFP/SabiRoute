@@ -18,8 +18,10 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..cache.response_cache import CACHE_HEADER, cache_key, cacheability
 from ..capabilities import RequestType, classify_request
 from ..config.validation import resolve_optimization_policy
+from ..conversations.store import CONVERSATION_HEADER
 from ..cost import COST_SOURCE_UNKNOWN, CostProvenance, resolve_actual_cost
 from ..freepool.eligibility import (
     FREE_CHAT_MARKER,
@@ -355,6 +357,160 @@ def _otel_fields(
         "total_tokens": tokens[2],
         "actual_cost_usd": float(actual_cost_usd) if actual_cost_usd is not None else None,
     }
+
+
+def _cache_key_for(
+    state: GatewayState,
+    *,
+    identity: Any,
+    payload: ChatCompletionRequest,
+    candidates: list[str],
+    stream: bool,
+    extras: dict[str, Any],
+    temperature: Any,
+) -> str | None:
+    """TBR-12: the cache key for this request, or ``None`` when it bypasses.
+
+    D-12-C: only non-streaming, tool-free, ``temperature == 0`` requests to a
+    known, priced deployment are cacheable. The deployment is the first
+    candidate the router would consider, so a hit is only ever served for the
+    deployment a miss would have chosen. A bypass is recorded with its reason
+    so the admin surface can say why the cache is not helping.
+    """
+    cache = state.response_cache
+    if cache is None:
+        return None
+    deployment = candidates[0] if candidates else None
+    known_model = deployment is not None
+    priced = False
+    if deployment is not None:
+        try:
+            registered = state.registry.get(deployment)
+        except Exception:
+            registered = None
+        priced = (
+            getattr(registered, "input_cost_per_million_tokens", None) is not None
+            and getattr(registered, "output_cost_per_million_tokens", None) is not None
+        )
+    reason = cacheability(
+        stream=stream,
+        has_tools=bool(extras.get("tools")),
+        temperature=temperature,
+        priced=priced,
+        known_model=known_model,
+    )
+    if reason is not None:
+        cache.record_bypass(reason)
+        return None
+    assert deployment is not None
+    return cache_key(
+        tenant_id=identity.project_id,
+        project_id=identity.project_id,
+        deployment=deployment,
+        model=payload.model,
+        body={"messages": payload.messages, "extras": extras},
+    )
+
+
+def _store_conversation_turn(
+    state: GatewayState,
+    *,
+    request: Request,
+    identity: Any,
+    payload: ChatCompletionRequest,
+    body: Any,
+) -> None:
+    """TBR-13: append the last user turn and the reply, when opted in.
+
+    Fail-soft by contract: a storage fault must never fail the traffic it
+    observes. Nothing is written without the header and the config flag, and
+    the store redacts before keeping anything.
+    """
+    store = state.conversations
+    if store is None:
+        return
+    conversation_id = request.headers.get(CONVERSATION_HEADER, "").strip()
+    if not conversation_id:
+        return
+    try:
+        last_user = next(
+            (
+                message.get("content")
+                for message in reversed(payload.messages)
+                if isinstance(message, dict)
+                and message.get("role") == "user"
+                and isinstance(message.get("content"), str)
+            ),
+            None,
+        )
+        if last_user:
+            store.append(
+                tenant_id=identity.project_id,
+                project_id=identity.project_id,
+                conversation_id=conversation_id,
+                role="user",
+                text=last_user,
+            )
+        reply = None
+        if isinstance(body, dict):
+            choices = body.get("choices")
+            if isinstance(choices, list) and choices:
+                first = choices[0]
+                if isinstance(first, dict):
+                    message = first.get("message")
+                    if isinstance(message, dict) and isinstance(
+                        message.get("content"), str
+                    ):
+                        reply = message["content"]
+        if reply:
+            store.append(
+                tenant_id=identity.project_id,
+                project_id=identity.project_id,
+                conversation_id=conversation_id,
+                role="assistant",
+                text=reply,
+            )
+    except Exception as exc:
+        logger.error("Conversation storage failed: %s", redact_secrets(exc))
+
+
+def _cache_hit_decision(deployment: str) -> Any:
+    """A minimal decision object for the attempt event of a cache hit.
+
+    The router's explanation is not available on a hit — no routing happened —
+    so the event records the deployment that produced the cached body and
+    nothing it cannot know. ``selection_reason`` says so in words.
+
+    The cached deployment is the only candidate, and it is eligible on every
+    axis, because it is the deployment that already answered this exact
+    request. The attempt contract requires the selected deployment to appear
+    in each eligibility set, so a hit that omitted them could not be recorded.
+    """
+
+    _name = deployment
+
+    class _Explanation:
+        candidate_deployments: list[str] = [_name]
+        capability_eligible_deployments: list[str] = [_name]
+        eligible_deployments: list[str] = [_name]
+        capability_excluded_deployments: dict[str, list[str]] = {}
+        unhealthy_deployments: list[str] = []
+        scoring_policy_version = "cache"
+        scoring_weights: dict[str, Any] = {}
+        scoring_fallback_reason = "cache_hit"
+        scoring_as_of: Any = None
+        required_capabilities: tuple[Any, ...] = ()
+        candidate_scores: list[Any] = []
+        ranked_candidates: list[str] = [_name]
+        selection_reason = "served from the response cache"
+
+    class _HitDecision:
+        name = _name
+        deployment = _name
+        reason = "cache:hit"
+        explanation = _Explanation()
+
+    return _HitDecision()
 
 
 def _recent_category(failure_category: str | None, status: int) -> str:
@@ -1685,6 +1841,195 @@ async def chat_completions(
         budget_reserved = True
         ledger.append(("budget", None))
 
+    # TBR-12: a cache hit is served after admission (rate limit, quota, budget
+    # reservation) and before any provider call, so a hit is metered exactly
+    # like a miss and can never bypass a governor. ``cache_key_value`` is bound
+    # here so the success path can store without an unbound-variable risk.
+    cache_key_value: str | None = None
+    if state.response_cache is not None:
+        cache_key_value = _cache_key_for(
+            state,
+            identity=identity,
+            payload=payload,
+            candidates=candidates,
+            stream=stream_requested,
+            extras=extras,
+            temperature=temperature,
+        )
+        if cache_key_value is not None:
+            cached = state.response_cache.get(cache_key_value)
+            if cached is not None:
+                body = cached.body
+                last_deployment = cached.deployment
+                success_usage = _actual_tokens(body)
+                if success_usage is not None:
+                    actual_usage_parts.append(success_usage)
+                    cost_usage_parts.append((cached.deployment, success_usage))
+                if success_usage is None or success_usage[2] is None:
+                    provider_usage_unknown = True
+                hit_cost = _actual_cost(
+                    state,
+                    [(cached.deployment, success_usage)] if success_usage else [],
+                    success_usage is None or success_usage[2] is None,
+                )
+                # A hit is an attempt like any other: it must carry a feature
+                # snapshot, or the finalized event fails its attempt contract
+                # (one snapshot per outcome). The snapshot records what is
+                # true — the cached deployment answered, nothing was routed.
+                hit_decision = _cache_hit_decision(cached.deployment)
+                hit_decided_at = datetime.now(UTC)
+                try:
+                    hit_snapshot = make_pre_routing_snapshot(
+                        logical_request_id=request_id,
+                        attempt_number=1,
+                        decision_timestamp=hit_decided_at,
+                        requested_alias=payload.model[:256],
+                        request_type=classification.request_type.value,
+                        routing_policy_id=policy.name,
+                        routing_strategy=policy.strategy,
+                        messages=payload.messages,
+                        options={
+                            **extras,
+                            "stream": stream_requested,
+                            "temperature": temperature,
+                            "max_tokens": max_tokens,
+                        },
+                        decision=hit_decision,
+                    )
+                except Exception:
+                    logger.error("Cache-hit feature snapshot construction failed.")
+                    return await finish(
+                        _error_response(
+                            500,
+                            "Decision telemetry could not be constructed.",
+                            "telemetry_integrity_error",
+                        ),
+                        deployment=last_deployment,
+                        tokens=(None, None, None)
+                        if provider_usage_unknown
+                        else _sum_actual_tokens(actual_usage_parts),
+                        actual_cost=(_prov := _cost_provenance(
+                            state, cost_usage_parts, provider_usage_unknown
+                        )).cost_usd,
+                        cost_fields=_cost_fields(state, _prov),
+                        release_budget=False,
+                        failure_category="telemetry_snapshot_invalid",
+                    )
+                try:
+                    hit_snapshot_persisted = await _run_accounting(
+                        "snapshot",
+                        store.append_pre_routing_feature_snapshot,
+                        request_id,
+                        hit_snapshot,
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except UsageEventValidationError as exc:
+                    logger.error(
+                        "Cache-hit feature snapshot rejected: %s", redact_secrets(exc)
+                    )
+                    return await finish(
+                        _error_response(
+                            500,
+                            "Decision telemetry failed its integrity checks.",
+                            "telemetry_integrity_error",
+                        ),
+                        deployment=last_deployment,
+                        tokens=(None, None, None)
+                        if provider_usage_unknown
+                        else _sum_actual_tokens(actual_usage_parts),
+                        actual_cost=(_prov := _cost_provenance(
+                            state, cost_usage_parts, provider_usage_unknown
+                        )).cost_usd,
+                        cost_fields=_cost_fields(state, _prov),
+                        release_budget=False,
+                        failure_category="telemetry_snapshot_invalid",
+                    )
+                except Exception:
+                    logger.error("Cache-hit feature snapshot persistence failed.")
+                    return await finish(
+                        _error_response(
+                            500,
+                            "Decision telemetry could not be persisted.",
+                            "telemetry_integrity_error",
+                        ),
+                        deployment=last_deployment,
+                        tokens=(None, None, None)
+                        if provider_usage_unknown
+                        else _sum_actual_tokens(actual_usage_parts),
+                        actual_cost=(_prov := _cost_provenance(
+                            state, cost_usage_parts, provider_usage_unknown
+                        )).cost_usd,
+                        cost_fields=_cost_fields(state, _prov),
+                        release_budget=False,
+                        failure_category="telemetry_snapshot_invalid",
+                    )
+                if not hit_snapshot_persisted:
+                    logger.error("Cache-hit feature snapshot persistence was rejected.")
+                    return await finish(
+                        _error_response(
+                            500,
+                            "Decision telemetry could not be persisted.",
+                            "telemetry_integrity_error",
+                        ),
+                        deployment=last_deployment,
+                        tokens=(None, None, None)
+                        if provider_usage_unknown
+                        else _sum_actual_tokens(actual_usage_parts),
+                        actual_cost=(_prov := _cost_provenance(
+                            state, cost_usage_parts, provider_usage_unknown
+                        )).cost_usd,
+                        cost_fields=_cost_fields(state, _prov),
+                        release_budget=False,
+                        failure_category="telemetry_snapshot_invalid",
+                    )
+                pre_routing_features.append(hit_snapshot)
+                routing_decisions.append(
+                    _routing_attempt_event(
+                        request_id=request_id,
+                        attempt=1,
+                        decision=hit_decision,
+                        request_type=classification.request_type.value,
+                        decided_at=hit_decided_at,
+                        attempt_started_at=hit_decided_at,
+                        attempt_completed_at=hit_decided_at,
+                        outcome="success",
+                        latency_ms=0.0,
+                        usage=success_usage,
+                        actual_cost_usd=hit_cost,
+                        failure_category=None,
+                        http_status=200,
+                    )
+                )
+                hit_headers = {
+                    "X-SabiRoute-Deployment": cached.deployment,
+                    "X-SabiRoute-Policy": policy.name,
+                    "X-SabiRoute-Attempt": "0",
+                    CACHE_HEADER: "hit",
+                }
+                if isinstance(body, dict) and tool_allowlist is not None:
+                    body, tool_decisions = apply_to_body(body, tool_allowlist)
+                    state.tool_audit.record(
+                        project_id=identity.project_id,
+                        request_id=request_id,
+                        decisions=tool_decisions,
+                    )
+                    hit_headers.update(decision_headers(tool_decisions))
+                if policy_error:
+                    hit_headers["X-Sabiroute-Tool-Policy-Error"] = policy_error
+                return await finish(
+                    JSONResponse(status_code=200, content=body, headers=hit_headers),
+                    deployment=cached.deployment,
+                    tokens=(None, None, None)
+                    if provider_usage_unknown
+                    else _sum_actual_tokens(actual_usage_parts),
+                    actual_cost=(_prov := _cost_provenance(
+                        state, cost_usage_parts, provider_usage_unknown
+                    )).cost_usd,
+                    cost_fields=_cost_fields(state, _prov),
+                    release_budget=False,
+                )
+
     async def _handle_attempt_loop_cancellation(
         exc: asyncio.CancelledError,
     ) -> JSONResponse:
@@ -2362,6 +2707,16 @@ async def chat_completions(
             "X-SabiRoute-Policy": policy.name,
             "X-SabiRoute-Attempt": str(attempt),
         }
+        # TBR-12: store only a successful, cacheable response. A failure never
+        # reaches this point, so a failed upstream response is never stored.
+        if state.response_cache is not None:
+            if cache_key_value is not None and isinstance(body, dict):
+                state.response_cache.put(
+                    cache_key_value, body, route_decision.deployment
+                )
+                success_headers[CACHE_HEADER] = "miss"
+            else:
+                success_headers[CACHE_HEADER] = "bypass"
         if isinstance(body, dict) and tool_allowlist is not None:
             body, tool_decisions = apply_to_body(body, tool_allowlist)
             state.tool_audit.record(
@@ -2377,6 +2732,17 @@ async def chat_completions(
             # backend only. Never set from client input (see provenance
             # check above) and never forwarded anywhere downstream.
             success_headers["X-SabiRoute-User"] = sabi_user_id
+        # TBR-13: store the exchange only when the caller opted in with the
+        # header AND the config enables storage. Both gates are required
+        # (D-13-B); with either absent nothing is written. The store redacts
+        # every turn before it is kept (D-13-C).
+        _store_conversation_turn(
+            state,
+            request=request,
+            identity=identity,
+            payload=payload,
+            body=body,
+        )
         response = JSONResponse(
             status_code=200,
             content=body,
