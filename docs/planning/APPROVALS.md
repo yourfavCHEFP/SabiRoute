@@ -205,3 +205,22 @@ defaults listed. This reopens Tier B §3 rows 8 and 9 for these first slices onl
 
 *Recording note 2026-12-07: transcribed from the owner's verbatim "sign" after
 the agent asked for the signature; the acceptance is the owner's.*
+
+## FS-006 (memory lifecycle and cross-client memory): **Accepted (2026-12-07, owner)**
+Basis: the owner's instruction, given while asking for the spec to review:
+"MArk 34-35 Accepted and start immediately, let me see the scope of it !"
+
+- [x] Accept spec `docs/planning/FS-006_memory_lifecycle_and_cross_client_memory.md`.
+- [x] Q1: client proposes, admin accepts.
+- [x] Q2: SabiChat out of the MVP.
+- [x] Q3: editing a fact resets status to proposed.
+- [x] ADR-001 lifecycle defaults stand (90-day retention, 800-token injection cap,
+      500-character facts, admin key as accepting principal, JSON lines export).
+- [x] Phases 34 and 35 are authorised to start; phase 33's remaining scope consumes
+      this spec's lifecycle section.
+
+Approved by: SabiRoute owner Date: 2026-12-07 Conditions: none
+
+*Recording note 2026-12-07: transcribed from the owner's verbatim instruction;
+the acceptance is the owner's. The owner asked to see the spec's scope alongside
+the acceptance; the scope summary was presented in the same conversation.*
