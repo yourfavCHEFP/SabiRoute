@@ -88,7 +88,7 @@ Call the conductor anytime: `/sabi-build status`, `/sabi-build next` (or paste `
 | R-2b | Claude Code and Codex manifests — phase 32 | harness-plane/FS-007 (H6) | R-2, K-2, K-3 | Yes (FS-007) | | Not started |
 | B-1 | Memory trust boundary (feature 5) — phase 33 | ADR-001 + FS-006 | K-3, A-1 | Yes (FS-006 accepted 2026-12-07) | | In progress — ADR-001 primitives merged #63; TBR-10 in-memory store merged #71; remaining scope per FS-006 lifecycle section |
 | B-2 | Memory lifecycle controls (feature 8) — phase 34 | FS-006 | B-1 | Yes (accepted 2026-12-07) | feat/phase34-memory-lifecycle | In review — report `reports/PHASE34-2026-12-07.md` |
-| B-3 | Opt-in cross-client memory MVP (feature 6) — phase 35 | FS-006 | B-2 | Yes (accepted 2026-12-07) | | Authorised after B-2 |
+| B-3 | Opt-in cross-client memory MVP (feature 6) — phase 35 | FS-006 | B-2 | Yes (accepted 2026-12-07) | | Authorised after B-2; build plan `reports/PLAN-35-40-2026-12-07.md` — factory rig executes |
 | L-1 | Tool-call firewall via controlled MCP proxy (feature 10) | later ADR | B-3 | No | | Deferred |
 | L-2 | Local-model fallback (split from feature 12) | later FS | A-3 | No | | Deferred |
 | L-3 | Outcome capture API (feature 7) | later FS | B-3 | No | | Deferred |
