@@ -171,7 +171,11 @@ row is whether a specification exists, which is what makes a row startable.
 > #62; A-2 #62; A-3 #62; K-1..K-3 #58, #62; K-4 #61, #62; K-5 #59+#60; R-0 #62; R-1 H0/H1 #62
 > and H4 #70; R-2 H2/H3 #65 and H5 #70). FS-002/003/004/005 and FS-007 are accepted; FS-006
 > is still Proposed, so 33–35 stay gated. Phase 33 has partial progress: ADR-001 primitives
-> #63, Tier B slices #67, TBR-10 memory store #71. Next startable: **32 (R-2b, H6)**. The
+> #63, Tier B slices #67, TBR-10 memory store #71. Next startable: **32 (R-2b, H6)**.
+> **Updated 2026-12-07 (phase 34):** FS-006 accepted (PR #76); **phase 34 (B-2) merged #77** —
+> durable fact lifecycle (propose/accept/edit/delete/export/settings/retention), report
+> `docs/planning/reports/PHASE34-2026-12-07.md`. Next startable after 32: **35 (B-3, cross-client
+> memory)** — consumption of the phase-34 store, blocks 42/Phase 13. The
 > live status board is `docs/planning/README.md` (synced in PR #73); per-phase evidence lives
 > in `docs/planning/reports/`.
 
@@ -192,7 +196,7 @@ row is whether a specification exists, which is what makes a row startable.
 | 31 | SabiCrew: seats (keys, budgets, capability gate, telemetry, per-seat ledger) | Feature | R-2 | 30, 23, 24 | FS-007 (H2, H3, H5) | 10-15 | No |
 | 32 | SabiCrew: Claude Code and Codex manifests | Feature | R-2b | 31, 26 | FS-007 (H6) | 3-5 | No |
 | 33 | Memory trust boundary and poisoning defence | Feature | B-1 | 26, 23 | ADR-001 + FS-006 | 10 | No |
-| 34 | Memory lifecycle controls | Feature | B-2 | 33 | FS-006 (to write) | 8 | No |
+| 34 | Memory lifecycle controls | Feature | B-2 | 33 | FS-006 | 8 | **DONE — merged #77** (2026-12-07) |
 | 35 | Opt-in cross-client memory MVP | Feature | B-3 | 34 | FS-006 | 15 | No — **blocks 42 and therefore Phase 13** |
 | 36 | SabiCrew: seat supervisor, isolated homes, journal and undo | Feature | R-3 | 32 | FS-008 (outline only) | 12-18 | No |
 | 37 | SabiCrew: team spec, role guidance, shared memory | Feature | R-4 | 36, 33 | FS-008 (outline) | 6-10 | No |
