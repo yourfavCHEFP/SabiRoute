@@ -1,7 +1,6 @@
-# TBR-13: Conversations (slice 1) — **Proposed**
+# TBR-13: Conversations (slice 1) — **Accepted**
 
-- **Status:** **Proposed.** Needs the owner's signature in
-  `docs/planning/TBR-12-TBR-13-SIGNATURE.md` before any code (CLAUDE.md §12).
+- **Status:** **Accepted (2026-12-07, owner — signature page `TBR-12-TBR-13-SIGNATURE.md`).**
 - **Depends on:** Accepted SCOPE_v1 (Tier B §3 row 9, declined 2026-12-05);
   TBR-06 persistence adapter (built) for storage.
 - **Amends:** **D-02** for this slice only. D-02 says "no raw prompt or
@@ -47,20 +46,20 @@ No automatic replay or context injection, no cross-client sharing, no
 embedding search, no conversation UI in the console, no storage of tool traces,
 no storage without the explicit header, no change when disabled.
 
-## Owner decisions (recommended defaults; NOT accepted until the owner says "APPROVED")
+## Owner decisions (all approved 2026-12-07)
 
-- [ ] **D-13-A:** **amend D-02** for this slice: message text may be stored
+- [x] **D-13-A:** **amend D-02** for this slice: message text may be stored
   when the caller opts in per request, after redaction, bounded and with
   retention. Recommended: **yes** — without this the spec cannot be built.
-- [ ] **D-13-B:** storage is **off by default**; both the config flag and the
+- [x] **D-13-B:** storage is **off by default**; both the config flag and the
   per-request header are required. Recommended: **yes**.
-- [ ] **D-13-C:** every stored turn is redacted; a turn that still matches a
+- [x] **D-13-C:** every stored turn is redacted; a turn that still matches a
   secret pattern is stored as `[redacted]`. Recommended: **yes**.
-- [ ] **D-13-D:** bounds are 50 turns, 8 KiB per turn, 30-day retention.
+- [x] **D-13-D:** bounds are 50 turns, 8 KiB per turn, 30-day retention.
   Recommended: **yes**.
-- [ ] **D-13-E:** admin routes return metadata only, never message text.
+- [x] **D-13-E:** admin routes return metadata only, never message text.
   Recommended: **yes**.
-- [ ] **D-13-F:** delete is a hard delete in one transaction, verified by a
+- [x] **D-13-F:** delete is a hard delete in one transaction, verified by a
   follow-up 404. Recommended: **yes**.
 
 ## Acceptance tests
@@ -77,5 +76,4 @@ no storage without the explicit header, no change when disabled.
 
 ## Approval
 
-Proposed 2026-12-07. Not buildable until signed in
-`docs/planning/TBR-12-TBR-13-SIGNATURE.md`.
+Accepted 2026-12-07. Owner signed in `docs/planning/TBR-12-TBR-13-SIGNATURE.md`.

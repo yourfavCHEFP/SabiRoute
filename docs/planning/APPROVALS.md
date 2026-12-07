@@ -183,3 +183,25 @@ Approved by: SabiRoute owner  Date: 2026-12-05  Conditions: none
 authorization (relayed by orch-lead@factory, 2026-12-05 09:49Z); the acceptance is the owner's.
 The authorization itself is not a repository document, so this note records the relay rather than
 citing a file.*
+
+## TBR-12 (response caching) and TBR-13 (conversations): **Accepted (2026-12-07, owner)**
+Basis: the owner's word "sign", given after the signature page
+(`docs/planning/TBR-12-TBR-13-SIGNATURE.md`) was prepared with the recommended
+defaults listed. This reopens Tier B §3 rows 8 and 9 for these first slices only.
+
+- [x] Accept spec `docs/planning/TBR-12_response_caching.md`.
+- [x] D-12-A: response caching off by default.
+- [x] D-12-B: cache key includes tenant and project; no cross-tenant hit.
+- [x] D-12-C: only non-streaming, tool-free, temperature-0, known-price requests are cacheable.
+- [x] D-12-D: in-memory only; no persistence.
+- [x] D-12-E: admin route returns counts only.
+- [x] Accept spec `docs/planning/TBR-13_conversations.md`.
+- [x] D-13-A: amend D-02 for this slice — message text stored on per-request opt-in, after redaction, bounded, with retention.
+- [x] D-13-B: off by default; config flag and per-request header both required.
+- [x] D-13-C: every stored turn redacted; residual secret stored as `[redacted]`.
+- [x] D-13-D: 50 turns, 8 KiB per turn, 30-day retention.
+- [x] D-13-E: admin routes return metadata only.
+- [x] D-13-F: hard delete in one transaction, verified by a follow-up 404.
+
+*Recording note 2026-12-07: transcribed from the owner's verbatim "sign" after
+the agent asked for the signature; the acceptance is the owner's.*

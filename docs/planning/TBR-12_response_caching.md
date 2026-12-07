@@ -1,7 +1,6 @@
-# TBR-12: Response caching (slice 1) — **Proposed**
+# TBR-12: Response caching (slice 1) — **Accepted**
 
-- **Status:** **Proposed.** Needs the owner's signature in
-  `docs/planning/TBR-12-TBR-13-SIGNATURE.md` before any code (CLAUDE.md §12).
+- **Status:** **Accepted (2026-12-07, owner — signature page `TBR-12-TBR-13-SIGNATURE.md`).**
 - **Depends on:** Accepted SCOPE_v1 (Tier B §3 row 8, declined 2026-12-05);
   FS-001 M5a prompt-cache passthrough (built, PR #59) — that is a different
   feature and is not touched here.
@@ -42,17 +41,17 @@ No media caching, no semantic/embedding cache, no cross-tenant sharing, no
 persistence across restarts, no cache of streaming responses, no cache of
 tool-call responses, no purge or write route, no change when disabled.
 
-## Owner decisions (recommended defaults; NOT accepted until the owner says "APPROVED")
+## Owner decisions (all approved 2026-12-07)
 
-- [ ] **D-12-A:** response caching is **off by default**; enabling it is an
+- [x] **D-12-A:** response caching is **off by default**; enabling it is an
   explicit config change. Recommended: **yes**.
-- [ ] **D-12-B:** the cache key includes tenant and project; no entry is ever
+- [x] **D-12-B:** the cache key includes tenant and project; no entry is ever
   served across tenants. Recommended: **yes**.
-- [ ] **D-12-C:** only non-streaming, tool-free, `temperature == 0` requests
+- [x] **D-12-C:** only non-streaming, tool-free, `temperature == 0` requests
   with a known price are cacheable. Recommended: **yes**.
-- [ ] **D-12-D:** the cache is in-memory only in this slice; no persistence.
+- [x] **D-12-D:** the cache is in-memory only in this slice; no persistence.
   Recommended: **yes**.
-- [ ] **D-12-E:** the admin route returns counts only, never a cached body.
+- [x] **D-12-E:** the admin route returns counts only, never a cached body.
   Recommended: **yes**.
 
 ## Acceptance tests
@@ -68,5 +67,4 @@ tool-call responses, no purge or write route, no change when disabled.
 
 ## Approval
 
-Proposed 2026-12-07. Not buildable until signed in
-`docs/planning/TBR-12-TBR-13-SIGNATURE.md`.
+Accepted 2026-12-07. Owner signed in `docs/planning/TBR-12-TBR-13-SIGNATURE.md`.
