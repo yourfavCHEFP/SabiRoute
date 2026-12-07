@@ -333,9 +333,13 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     # require_admin_key dependency, so it is admin-authenticated like admin_router.
     app.include_router(decisions_admin_router)
     app.include_router(cost_admin_router)
+    # TBR-10: three read-only memory admin routes (status/counts/search), carrying
+    # the same require_admin_key dependency as every other /admin surface.
     from sabiroute.api.config_admin import router as config_admin_router
+    from sabiroute.api.memory_admin import router as memory_admin_router
 
     app.include_router(config_admin_router)
+    app.include_router(memory_admin_router)
     app.include_router(chat_router)
     from sabiroute.protocols.messages import (
         messages_protocol_enabled,
