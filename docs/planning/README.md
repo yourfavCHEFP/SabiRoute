@@ -65,19 +65,25 @@ Tag claims `[Verified]` (checked in code, docs or a run, with file and line or U
 ## Status board (update as work progresses; agents set only "In review")
 Call the conductor anytime: `/sabi-build status`, `/sabi-build next` (or paste `prompts/10_conductor_paste_version.md`).
 
+**Board updated 2026-12-07.** Statuses below verified against `origin/main` merge history and the reports in `reports/`. Phases 21–30 (rows S0, D1, A-1..A-3, K-1..K-5, R-0..R-2b in `PHASE_MAP.md`) are merged; FS-001, FS-002, FS-003, FS-004, FS-005 and FS-007 are accepted per `APPROVALS.md` and `reports/READINESS-2026-12-05.md`.
+
 | ID | Item | Document | Depends on | Spec accepted | Branch | Status |
 |---|---|---|---|---|---|---|
-| S0 | Phase 0 hygiene (A4) | prompts/00 | none | n/a | | Not started |
-| D1 | FS-001 discovery (read-only) | prompts/01 | none | n/a | | Not started |
-| A-1 | Capability evidence + route-decision record (features 1, 4) | FS-002_capability_evidence_and_route_decision_record.md | S0 | Yes | feat/phase23-capability-evidence | In review |
-| A-2 | Cost provenance (feature 3) | FS-003_cost_provenance.md | A-1 | Yes | feat/phase24-cost-provenance | In review |
-| A-3 | Failure drills (feature 2) | FS-004_failure_drills.md | A-1 | Yes | feat/phase25-failure-drills | In review |
-| K-1 | `/v1/models` + Anthropic Messages, non-streaming (A1 M0, M1) | FS-001 | S0, D1 | No | | Not started |
-| K-2 | Anthropic streaming + tool use (A1 M2) | FS-001 | K-1 | No | | Not started |
-| K-3 | OpenAI Responses (A1 M3) | FS-001 | K-2 | No | | Not started |
-| K-4 | Config-as-code policies + setup CLI (feature 9, FS-001 M4) | FS-005_config_as_code_policies_and_setup_cli.md | K-1 | Yes | feat/phase27-config-as-code | In review |
-| K-5 | Prompt-cache passthrough + OpenTelemetry (A2, A3) | FS-001 M5 | K-2 | No | | Not started |
-| B-1 | Memory trust boundary (feature 5) | ADR-001 + FS-006 (to write) | K-3, A-1 | No | | Not started |
+| S0 | Phase 0 hygiene (A4) — phase 21 | prompts/00 | none | n/a | feat/phase21-slice0 | Done — merged #62 (`baf86b9`); report `reports/SLICE0-2026-12-05.md` |
+| D1 | FS-001 discovery (read-only) — phase 22 | prompts/01 | none | n/a | | Done — merged #62; report `reports/D1-PROTOCOL-DISCOVERY-2026-12-05.md` |
+| A-1 | Capability evidence + route-decision record (features 1, 4) — phase 23 | FS-002_capability_evidence_and_route_decision_record.md | S0 | Yes | feat/phase23-capability-evidence | Done — merged #55, #62; report `reports/FS-002-2026-12-05.md` |
+| A-2 | Cost provenance (feature 3) — phase 24 | FS-003_cost_provenance.md | A-1 | Yes | feat/phase24-cost-provenance | Done — merged #62; report `reports/PHASE24-2026-12-05.md` |
+| A-3 | Failure drills (feature 2) — phase 25 | FS-004_failure_drills.md | A-1 | Yes | feat/phase25-failure-drills | Done — merged #62; report `reports/PHASE25-2026-12-05.md` |
+| K-1 | `/v1/models` + Anthropic Messages, non-streaming (A1 M0, M1) — phase 26 | FS-001 | S0, D1 | Yes (FS-001) | feat/phase26-protocol-conformance | Done — merged #58, #62; report `reports/PHASE26-2026-12-05.md` |
+| K-2 | Anthropic streaming + tool use (A1 M2) — phase 26 | FS-001 | K-1 | Yes (FS-001) | feat/phase26-protocol-conformance | Done — merged #58, #62 |
+| K-3 | OpenAI Responses (A1 M3) — phase 26 | FS-001 | K-2 | Yes (FS-001) | feat/phase26-protocol-conformance | Done — merged #58, #62 |
+| K-4 | Config-as-code policies + setup CLI (feature 9, FS-001 M4) — phase 27 | FS-005_config_as_code_policies_and_setup_cli.md | K-1 | Yes | feat/phase27-config-as-code | Done — merged #61, #62; report `reports/PHASE27-2026-12-05.md` |
+| K-5 | Prompt-cache passthrough + OpenTelemetry (A2, A3) — phase 28 | FS-001 M5 | K-2 | Yes (FS-001 M5) | | Done — merged #59 (M5a), #60 (M5b) |
+| R-0 | Harness discovery and verification (read-only) — phase 29 | harness-plane/prompts/21 | S0, D1 | n/a | | Done — merged #62; report `reports/R-0-HARNESS-DISCOVERY-2026-12-05.md` |
+| R-1 | Harness manifest v1: spec, validator, renderer, conformance, OpenCode reference — phase 30 | harness-plane/FS-007 (H0, H1, H4) | R-0, K-1 | Yes (FS-007) | feat/fs007-h4-h5 | Done — H0/H1 merged #62 (`reports/PHASE29-2026-12-05.md`, `PHASE30-2026-12-05.md`); H4 conformance runner merged #70 |
+| R-2 | Seats: keys, budgets, capability gate, wire telemetry, per-seat ledger, `seat connect` — phase 31 | harness-plane/FS-007 (H2, H3, H5) | R-1, A-1, A-2 | Yes (FS-007) | feat/fs007-h4-h5 | Done — H2/H3 merged #65; H5 `seat connect` merged #70 |
+| R-2b | Claude Code and Codex manifests — phase 32 | harness-plane/FS-007 (H6) | R-2, K-2, K-3 | Yes (FS-007) | | Not started |
+| B-1 | Memory trust boundary (feature 5) — phase 33 | ADR-001 + FS-006 (to write) | K-3, A-1 | No (FS-006 Proposed) | | In progress — ADR-001 primitives merged #63; TBR-10 in-memory store merged #71; FS-006 spec still Proposed |
 | B-2 | Memory lifecycle controls (feature 8) | FS-006 | B-1 | No | | Not started |
 | B-3 | Opt-in cross-client memory MVP (feature 6) | FS-006 | B-2 | No | | Not started |
 | L-1 | Tool-call firewall via controlled MCP proxy (feature 10) | later ADR | B-3 | No | | Deferred |
