@@ -335,6 +335,7 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     app.include_router(cost_admin_router)
     # TBR-10: three read-only memory admin routes (status/counts/search), carrying
     # the same require_admin_key dependency as every other /admin surface.
+    from sabiroute.api.agent_admin import router as agent_admin_router
     from sabiroute.api.cache_admin import router as cache_admin_router
     from sabiroute.api.config_admin import router as config_admin_router
     from sabiroute.api.conversations_admin import router as conversations_admin_router
@@ -350,6 +351,7 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
         router as memory_lifecycle_router,
     )
 
+    app.include_router(agent_admin_router)
     app.include_router(config_admin_router)
     app.include_router(memory_admin_router)
     app.include_router(memory_lifecycle_router)
@@ -367,6 +369,14 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
 
     if messages_protocol_enabled():
         app.include_router(messages_router)
+
+    # TBR-15: A2A registers no route at all unless the config enables it, so
+    # an unconfigured gateway has no agent surface rather than a disabled one.
+    from sabiroute.agent_protocols.a2a import build_router as build_a2a_router
+
+    a2a_settings = getattr(state, "a2a_settings", None)
+    if a2a_settings is not None and a2a_settings.enabled:
+        app.include_router(build_a2a_router(state, a2a_settings))
 
     from sabiroute.mcp.server import router as mcp_router
     from sabiroute.protocols.responses import responses_protocol_enabled
