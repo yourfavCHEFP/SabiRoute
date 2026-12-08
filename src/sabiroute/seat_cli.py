@@ -736,6 +736,39 @@ def _budget_for(options: ConnectOptions) -> SeatBudget | None:
     )
 
 
+def _bootstrap_supervisor_deps(args: list[str]) -> SeatCliDependencies:
+    """Build dependencies for a supervisor verb (§2).
+
+    Supervisor verbs carry their own per-verb arguments (--manifest, --model,
+    --name, …); this only needs the shared plumbing: project dir, state dir,
+    gateway URL and config. The synthetic ConnectOptions satisfies the
+    existing dependency builder without inventing new parsing.
+    """
+
+    project_dir_raw = _option(args, "--project-dir")
+    state_dir_raw = _option(args, "--state-dir")
+    options = ConnectOptions(
+        harness="_supervisor",
+        model=_option(args, "--model") or "_supervisor",
+        project=_option(args, "--project") or "local",
+        project_dir=Path(project_dir_raw).expanduser().resolve()
+        if project_dir_raw
+        else Path.cwd(),
+        state_dir=Path(state_dir_raw).expanduser().resolve()
+        if state_dir_raw
+        else _default_state_dir().resolve(),
+        gateway_url=_option(args, "--gateway-url")
+        or (os.environ.get("SABIROUTE_GATEWAY_URL") or "http://127.0.0.1:8000"),
+        config_path=_option(args, "--config") or os.environ.get("SABIROUTE_CONFIG_PATH") or None,
+        allow_unverified="--allow-unverified" in args,
+        daily_cost_usd=None,
+        daily_tokens=None,
+        execute=True,
+        json_output="--json" in args,
+    )
+    return _build_dependencies(options, require_key=True)
+
+
 def _connect(options: ConnectOptions, deps: SeatCliDependencies) -> int:
     if not deps.settings.enabled:
         raise CliError(
@@ -809,6 +842,40 @@ def run(argv: Sequence[str] | None = None, *, deps: SeatCliDependencies | None =
         if args in (["-h"], ["--help"]):
             print(SEAT_USAGE)
             return EXIT_OK
+        # FS-008 S1 (§2): supervisor verbs dispatch before connect parsing.
+        from .seat_supervisor_cli import (
+            SUPERVISOR_VERBS,
+            SupervisorCliDependencies,
+            run_supervisor_verb,
+        )
+
+        if args and args[0] in SUPERVISOR_VERBS:
+            if deps is not None:
+                return run_supervisor_verb(
+                    args, SupervisorCliDependencies(deps=deps)
+                )
+            # Flag-off refusal must fire before any dependency build (§16):
+            # require_key would demand a database first.
+            from .config.loader import load_config
+
+            config_path = _option(args[1:], "--config") or os.environ.get(
+                "SABIROUTE_CONFIG_PATH"
+            )
+            try:
+                flag_config = load_config(config_path)
+            except Exception:  # noqa: BLE001 - a broken config is its own error
+                flag_config = None
+            if flag_config is not None and not flag_config.harness_plane.enabled:
+                print(
+                    "harness_plane_disabled: harness_plane.enabled is false; "
+                    "re-enable manually with: config set harness_plane.enabled true",
+                    file=sys.stderr,
+                )
+                return EXIT_REFUSED
+            bootstrap = _bootstrap_supervisor_deps(args[1:])
+            return run_supervisor_verb(
+                args, SupervisorCliDependencies(deps=bootstrap)
+            )
         options = _parse(args)
         if options is None:
             print(SEAT_USAGE)

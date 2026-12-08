@@ -1,0 +1,375 @@
+"""FS-008 S1 (§2): the supervisor CLI verb surface.
+
+``sabiroute seat up|down|restart|ps|logs|attach|exec|undo|prune-journal|
+unquarantine``. Exit codes: 0 success, 2 typed refusal, 3 degraded fallback
+used, 4 internal error. Every verb refuses with ``harness_plane_disabled``
+while the master flag is off (§16).
+
+Direct-operation verbs (``ps``, ``logs``, ``undo``) fall back to the store
+when the supervisor socket is unavailable, print the ``[degraded: no
+supervisor]`` prefix and exit 3. Verbs that need live process ownership
+(``up``, ``restart``, ``attach``) fail with a typed error in that case.
+
+Called from ``sabiroute/seat_cli.py`` ``run()`` when the first argument is a
+supervisor verb; no existing file serves this purpose (``seat_cli.py`` only
+parses ``connect``). Writes nothing itself beyond CLI output; all state goes
+through the injected ``SupervisorDaemon``.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+from .harness.loader import ManifestRegistry
+from .harness.render import Journal
+from .harness.supervisor import (
+    DEGRADED_PREFIX,
+    EXIT_DEGRADED,
+    EXIT_INTERNAL,
+    EXIT_OK,
+    EXIT_REFUSED,
+    SupervisorDaemon,
+    SupervisorRefused,
+    socket_probes,
+    undo_path,
+    wait_for_ready,
+)
+from .seat_cli import SeatCliDependencies
+
+SUPERVISOR_VERBS = frozenset(
+    {
+        "up",
+        "down",
+        "restart",
+        "ps",
+        "logs",
+        "attach",
+        "exec",
+        "exec-team",
+        "undo",
+        "prune-journal",
+        "unquarantine",
+    }
+)
+
+# Verbs that only read or act on the store: degraded direct operation (§1).
+DEGRADED_SAFE_VERBS = frozenset({"ps", "logs", "undo"})
+
+
+@dataclass
+class SupervisorCliDependencies:
+    """Everything the verb surface composes; injectable for tests."""
+
+    deps: SeatCliDependencies
+    tmux_available: bool | None = None
+    stdout: Callable[[str], None] = print
+
+
+def _flag_off_refusal(stdout: Callable[[str], None]) -> int:
+    stdout(
+        "harness_plane_disabled: harness_plane.enabled is false; "
+        "re-enable manually with: config set harness_plane.enabled true"
+    )
+    return EXIT_REFUSED
+
+
+def _emit(stdout: Callable[[str], None], payload: Any, *, as_json: bool) -> None:
+    if as_json:
+        stdout(json.dumps(payload, indent=2, sort_keys=True, default=str))
+    else:
+        stdout(str(payload))
+
+
+def _option(args: Sequence[str], name: str) -> str | None:
+    args = list(args)
+    if name in args:
+        index = args.index(name)
+        if index + 1 < len(args):
+            return args[index + 1]
+    return None
+
+
+def _socket_up(daemon: SupervisorDaemon) -> bool:
+    return daemon.socket_path.exists() and socket_probes(daemon.socket_path)
+
+
+def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> int:
+    """Dispatch one supervisor verb. Returns the process exit code."""
+
+    args = list(argv)
+    if not args or args[0] not in SUPERVISOR_VERBS:
+        raise SupervisorRefused("usage", "unknown seat supervisor verb")
+    verb = args[0]
+    rest = args[1:]
+    as_json = "--json" in rest
+    positional = [item for item in rest if not item.startswith("--")]
+
+    try:
+        if not cli.deps.settings.enabled:
+            return _flag_off_refusal(cli.stdout)
+        daemon = _default_daemon(cli)
+        degraded = not _socket_up(daemon)
+        if degraded and verb not in DEGRADED_SAFE_VERBS:
+            raise SupervisorRefused(
+                "supervisor_unavailable",
+                f"seat {verb} needs the supervisor process; degraded mode refuses it",
+            )
+        if degraded:
+            cli.stdout(DEGRADED_PREFIX)
+
+        code = EXIT_OK
+        if verb == "up":
+            code = _up(daemon, rest, positional, cli)
+        elif verb == "down":
+            code = _down(daemon, rest, positional, cli)
+        elif verb == "restart":
+            if not positional:
+                raise SupervisorRefused("usage", "seat restart requires a seat name")
+            row = daemon.restart(positional[0])
+            _emit(cli.stdout, row.to_dict(), as_json=as_json)
+        elif verb == "ps":
+            _emit(cli.stdout, daemon.ps(), as_json=as_json)
+        elif verb == "logs":
+            if not positional:
+                raise SupervisorRefused("usage", "seat logs requires a seat name")
+            tail_raw = _option(rest, "--tail")
+            cli.stdout(daemon.logs(positional[0], tail=int(tail_raw) if tail_raw else None))
+        elif verb == "attach":
+            if not positional:
+                raise SupervisorRefused("usage", "seat attach requires a seat name")
+            _emit(
+                cli.stdout,
+                daemon.attach(positional[0], tmux_available=cli.tmux_available),
+                as_json=as_json,
+            )
+        elif verb == "exec":
+            code = _exec(daemon, rest, positional, cli)
+        elif verb == "exec-team":
+            raise SupervisorRefused(
+                "not_in_slice", "exec-team lands in phase 37 (team spec §9)"
+            )
+        elif verb == "undo":
+            code = _undo(daemon, positional, cli, as_json=as_json)
+        elif verb == "prune-journal":
+            report = daemon.prune_journal()
+            _emit(
+                cli.stdout,
+                {
+                    "journals": report.journals,
+                    "rows_removed": report.rows_removed,
+                    "blobs_removed": report.blobs_removed,
+                },
+                as_json=as_json,
+            )
+        elif verb == "unquarantine":
+            sha = _option(rest, "--sha256")
+            reason = _option(rest, "--reason")
+            if not sha or not reason:
+                raise SupervisorRefused(
+                    "usage", "unquarantine requires --sha256 and --reason"
+                )
+            entry = daemon.quarantine.unquarantine(
+                sha, reason=reason, cleared_by="owner", now=daemon.options.clock()
+            )
+            daemon.store.append_event(
+                "_quarantine",
+                "manifest.unquarantined",
+                daemon.options.clock(),
+                f"sha256={sha}",
+            )
+            _emit(
+                cli.stdout,
+                {
+                    "manifest_sha256": entry.manifest_sha256,
+                    "cleared_by": entry.cleared_by,
+                    "cleared_at": entry.cleared_at.isoformat() if entry.cleared_at else None,
+                },
+                as_json=as_json,
+            )
+        # §2 exit codes: a degraded direct operation that succeeded is still
+        # degraded — exit 3, never a silent 0.
+        return EXIT_DEGRADED if degraded else code
+    except SupervisorRefused as exc:
+        cli.stdout(f"{exc.code}: {exc.message}")
+        return EXIT_REFUSED
+    except Exception as exc:  # noqa: BLE001 - §2 exit 4 for internal errors
+        cli.stdout(f"internal_error: {exc}")
+        return EXIT_INTERNAL
+
+
+def _default_daemon(cli: SupervisorCliDependencies) -> SupervisorDaemon:
+    from .harness.supervisor import DaemonOptions, PtySpawner
+    from .harness.telemetry import InMemoryTelemetryStore
+
+    deps = cli.deps
+    telemetry = getattr(deps, "telemetry_store", None) or InMemoryTelemetryStore()
+    return SupervisorDaemon(
+        DaemonOptions(
+            project=deps.project_dir.name,
+            project_dir=deps.project_dir,
+            state_dir=deps.state_dir,
+            settings=deps.settings,
+            service=deps.seat_service,
+            telemetry_store=telemetry,
+            spawner=PtySpawner(),
+        )
+    )
+
+
+def _up(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    positional: list[str],
+    cli: SupervisorCliDependencies,
+) -> int:
+    name = positional[0] if positional else _option(rest, "--name")
+    manifest_id = _option(rest, "--manifest")
+    model = _option(rest, "--model")
+    if not name or not manifest_id or not model:
+        raise SupervisorRefused(
+            "usage", "seat up requires --manifest, --model and a seat name"
+        )
+    registry: ManifestRegistry = cli.deps.registry
+    entry = registry.resolve(manifest_id)
+    cwd_raw = _option(rest, "--cwd")
+    row = daemon.up(
+        name=name,
+        manifest=entry.manifest,
+        virtual_model=model,
+        known_models=cli.deps.known_models or frozenset(),
+        requested_mode=_option(rest, "--permissions"),
+        allow_full_access="--allow-full-access" in rest,
+        reason=_option(rest, "--reason"),
+        cwd=Path(cwd_raw) if cwd_raw else None,
+        budget_usd=_option(rest, "--budget-usd"),
+        rate_limit=_option(rest, "--rate-limit"),
+    )
+    _emit(cli.stdout, row.to_dict(), as_json="--json" in rest)
+    return EXIT_OK
+
+
+def _down(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    positional: list[str],
+    cli: SupervisorCliDependencies,
+) -> int:
+    if "--all" in rest:
+        count = daemon.down_all()
+        _emit(
+            cli.stdout,
+            {"stopped": count, "supervisor": "stopped"},
+            as_json="--json" in rest,
+        )
+        return EXIT_OK
+    name = positional[0] if positional else _option(rest, "--name")
+    if not name:
+        raise SupervisorRefused("usage", "seat down requires a seat name or --all")
+    row = daemon.down(name)
+    _emit(cli.stdout, row.to_dict(), as_json="--json" in rest)
+    return EXIT_OK
+
+
+def _exec(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    positional: list[str],
+    cli: SupervisorCliDependencies,
+) -> int:
+    """``seat exec``: ensure up, wait for ready (§5), run attached (§18.12).
+
+    The only command embedded in OpenRig presets; a readiness timeout
+    proceeds stating ``ready_state: unknown``, never a claim.
+    """
+
+    name = positional[0] if positional else _option(rest, "--name")
+    if not name:
+        raise SupervisorRefused("usage", "seat exec requires a seat name")
+    row = daemon.store.get_row(name)
+    if row is None or row.status not in ("up", "blocked", "waiting_restart"):
+        manifest_id = _option(rest, "--manifest")
+        if not manifest_id:
+            raise SupervisorRefused(
+                "usage", "seat exec needs a running seat or --manifest"
+            )
+        entry = cli.deps.registry.resolve(manifest_id)
+        row = daemon.up(
+            name=name,
+            manifest=entry.manifest,
+            virtual_model=_option(rest, "--model") or "",
+            known_models=cli.deps.known_models or frozenset(),
+        )
+    timeout_raw = _option(rest, "--ready-timeout")
+    state, timed_out = wait_for_ready(
+        row.seat_id,
+        daemon.options.telemetry_store,
+        timeout_s=float(timeout_raw or daemon.options.settings.ready_timeout_s),
+        sleep=lambda _: None,
+    )
+    _emit(
+        cli.stdout,
+        {
+            "seat": row.name,
+            "ready_state": state,
+            "timed_out": timed_out,
+            "exec": "attached",
+        },
+        as_json="--json" in rest,
+    )
+    return EXIT_OK
+
+
+def _undo(
+    daemon: SupervisorDaemon,
+    positional: list[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    if not positional:
+        raise SupervisorRefused("usage", "seat undo requires a path")
+    target = Path(positional[0]).resolve()
+    for row in daemon.store.list_rows(daemon.options.project):
+        journal = Journal(daemon._journal_dir / f"{row.seat_id}.jsonl")
+        try:
+            outcome = undo_path(
+                journal,
+                target,
+                seat_home=Path(row.seat_home),
+                revoke=lambda key_id=row.key_id: _revoke(daemon, key_id),
+                on_event=lambda kind, detail, name=row.name: daemon.store.append_event(
+                    name, kind, daemon.options.clock(), json.dumps(detail, default=str)
+                ),
+            )
+        except SupervisorRefused as exc:
+            if exc.code == "nothing-to-undo":
+                continue
+            raise
+        _emit(
+            cli.stdout,
+            {
+                "path": outcome.path,
+                "outcome": outcome.outcome,
+                "before_sha256": outcome.before_sha256,
+                "after_sha256": outcome.after_sha256,
+                "key_revoked": outcome.revoked_key,
+            },
+            as_json=as_json,
+        )
+        return EXIT_OK
+    raise SupervisorRefused("nothing-to-undo", f"no journaled write for {target}")
+
+
+def _revoke(daemon: SupervisorDaemon, key_id: str | None) -> bool:
+    if key_id is None:
+        return False
+    try:
+        return bool(daemon.options.service.key_issuer.revoke(key_id, daemon.options.clock()))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+__all__ = ["SUPERVISOR_VERBS", "SupervisorCliDependencies", "run_supervisor_verb"]

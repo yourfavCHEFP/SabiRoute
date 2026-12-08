@@ -221,6 +221,14 @@ class HarnessPlaneSettings(BaseModel):
     # here as data in H0; issuing and expiring a key is H2 work.
     seat_key_ttl_seconds: int = Field(default=43200, gt=0)
     max_seats_per_project: int = Field(default=8, ge=1)
+    # FS-008 S1 (§15): supervisor knobs. Additive; all inert while the
+    # master flag is off.
+    restart_cap: int = Field(default=3, ge=1, le=5)
+    ready_idle_window_s: int = Field(default=30, gt=0)
+    ready_blocked_refusals: int = Field(default=3, gt=0)
+    ready_timeout_s: int = Field(default=60, gt=0)
+    journal_retention_days: int = Field(default=30, ge=1)
+    team_budget_cap_usd: str | None = None
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     @field_validator("registry_paths")
