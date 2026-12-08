@@ -314,6 +314,17 @@ class ResponseCacheSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class MediaCacheSettings(BaseModel):
+    """TBR-16: content-addressed media cache, disabled by default (D-16-A)."""
+
+    enabled: bool = False
+    max_entries: int = Field(default=64, ge=1, le=10_000)
+    max_bytes_total: int = Field(default=256 * 1024 * 1024, ge=1)
+    max_bytes_per_entry: int = Field(default=16 * 1024 * 1024, ge=1)
+    ttl_seconds: float = Field(default=3600.0, gt=0)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
 class ConversationSettings(BaseModel):
     """TBR-13: opt-in conversation store, disabled by default (D-13-B)."""
 
@@ -369,6 +380,8 @@ class SabiRouteConfig(BaseModel):
     response_cache: ResponseCacheSettings = Field(
         default_factory=ResponseCacheSettings
     )
+    # TBR-16: media caching is off unless this section enables it.
+    media_cache: MediaCacheSettings = Field(default_factory=MediaCacheSettings)
     # TBR-13: conversation storage is off unless this section enables it.
     conversations: ConversationSettings = Field(default_factory=ConversationSettings)
     model_config = ConfigDict(extra="allow", frozen=True)

@@ -225,6 +225,28 @@ Approved by: SabiRoute owner Date: 2026-12-07 Conditions: none
 the acceptance is the owner's. The owner asked to see the spec's scope alongside
 the acceptance; the scope summary was presented in the same conversation.*
 
+## TBR-14, 15, 16 and 17 (the four remaining Tier B rows): **Accepted (2026-12-07, owner)**
+Basis: the owner's instruction, given after the four specs and the signature page
+(`docs/planning/TBR-14-TBR-17-SIGNATURE.md`) were prepared with the recommended
+defaults listed. This reopens Tier B §3 rows 3, 5, 8 (media half) and 10 for these
+slices only, and amends D-08 for the console's key-lifecycle write surface only.
+
+- [x] Accept spec `docs/planning/TBR-14_api_key_write_console.md`.
+- [x] D-14-A … D-14-E: console writes limited to the seven existing key-lifecycle routes; `console.writes_enabled` default false; typed confirmation; secret shown once; every write audited.
+- [x] Accept spec `docs/planning/TBR-15_a2a_acp_agent_protocols.md`.
+- [x] D-15-A … D-15-E: A2A before ACP; both off by default and 404 when off; A2A metered and settled like a chat request; fixed ACP peer list; read-only admin surface.
+- [x] Accept spec `docs/planning/TBR-16_media_caching.md`.
+- [x] D-16-A … D-16-E: off by default; inline base64 only; tenant-scoped content-addressed; in-memory LRU with a byte cap; counts only in the admin surface.
+- [x] Accept spec `docs/planning/TBR-17_playground_radar_search_tools.md`.
+- [x] D-17-A … D-17-E: radar and search-tools read-only and composed; playground a metered gateway client; off by default with hourly and per-request caps; null-not-zero; concurrency gates never summed.
+
+Approved by: SabiRoute owner Date: 2026-12-07 Conditions: none
+
+*Recording note 2026-12-07: transcribed from the owner's verbatim instruction
+("commit what is needed and chnage every proposed to done, and append my
+signature to TBR-14-TBR-17-SIGNATURE.md. I authorize this action !"); the
+acceptance is the owner's.*
+
 ## FS-008 (seat supervisor and team spec): **Accepted (2026-12-07, owner)**
 Basis: the owner's verbatim reply, relayed by `chef-p@external` after the full
 spec was written: "I accept, they should start cooking immediately!"

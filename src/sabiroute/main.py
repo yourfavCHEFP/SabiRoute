@@ -371,6 +371,7 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     from sabiroute.api.memory_lifecycle_admin import (
         router as memory_lifecycle_router,
     )
+    from sabiroute.api.radar_admin import router as radar_admin_router
 
     app.include_router(config_admin_router)
     app.include_router(memory_admin_router)
@@ -386,6 +387,7 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     # TBR-12 / TBR-13: read-only cache status and conversation metadata/delete.
     app.include_router(cache_admin_router)
     app.include_router(conversations_admin_router)
+    app.include_router(radar_admin_router)
     app.include_router(chat_router)
     from sabiroute.protocols.messages import (
         messages_protocol_enabled,
