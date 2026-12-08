@@ -140,6 +140,9 @@ class RequestUsageEvent:
     price_version: str | None = None
     #: Reserved for a verified provider-reported figure (spec Q2). Never written.
     provider_reported_cost_usd: Decimal | None = None
+    #: FS-006 phase 35: ``{"ids": [...], "tokens": N}`` for requests that
+    #: injected memory; null for every non-memory request. Additive column.
+    memory_injected: dict[str, Any] | None = None
 
 
 class UsageEventValidationError(ValueError):

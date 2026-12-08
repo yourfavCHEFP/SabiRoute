@@ -93,6 +93,8 @@ _REQUEST_USAGE = Table(
     Column("currency", String(3), nullable=True),
     Column("price_version", String(64), nullable=True),
     Column("provider_reported_cost_usd", Numeric(18, 8), nullable=True),
+    # FS-006 phase 35: additive, nullable. Null for every non-memory request.
+    Column("memory_injected", JSON, nullable=True),
 )
 Index(
     "ix_sabiroute_request_usage_created_cost_source",
@@ -323,6 +325,11 @@ SCHEMA_MIGRATIONS: tuple[tuple[str, str], ...] = (
         "Add sabiroute_request_usage cost_source, currency, price_version and "
         "provider_reported_cost_usd; backfill cost_source only.",
     ),
+    (
+        "0009-fs006-memory-injected",
+        "Add nullable sabiroute_request_usage.memory_injected (JSON). "
+        "Additive; no existing column altered.",
+    ),
 )
 
 
@@ -401,6 +408,8 @@ def _migrate_usage_columns(connection: Any, engine: Engine) -> None:
         "currency": "VARCHAR(3)",
         "price_version": "VARCHAR(64)",
         "provider_reported_cost_usd": "NUMERIC(18, 8)",
+        # FS-006 phase 35: additive, nullable; existing rows read NULL.
+        "memory_injected": "JSON",
     }
     # FS-003 backfill runs exactly once: at the moment cost_source is created.
     # Re-running it on every startup would relabel rows written after this
@@ -1071,6 +1080,14 @@ class PostgresApiKeyStore:
         self._engine = engine
         # No schema mutation at startup. Compatibility is validated by the
         # caller (gateway/readiness) via check_schema when required.
+
+    @property
+    def engine(self) -> Engine:
+        """Read-only engine handle for the memory retrieval path (FS-006
+        phase 35, work item 5a). The absence-tolerant
+        ``getattr(store, "_engine", None)`` elsewhere stays as it is: test
+        doubles have no engine and must read ``None``, not raise."""
+        return self._engine
 
     def _migrate_usage_columns(self) -> None:
         """Add nullable accounting and routing telemetry fields to usage tables."""
@@ -1941,6 +1958,7 @@ def _usage_values(event: RequestUsageEvent) -> dict[str, Any]:
         "currency": event.currency,
         "price_version": event.price_version,
         "provider_reported_cost_usd": event.provider_reported_cost_usd,
+        "memory_injected": event.memory_injected,
     }
 
 
@@ -1971,6 +1989,7 @@ def _usage_from_row(row: Any) -> RequestUsageEvent:
         currency=row.get("currency"),
         price_version=row.get("price_version"),
         provider_reported_cost_usd=row.get("provider_reported_cost_usd"),
+        memory_injected=row.get("memory_injected"),
     )
 
 

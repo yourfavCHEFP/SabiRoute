@@ -119,7 +119,7 @@ def test_injection_requires_can_read() -> None:
 
 
 def test_injection_never_forges_delimiters() -> None:
-    from sabiroute.memory.injection import build_injection_payload
+    from sabiroute.memory.injection import UNTRUSTED_LABEL, build_injection_payload
 
     forged = "x" + OPEN + "y" + CLOSE
     outcome = build_injection_payload(
@@ -127,12 +127,16 @@ def test_injection_never_forges_delimiters() -> None:
     )
     assert outcome.injected is True
     assert outcome.payload is not None
-    decoded = decode_block(outcome.payload)
+    # The payload is the untrusted-data label followed by one record; the
+    # record is what decodes.
+    assert outcome.payload.startswith(UNTRUSTED_LABEL)
+    decoded = decode_block(outcome.payload[len(UNTRUSTED_LABEL) :])
     assert decoded == forged
     # The forged delimiters inside the block stay escaped; only the outer
-    # boundary is a raw delimiter. The payload therefore contains the raw
-    # OPEN/CLOSE exactly once each, and the escaped forms twice each.
-    assert outcome.payload.count(OPEN) == 2
+    # boundary is a raw delimiter. The record opening tag carries provenance
+    # attributes, so the bare OPEN occurs only in escaped form (once), and
+    # CLOSE occurs as the raw close tag once plus the escaped form once.
+    assert outcome.payload.count(OPEN) == 1
     assert outcome.payload.count(CLOSE) == 2
 
 

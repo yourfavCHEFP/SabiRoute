@@ -49,6 +49,10 @@ class ProviderDeployment:
     input_cost_per_million_tokens: Decimal | None = None
     output_cost_per_million_tokens: Decimal | None = None
     capabilities: DeploymentCapabilities = DeploymentCapabilities()
+    #: FS-006 phase 35 (work item 5): the deployment's context window, **in
+    #: provider tokens**, threaded from ``DeploymentConfig``. ``None`` means
+    #: undeclared: the memory context recheck skips and logs, never guesses.
+    context_window: int | None = None
 
     def as_litellm_params(self) -> dict[str, Any]:
         """

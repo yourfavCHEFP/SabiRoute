@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from typing import Any
 
 from conftest import InMemoryApiKeyStore, StubLiteLLMClient, make_config, provision_test_key
@@ -76,17 +75,38 @@ def _event(state: Any) -> Any:
 
 
 def _direct_request(state: Any, *, deadline_at: float | None = None) -> Any:
+    from starlette.requests import Request
+
+    from sabiroute.main import create_app
+
     store = state.key_store
     assert isinstance(store, InMemoryApiKeyStore)
     record = next(iter(store.records.values()))
-    return SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(gateway=state)),
-        state=SimpleNamespace(
-            api_identity=ApiKeyIdentity(
-                key_id=record.key_id, project_id=record.project_id
-            ),
-            sabiroute_deadline_at=deadline_at,
-        ),
+    # A real Request: the handler reads ``request.headers`` (memory opt-out)
+    # and ``request.state`` (identity, deadline), which a namespace stub
+    # does not provide.
+    return Request(
+        {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/v1/chat/completions",
+            "raw_path": b"/v1/chat/completions",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+            "server": ("test", 80),
+            "app": create_app(state=state),
+            "state": {
+                "api_identity": ApiKeyIdentity(
+                    key_id=record.key_id, project_id=record.project_id
+                ),
+                "sabiroute_deadline_at": deadline_at,
+            },
+        }
     )
 
 
