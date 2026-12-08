@@ -19,6 +19,7 @@ through the injected ``SupervisorDaemon``.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -657,13 +658,13 @@ def _attach(
 
         subprocess.run(["tmux", "attach-session", "-t", result["session"]], check=False)
         return EXIT_OK
-    relay = result.get("relay")
-    if relay is None:
+    relay_path = result.get("relay")
+    if relay_path is None:
         raise SupervisorRefused(
             "attach_unavailable",
             f"seat {name!r} has no live PTY to attach to",
         )
-    return (cli.attach_terminal or _bridge)(relay)
+    return (cli.attach_terminal or _bridge)(str(relay_path))
 
 
 def _exec(

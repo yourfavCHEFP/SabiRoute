@@ -17,11 +17,9 @@ event, or a PTY capture.
 from __future__ import annotations
 
 import hashlib
-import hashlib
 import json
 import os
 import re
-import select
 import shutil
 import signal
 import socket
@@ -334,8 +332,9 @@ def decide_restart(
     """Decide whether a crashed seat restarts, and when (§7).
 
     §7 default is ``none``: a seat that exits stays exited unless the seat
-    was started with ``--on-failure``. An operator ``down`` or a key revoked for budget/security never
-    restarts; the condition is recorded so ``seat ps`` can surface it.
+    was started with ``--on-failure``. An operator ``down`` or a key revoked
+    for budget/security never restarts; the condition is recorded so
+    ``seat ps`` can surface it.
     After 5 cumulative restarts the seat needs manual intervention.
     """
 
@@ -1590,7 +1589,7 @@ class SupervisorDaemon:
         """A short, stable socket path: AF_UNIX caps paths at ~104 bytes."""
 
         digest = hashlib.sha256(
-            f"{self.options.project}\0{name}".encode("utf-8")
+            f"{self.options.project}\0{name}".encode()
         ).hexdigest()[:16]
         return Path(tempfile.gettempdir()) / f"sabiroute-attach-{digest}.sock"
 
