@@ -39,6 +39,7 @@ from .routing.health import HealthRegistry
 from .routing.policies import PolicyRegistry
 from .routing.router import Router
 from .routing.scoring import ScoringSettings
+from .security.key_audit import KeyAuditLog
 from .security.keys import ApiKeyStore
 from .security.rate_limit import RedisTokenBucket
 from .security.store import (
@@ -124,6 +125,8 @@ class GatewayState:
     # TBR-07: bounded, content-free audit rows for denied tool calls. Shared
     # by every protocol surface because they all call chat_completions.
     tool_audit: ToolAuditLog = field(default_factory=ToolAuditLog)
+    # TBR-14: one row per key write, carrying the actor and no secret.
+    key_audit: KeyAuditLog = field(default_factory=KeyAuditLog)
     startup_error: str | None = None
     key_store: ApiKeyStore | None = None
     rate_limiter: RedisTokenBucket | None = None

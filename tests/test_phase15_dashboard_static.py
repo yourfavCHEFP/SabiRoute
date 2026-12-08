@@ -197,16 +197,18 @@ def _strip_function(js: str, name: str) -> tuple[str, str]:
 
 
 def test_dashboard_issues_no_mutating_requests():
-    """The console mutates nothing at all.
+    """The console mutates nothing except the key writes TBR-14 allows.
 
-    D-08 (owner ruling 2026-12-02): this surface is read-only — no lifecycle
-    buttons, no lifecycle calls. The mutation whitelist this test once carried
-    is gone with the controls, so a mutating verb anywhere, or any remnant of
-    the lifecycle UI, fails the test.
+    D-08 (owner ruling 2026-12-02) made this surface read-only. TBR-14
+    (accepted 2026-12-07) amends it for key lifecycle only: one POST helper,
+    one caller, and the routes D-14-A names. The lifecycle UI D-08 removed
+    stays removed, and any other mutating verb still fails here.
     """
     js = read("dashboard.js")
-    assert MUTATING_VERBS.search(js) is None, (
-        "a mutating request (POST/PUT/DELETE/PATCH) remains in the read-only console"
+    verbs = MUTATING_VERBS.findall(js)
+    assert verbs == ["POST"], (
+        "the console may send exactly one mutating verb (TBR-14 D-14-A); "
+        f"found {verbs}"
     )
     assert "postLifecycle" not in js, "the lifecycle POST helper still exists"
     assert '"/admin/gateway/"' not in js, "the lifecycle endpoint is still called"

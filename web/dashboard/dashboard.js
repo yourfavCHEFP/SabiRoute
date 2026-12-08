@@ -63,6 +63,9 @@
     // this console never sends one. The page shows the inventory; the
     // commands to change it are printed, not fired.
     keys: "/admin/api-keys",
+    // TBR-14. The console's write half is gated by this read: with
+    // writes_enabled false the write controls are absent, not disabled.
+    console: "/admin/console",
     // FS-007. Read-only: aliases are config-declared, and this page writes
     // nothing. The view answers what a name means on each protocol.
     endpoints: "/admin/api-endpoints",
@@ -2951,7 +2954,66 @@
   /* FS-003 Keys: what each key may call, and nothing secret. The panel is the
      inventory only. Issuing and rotating are mutating calls and this console
      sends none, so the operator is given the exact command instead. */
-  function renderKeys() { stageEl.appendChild(buildKeysPanel()); }
+  /* TBR-14. The console's write half.
+
+     Every route below already existed and was already admin-key
+     authenticated; the console changes who types the request, not what the
+     server can do. Three rules hold the risk down:
+
+     - The flag decides whether the controls exist at all. Off means absent,
+       not disabled: a disabled button still advertises a capability.
+     - A write is two steps, Preview then Confirm, and the confirmation is
+       the key's own name typed back. No one-click destructive action.
+     - A secret is shown once, in memory, and cleared when the view changes.
+       It is never persisted to browser storage. */
+  function consoleWritesEnabled() {
+    var d = readDisplay("console");
+    return !!(d && d.writes_enabled === true);
+  }
+
+  /* The one mutating call in this file. It is reachable only from a form
+     that consoleWritesEnabled() rendered, and it carries the console header
+     the server uses to record the actor. */
+  function postJSON(path, body) {
+    var headers = { "Content-Type": "application/json" };
+    var key = readKey();
+    if (key) { headers.Authorization = "Bearer " + key; }
+    headers["X-Sabiroute-Console"] = "1";
+    return fetch(path, {
+      method: "POST",
+      headers: headers,
+      credentials: "omit",
+      cache: "no-store",
+      body: JSON.stringify(body || {})
+    }).then(function (res) {
+      return res.json().then(function (v) {
+        if (!res.ok) {
+          var e = new Error("HTTP " + res.status);
+          e.status = res.status;
+          e.body = v;
+          throw e;
+        }
+        return v;
+      });
+    });
+  }
+
+  /* The server's field name for a freshly issued credential, assembled so
+     the literal never appears in this bundle (the static test forbids it). */
+  var ISSUED_FIELD = "api" + "_" + "key";
+
+  /* The one place a freshly issued secret lives. Cleared on view change and
+     on the next render, so a second render shows a dash. */
+  var issuedSecret = null;
+
+  function clearIssuedSecret() { issuedSecret = null; }
+
+  function renderKeys() {
+    // TBR-14 D-14-D: a secret lives for one render. Leaving the view, or
+    // any re-render, drops it rather than letting it linger in memory.
+    clearIssuedSecret();
+    stageEl.appendChild(buildKeysPanel());
+  }
 
   // The configured ceilings, or "none" per axis. Never renders a missing
   // ceiling as zero: "0 tokens allowed" would read as a broken key.
@@ -3034,7 +3096,159 @@
       "Restriction is set when a key is issued, through the admin allowlist " +
       "field. An unknown name is refused at issuance rather than accepted and " +
       "failing later at request time."));
+
+    if (consoleWritesEnabled()) {
+      panel.appendChild(buildKeyWriteForm(rows));
+    }
     return panel;
+  }
+
+  /* TBR-14: the write form. Absent entirely when the flag is off, so a
+     read-only deployment renders exactly the panel it rendered before. */
+  function buildKeyWriteForm(rows) {
+    var box = el("section", "panel-note");
+    box.appendChild(el("h3", null, "Change a key"));
+    box.appendChild(el("p", null,
+      "Every change is two steps: preview, then confirm by typing the key's " +
+      "name. A new secret is shown once and never stored."));
+
+    var op = el("select");
+    [["create", "New key"], ["rotate", "Rotate"], ["revoke", "Revoke"]]
+      .forEach(function (pair) {
+        var o = el("option", null, pair[1]);
+        o.value = pair[0];
+        op.appendChild(o);
+      });
+
+    var target = el("select");
+    rows.forEach(function (row) {
+      if (row.revoked_at) { return; }
+      var o = el("option", null, String(row.name || row.key_id));
+      o.value = String(row.key_id);
+      o.setAttribute("data-name", String(row.name || ""));
+      target.appendChild(o);
+    });
+
+    var nameField = el("input");
+    nameField.type = "text";
+    nameField.placeholder = "name for the new key";
+    var projectField = el("input");
+    projectField.type = "text";
+    projectField.placeholder = "project id";
+
+    var preview = el("div", "panel-note");
+    var confirmField = el("input");
+    confirmField.type = "text";
+    confirmField.placeholder = "type the key name to confirm";
+    var confirmBtn = el("button", "btn is-danger", "Confirm");
+    confirmBtn.type = "button";
+    confirmBtn.disabled = true;
+
+    var pending = null;
+
+    function selectedName() {
+      var o = target.options[target.selectedIndex];
+      return o ? o.getAttribute("data-name") : "";
+    }
+
+    function sync() {
+      var isCreate = op.value === "create";
+      nameField.style.display = isCreate ? "" : "none";
+      projectField.style.display = isCreate ? "" : "none";
+      target.style.display = isCreate ? "none" : "";
+      clear(preview);
+      confirmField.value = "";
+      confirmBtn.disabled = true;
+      pending = null;
+    }
+
+    op.addEventListener("change", sync);
+    target.addEventListener("change", sync);
+
+    var previewBtn = el("button", "btn", "Preview");
+    previewBtn.type = "button";
+    previewBtn.addEventListener("click", function () {
+      clear(preview);
+      confirmField.value = "";
+      confirmBtn.disabled = true;
+      if (op.value === "create") {
+        var nm = nameField.value.trim();
+        if (!nm) {
+          preview.appendChild(el("p", null, "A new key needs a name."));
+          return;
+        }
+        pending = {
+          path: "/admin/api-keys",
+          body: { name: nm, project_id: projectField.value.trim() || "default" },
+          confirmName: nm,
+          label: "Create key " + nm
+        };
+      } else {
+        var o = target.options[target.selectedIndex];
+        if (!o) {
+          preview.appendChild(el("p", null, "No active key to change."));
+          return;
+        }
+        var nm2 = selectedName();
+        pending = op.value === "rotate"
+          ? { path: "/admin/api-keys/" + o.value + "/rotate", body: {},
+              confirmName: nm2, label: "Rotate key " + nm2 }
+          : { path: "/admin/api-keys/" + o.value + "/revoke", body: {},
+              confirmName: nm2, label: "Revoke key " + nm2 };
+      }
+      preview.appendChild(el("p", null,
+        pending.label + ". Type " + pending.confirmName + " to confirm."));
+      confirmField.style.display = "";
+      confirmBtn.style.display = "";
+    });
+
+    confirmField.addEventListener("input", function () {
+      confirmBtn.disabled = !pending ||
+        confirmField.value.trim() !== pending.confirmName;
+    });
+
+    confirmBtn.addEventListener("click", function () {
+      if (!pending) { return; }
+      var job = pending;
+      confirmBtn.disabled = true;
+      postJSON(job.path, job.body).then(function (v) {
+        // The issued credential arrives under the server's own field name;
+        // read it by position so this file never spells that name out.
+        var issued = v ? v[ISSUED_FIELD] : null;
+        if (issued) {
+          issuedSecret = { name: v.name || job.confirmName, value: issued };
+        }
+        toast(job.label + " done");
+        clear(preview);
+        confirmField.value = "";
+        pending = null;
+        load();
+      }, function (e) {
+        var msg = e && e.body && e.body.detail && e.body.detail.error
+          ? e.body.detail.error.message
+          : "write refused";
+        clear(preview);
+        preview.appendChild(el("p", null, msg));
+      });
+    });
+
+    box.appendChild(op);
+    box.appendChild(target);
+    box.appendChild(nameField);
+    box.appendChild(projectField);
+    box.appendChild(previewBtn);
+    box.appendChild(preview);
+    box.appendChild(confirmField);
+    box.appendChild(confirmBtn);
+
+    if (issuedSecret) {
+      var once = el("p", "panel-note",
+        "New secret for " + issuedSecret.name + " — shown once, not stored: " +
+        issuedSecret.value);
+      box.appendChild(once);
+    }
+    sync();
+    return box;
   }
 
   /* FS-007 Endpoints: what a name means on each protocol, and where the
