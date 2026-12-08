@@ -79,7 +79,11 @@
     costs: "/admin/costs",
     cooldowns: "/admin/routing/health",
     translate: "/admin/translate/scenarios",
-    transform: "/admin/transform/policy"
+    transform: "/admin/transform/policy",
+    // TBR-17. Two read-only joins: radar is every deployment's live state,
+    // the catalog is the same rows indexed by capability.
+    radar: "/admin/radar",
+    tools: "/admin/tool-catalog"
   };
 
   // Sources whose last good payload is kept so a failed cycle can still show
@@ -87,6 +91,7 @@
   var RETAINED = {
     webhooks: true, keys: 1, endpoints: true,
     health: 1, latency: 1, errors: 1, usage: 1, recent: 1,
+    radar: 1, tools: 1,
     // Tier A readings are worth keeping too: a failed poll must mark the last
     // chain health, the last spend, or the last trace stale rather than blank.
     chains: 1, traces: 1, pricing: 1, costs: 1,
@@ -110,7 +115,9 @@
     { id: "webhooks",  group: "Tier A", title: "Webhooks",  sub: "Event delivery",     icon: "bell" },
     { id: "keys",      group: "Tier A", title: "Keys",      sub: "Model allowlists",   icon: "key" },
     { id: "endpoints", group: "Tier A", title: "Endpoints", sub: "Per-protocol aliases", icon: "route" },
-    { id: "compare",   group: "Tier A", title: "Compare",   sub: "Parallel branches",   icon: "alert" }
+    { id: "compare",   group: "Tier A", title: "Compare",   sub: "Parallel branches",   icon: "alert" },
+    { id: "radar", group: "Tier A", title: "Radar", sub: "Every route, one read", icon: "hub" },
+    { id: "tools", group: "Tier A", title: "Tool catalog", sub: "What each route can do", icon: "search" }
   ];
 
   var COLUMNS = [
@@ -777,6 +784,8 @@
     else if (state.view === "keys") { renderKeys(); }
     else if (state.view === "endpoints") { renderEndpoints(); }
     else if (state.view === "compare") { renderCompare(); }
+    else if (state.view === "radar") { renderRadar(); }
+    else if (state.view === "tools") { renderTools(); }
     else { renderTokens(); }
 
     stageEl.appendChild(buildFoot());
@@ -2748,6 +2757,137 @@
     panel.appendChild(t);
     return panel;
   }
+
+  /* ---------- TBR-17 Radar and tool catalog ----------
+     The same rows read two ways: radar is the table, the catalog is the same
+     rows indexed by capability. Both render what the server sent and nothing
+     else -- an unobserved route shows "unobserved", an unpriced one shows an
+     em dash, never a zero. */
+  function renderRadar() { stageEl.appendChild(buildRadarPanel()); }
+  function renderTools() { stageEl.appendChild(buildToolCatalogPanel()); }
+
+  function radarRows(name) {
+    var payload = readDisplay(name);
+    if (!payload || !Array.isArray(payload.items)) { return null; }
+    return payload.items;
+  }
+
+  function radarTable(panel, rows, columns) {
+    var t = el("table", "table");
+    var thead = el("thead"), htr = el("tr");
+    for (var c = 0; c < columns.length; c++) {
+      htr.appendChild(el("th", c > 0 ? "num" : null, columns[c].label));
+    }
+    thead.appendChild(htr);
+    t.appendChild(thead);
+    var tbody = el("tbody");
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i], tr = el("tr");
+      for (var j = 0; j < columns.length; j++) {
+        tr.appendChild(el("td", j > 0 ? "num" : null, columns[j].value(r)));
+      }
+      tbody.appendChild(tr);
+    }
+    t.appendChild(tbody);
+    panel.appendChild(t);
+  }
+
+  function capabilityCell(r) {
+    var caps = r.capabilities || {}, names = [];
+    for (var k in caps) {
+      if (Object.prototype.hasOwnProperty.call(caps, k) && caps[k] === true) { names.push(k); }
+    }
+    return names.length ? names.sort().join(", ") : DASH;
+  }
+
+  // Named apart from the spend view's priceCell: two function declarations
+  // with one name hoist, and the later one silently wins for every caller.
+  function pricePairCell(r) {
+    if (!r.priced) { return DASH; }
+    return fmt(r.input_per_million_tokens) + " / " + fmt(r.output_per_million_tokens);
+  }
+
+  function buildRadarPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Radar",
+      "Every deployment's live state in one read: health, price, capabilities. " +
+      "Unobserved is not healthy; an unknown price is an em dash, never zero.",
+      "radar"
+    );
+    var rows = radarRows("radar");
+    if (!rows) {
+      tierEmpty(panel, "Radar unavailable",
+        "The radar read did not answer. This is unknown, not empty.");
+      return panel;
+    }
+    if (!rows.length) {
+      tierEmpty(panel, "No deployments configured",
+        "The gateway has no deployments, so there is nothing to observe.");
+      return panel;
+    }
+    radarTable(panel, rows, [
+      { label: "Route", value: function (r) { return pick(r, ["deployment"]) || DASH; } },
+      { label: "Provider", value: function (r) { return pick(r, ["provider"]) || DASH; } },
+      { label: "Status", value: function (r) { return (pick(r, ["status"]) || "unobserved").replace("_", " "); } },
+      { label: "Successes", value: function (r) { return fmt(pick(r, ["total_successes"])); } },
+      { label: "Failures", value: function (r) { return fmt(pick(r, ["total_failures"])); } },
+      { label: "Last failure", value: function (r) { return pick(r, ["last_failure_class"]) || DASH; } },
+      { label: "Cooldown left", value: function (r) { return fmt(pick(r, ["cooldown_remaining_seconds"])); } },
+      { label: "In / out per 1M", value: pricePairCell },
+      { label: "Capabilities", value: capabilityCell }
+    ]);
+    return panel;
+  }
+
+  function buildToolCatalogPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Tool catalog",
+      "Which deployments declare a capability true, and what each costs. " +
+      "A capability left unknown is listed as unknown, never as available.",
+      "tools"
+    );
+    var payload = readDisplay("tools");
+    var rows = radarRows("tools");
+    if (!rows || !payload) {
+      tierEmpty(panel, "Catalog unavailable",
+        "The catalog read did not answer. This is unknown, not empty.");
+      return panel;
+    }
+    var available = payload.available || {}, unknown = payload.unknown || {};
+    var names = {};
+    for (var a in available) { if (Object.prototype.hasOwnProperty.call(available, a)) { names[a] = true; } }
+    for (var u in unknown) { if (Object.prototype.hasOwnProperty.call(unknown, u)) { names[u] = true; } }
+    var keys = [];
+    for (var k in names) { if (Object.prototype.hasOwnProperty.call(names, k)) { keys.push(k); } }
+    keys.sort();
+    if (!keys.length) {
+      tierEmpty(panel, "No capabilities declared",
+        "No deployment has declared a capability, so the catalog has nothing to index.");
+      return panel;
+    }
+    var t = el("table", "table");
+    var thead = el("thead"), htr = el("tr");
+    htr.appendChild(el("th", null, "Capability"));
+    htr.appendChild(el("th", "num", "Available"));
+    htr.appendChild(el("th", "num", "Unknown"));
+    thead.appendChild(htr);
+    t.appendChild(thead);
+    var tbody = el("tbody");
+    for (var i = 0; i < keys.length; i++) {
+      var name = keys[i], tr = el("tr");
+      var yes = available[name] || [], maybe = unknown[name] || [];
+      tr.appendChild(el("td", null, name));
+      tr.appendChild(el("td", "num", yes.length ? yes.join(", ") : DASH));
+      tr.appendChild(el("td", "num", maybe.length ? maybe.join(", ") : DASH));
+      tbody.appendChild(tr);
+    }
+    t.appendChild(tbody);
+    panel.appendChild(t);
+    return panel;
+  }
+
 
   /* ---------- A4 Cooldowns ---------- */
   function renderCooldowns() { stageEl.appendChild(buildCooldownsPanel()); }
