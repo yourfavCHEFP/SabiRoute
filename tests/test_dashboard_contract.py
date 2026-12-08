@@ -155,8 +155,50 @@ def test_undeclared_refusals_are_named_and_explained() -> None:
 
 
 def test_console_sends_no_mutating_request() -> None:
-    # D-08: the slice is read-only. Asserted on the source the browser runs,
-    # not on a claim in a comment.
+    # D-08, amended by TBR-14 D-14-A for key lifecycle only. The console may
+    # now send exactly one mutating call, from exactly one function, to
+    # exactly the routes D-14-A names. Everything else stays read-only, and
+    # the allowance is asserted rather than assumed: a second mutating call
+    # anywhere in the file fails here.
     for marker in MUTATING:
-        assert marker not in DASHBOARD_JS, marker
+        assert DASHBOARD_JS.count(marker) == (1 if marker == 'method: "POST"' else 0), marker
     assert 'method: "GET"' in DASHBOARD_JS
+
+    # The single POST lives in postJSON, and postJSON is called only from the
+    # key-write form's confirm handler.
+    post_at = DASHBOARD_JS.index('method: "POST"')
+    fn_start = DASHBOARD_JS.rindex("function postJSON", 0, post_at)
+    fn_end = DASHBOARD_JS.index("\n  }", post_at)
+    assert fn_start < post_at < fn_end
+    callers = [
+        m.start() for m in re.finditer(r"postJSON\(", DASHBOARD_JS)
+        if not (fn_start <= m.start() <= fn_end)
+    ]
+    assert len(callers) == 1, "postJSON must have exactly one caller"
+    assert "buildKeyWriteForm" in DASHBOARD_JS[
+        DASHBOARD_JS.rindex("function buildKeyWriteForm", 0, callers[0]):callers[0]
+    ]
+
+    # D-14-A: the only paths a write may target.
+    # D-14-A: the only paths a write may target. The rotate and revoke paths
+    # are built by concatenation, so the pattern allows the key id between
+    # the prefix and the suffix and nothing else.
+    # The rotate and revoke paths are built by concatenation, so the literal
+    # prefix alone would pass a naive check. Read the whole expression.
+    write_paths = re.findall(r'path: ("[^"]*"(?: \+ [^,}]*)?)', DASHBOARD_JS)
+    write_paths = [p for p in write_paths if p.startswith('"/admin/api-keys')]
+    assert write_paths, "the write form must name its routes"
+    for path in write_paths:
+        assert re.fullmatch(
+            r'"/admin/api-keys/?"( \+ o\.value \+ "/(rotate|revoke)")?', path
+        ), path
+
+    # D-14-B: the write form is gated on the flag, not merely styled.
+    assert "consoleWritesEnabled()" in DASHBOARD_JS
+    assert "if (consoleWritesEnabled()) {" in DASHBOARD_JS
+
+    # D-14-D: a secret is never persisted.
+    for store in ("localStorage", "sessionStorage"):
+        for line in DASHBOARD_JS.splitlines():
+            if store in line and "issuedSecret" in line:
+                raise AssertionError(line)

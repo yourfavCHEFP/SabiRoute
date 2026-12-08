@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ..agent_protocols.a2a import A2ASettings
+from ..agent_protocols.acp import AcpSettings
 from ..capabilities import Capability, CapabilityDeclaration
 
 
@@ -343,6 +345,24 @@ class ResponseCacheSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class ConsoleSettings(BaseModel):
+    """TBR-14: the dashboard's write half. Off unless an operator says so.
+
+    With ``writes_enabled`` false the console renders no write control at
+    all and a console-actor write is refused, so the default deployment is
+    the read-only console D-08 describes.
+    """
+
+    writes_enabled: bool = False
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+class AgentProtocolsSettings(BaseModel):
+    """TBR-15: A2A (inbound) and ACP (outbound). Both off by default."""
+
+    a2a: A2ASettings = Field(default_factory=A2ASettings)
+    acp: AcpSettings = Field(default_factory=AcpSettings)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
 class MediaCacheSettings(BaseModel):
     """TBR-16: content-addressed media cache, disabled by default (D-16-A)."""
 
@@ -408,6 +428,12 @@ class SabiRouteConfig(BaseModel):
     # TBR-12: response caching is off unless this section enables it.
     response_cache: ResponseCacheSettings = Field(
         default_factory=ResponseCacheSettings
+    )
+    # TBR-14: console writes are off unless this section enables them.
+    console: ConsoleSettings = Field(default_factory=ConsoleSettings)
+    # TBR-15: agent protocols are off unless this section enables them.
+    agent_protocols: AgentProtocolsSettings = Field(
+        default_factory=AgentProtocolsSettings
     )
     # TBR-16: media caching is off unless this section enables it.
     media_cache: MediaCacheSettings = Field(default_factory=MediaCacheSettings)

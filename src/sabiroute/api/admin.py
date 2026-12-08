@@ -128,6 +128,52 @@ def _state(request: Request) -> GatewayState:
     return cast(GatewayState, request.app.state.gateway)
 
 
+def _console_writes_enabled(state: GatewayState) -> bool:
+    """TBR-14 D-14-B: the flag, read from config, defaulting to off."""
+    console = getattr(getattr(state, "config", None), "console", None)
+    return bool(getattr(console, "writes_enabled", False))
+
+
+def _key_write_actor(request: Request, state: GatewayState) -> str:
+    """Which actor this key write came from, or a 403.
+
+    A console header on a deployment that never enabled console writes is
+    refused rather than ignored: ignoring it would let a caller believe a
+    write was recorded as a console action when it was not.
+    """
+    from ..security.key_audit import UnknownConsoleHeader, resolve_actor
+
+    try:
+        return resolve_actor(
+            request, writes_enabled=_console_writes_enabled(state)
+        )
+    except UnknownConsoleHeader as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": {
+                    "message": "Console writes are not enabled.",
+                    "type": "console_writes_disabled",
+                }
+            },
+        ) from exc
+
+
+def _record_key_write(
+    state: GatewayState,
+    *,
+    actor: str,
+    route: str,
+    key_id: str | None,
+    result: str,
+) -> None:
+    """One audit row per write. Never carries secret material."""
+    log = getattr(state, "key_audit", None)
+    if log is None:
+        return
+    log.record(actor=actor, route=route, key_id=key_id, result=result)
+
+
 def _key_store_unavailable() -> HTTPException:
     """Stable typed failure for an unusable key store; never carries cause text."""
     return HTTPException(
@@ -1218,6 +1264,7 @@ async def create_client_api_key(
     request: Request,
 ) -> dict[str, Any]:
     state = _state(request)
+    actor = _key_write_actor(request, state)
     allowlist = _validated_allowlist(state, payload.allowed_models)
     record, plaintext = await _run_store(
         state,
@@ -1228,13 +1275,22 @@ async def create_client_api_key(
         metadata=payload.metadata,
         allowed_models=allowlist,
     )
+    _record_key_write(
+        state,
+        actor=actor,
+        route="POST /admin/api-keys",
+        key_id=record.key_id,
+        result="created",
+    )
     return _issued_response(record, plaintext)
 
 
 @router.post("/api-keys/{key_id}/rotate", status_code=201)
 async def rotate_client_api_key(key_id: str, request: Request) -> dict[str, Any]:
+    state = _state(request)
+    actor = _key_write_actor(request, state)
     rotated = await _run_store(
-        _state(request), rotate_api_key, _key_store(request), key_id
+        state, rotate_api_key, _key_store(request), key_id
     )
     if rotated is None:
         raise HTTPException(
@@ -1247,6 +1303,13 @@ async def rotate_client_api_key(key_id: str, request: Request) -> dict[str, Any]
             },
         )
     record, plaintext = rotated
+    _record_key_write(
+        state,
+        actor=actor,
+        route="POST /admin/api-keys/{id}/rotate",
+        key_id=record.key_id,
+        result="rotated",
+    )
     return _issued_response(record, plaintext)
 
 
@@ -1309,8 +1372,10 @@ async def reconcile_client_lineage(
 
 @router.post("/api-keys/{key_id}/revoke")
 async def revoke_client_api_key(key_id: str, request: Request) -> dict[str, str]:
+    state = _state(request)
+    actor = _key_write_actor(request, state)
     if not await _run_store(
-        _state(request), revoke_api_key, _key_store(request), key_id
+        state, revoke_api_key, _key_store(request), key_id
     ):
         raise HTTPException(
             status_code=404,
@@ -1321,6 +1386,13 @@ async def revoke_client_api_key(key_id: str, request: Request) -> dict[str, str]
                 }
             },
         )
+    _record_key_write(
+        state,
+        actor=actor,
+        route="POST /admin/api-keys/{id}/revoke",
+        key_id=key_id,
+        result="revoked",
+    )
     return {"id": key_id, "status": "revoked"}
 
 

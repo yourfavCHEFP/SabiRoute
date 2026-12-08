@@ -10,6 +10,7 @@ from typing import Any
 from redis import Redis as SyncRedis
 from redis.asyncio import Redis
 
+from .agent_protocols.acp import AcpClient, validate_peers
 from .cache.media_cache import MediaCache, MediaCachePolicy
 from .cache.response_cache import ResponseCache, ResponseCachePolicy
 from .chat.store import SabiChatStore
@@ -38,6 +39,7 @@ from .routing.health import HealthRegistry
 from .routing.policies import PolicyRegistry
 from .routing.router import Router
 from .routing.scoring import ScoringSettings
+from .security.key_audit import KeyAuditLog
 from .security.keys import ApiKeyStore
 from .security.rate_limit import RedisTokenBucket
 from .security.store import (
@@ -123,6 +125,8 @@ class GatewayState:
     # TBR-07: bounded, content-free audit rows for denied tool calls. Shared
     # by every protocol surface because they all call chat_completions.
     tool_audit: ToolAuditLog = field(default_factory=ToolAuditLog)
+    # TBR-14: one row per key write, carrying the actor and no secret.
+    key_audit: KeyAuditLog = field(default_factory=KeyAuditLog)
     startup_error: str | None = None
     key_store: ApiKeyStore | None = None
     rate_limiter: RedisTokenBucket | None = None
@@ -178,6 +182,10 @@ class GatewayState:
     # TBR-16: media cache. ``None`` means disabled (D-16-A), so the request
     # path never touches media-cache code on an unconfigured gateway.
     media_cache: MediaCache | None = None
+    # TBR-15: ACP client. ``None`` means disabled (D-15-A).
+    acp_client: AcpClient | None = None
+    # TBR-15: A2A settings, kept so the app can decide whether to mount routes.
+    a2a_settings: Any = None
 
 
 class AllowlistStartupError(RuntimeError):
@@ -550,6 +558,17 @@ def build_gateway_state(
         if cache_settings is not None and cache_settings.enabled
         else None
     )
+    agent_settings = getattr(config, "agent_protocols", None)
+    acp_settings = getattr(agent_settings, "acp", None)
+    if acp_settings is not None and acp_settings.enabled:
+        # D-15-F: a public peer is refused here, at startup, not on first use.
+        validate_peers(acp_settings)
+    acp_client = (
+        AcpClient(acp_settings)
+        if acp_settings is not None and acp_settings.enabled
+        else None
+    )
+    a2a_settings = getattr(agent_settings, "a2a", None)
     media_settings = getattr(config, "media_cache", None)
     media_cache = (
         MediaCache(
@@ -589,6 +608,8 @@ def build_gateway_state(
         response_cache=response_cache,
         conversations=conversations,
         media_cache=media_cache,
+        acp_client=acp_client,
+        a2a_settings=a2a_settings,
         router=router,
         health=health,
         webhooks=webhooks,

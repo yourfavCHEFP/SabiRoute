@@ -45,7 +45,12 @@ def _store(*, writes: bool = False) -> Any:
 
 
 def _request(state: Any) -> Any:
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(gateway=state)))
+    # TBR-14: the key-write handlers read the console header to decide the
+    # audit actor, so a stand-in request carries headers like a real one.
+    return SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(gateway=state)),
+        headers={},
+    )
 
 
 def _status_of(call: Any) -> int:
