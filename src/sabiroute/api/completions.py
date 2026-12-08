@@ -18,6 +18,13 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..cache.media_cache import (
+    BYPASS_NO_MEDIA,
+    MEDIA_CACHE_HEADER,
+    MediaCache,
+    iter_inline_media,
+    media_digest,
+)
 from ..cache.response_cache import CACHE_HEADER, cache_key, cacheability
 from ..capabilities import RequestType, classify_request
 from ..config.validation import resolve_optimization_policy
@@ -117,6 +124,36 @@ _FORBIDDEN_PROVIDER_FIELDS = frozenset(
 #: OpenAI tool call carrying ``properties`` could not pass this guard at all
 #: (reproduced on ``/v1/chat/completions`` as a 400).
 _FORBIDDEN_SCAN_MAX_NODES = 4096
+
+
+
+def _store_media(cache: MediaCache, identity: Any, body: Any) -> str:
+    """Store a response's inline media and report what happened.
+
+    ``hit`` means this tenant already held these exact bytes, ``miss`` means
+    they were stored now, and ``bypass`` means the response carried no inline
+    media at all. A hosted URL is never fetched, so it never reaches here.
+    """
+    assets = iter_inline_media(body)
+    if not assets:
+        cache.record_bypass(BYPASS_NO_MEDIA)
+        return "bypass"
+    outcome = "miss"
+    for data in assets:
+        digest = media_digest(data)
+        if cache.get(
+            tenant_id=identity.project_id,
+            project_id=identity.project_id,
+            digest=digest,
+        ) is not None:
+            outcome = "hit"
+            continue
+        cache.put(
+            tenant_id=identity.project_id,
+            project_id=identity.project_id,
+            data=data,
+        )
+    return outcome
 
 
 def _normalize_field_name(value: Any) -> str:
@@ -2717,6 +2754,13 @@ async def chat_completions(
                 success_headers[CACHE_HEADER] = "miss"
             else:
                 success_headers[CACHE_HEADER] = "bypass"
+        # TBR-16: store inline media from a response that already succeeded.
+        # Off unless the config enables it, so an unconfigured gateway never
+        # reaches this branch and the request path is unchanged.
+        if state.media_cache is not None:
+            success_headers[MEDIA_CACHE_HEADER] = _store_media(
+                state.media_cache, identity, body
+            )
         if isinstance(body, dict) and tool_allowlist is not None:
             body, tool_decisions = apply_to_body(body, tool_allowlist)
             state.tool_audit.record(
