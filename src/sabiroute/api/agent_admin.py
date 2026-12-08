@@ -1,4 +1,4 @@
-"""TBR-15 — read-only agent-protocol status.
+"""TBR-15 / TBR-14 — read-only admin status surfaces.
 
 Counts and names only. A peer URL is config, not a reading, and a task's
 payload is the caller's, so neither appears here.
@@ -25,6 +25,18 @@ def agent_protocols_status(request: Request) -> dict[str, Any]:
         "a2a": tasks.status() if tasks is not None else None,
         "acp": acp.status() if acp is not None else None,
     }
+
+
+@router.get("/admin/console", dependencies=[Depends(require_admin_key)])
+def console_status(request: Request) -> dict[str, Any]:
+    """TBR-14: whether the console may render its write controls.
+
+    A read, so the console can decide what to draw without a write attempt.
+    The flag is the only thing here; the console learns nothing else.
+    """
+    gateway = getattr(request.app.state, "gateway", None)
+    console = getattr(getattr(gateway, "config", None), "console", None)
+    return {"writes_enabled": bool(getattr(console, "writes_enabled", False))}
 
 
 __all__ = ["router"]
