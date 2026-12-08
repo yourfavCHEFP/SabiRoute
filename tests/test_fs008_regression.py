@@ -55,6 +55,14 @@ def test_flag_off_all_seat_ops_refuse(tmp_path: Path) -> None:
         "attach": ["attach", "dev"],
         "exec": ["exec", "dev"],
         "exec-team": ["exec-team", "dev"],
+    "export": ["export", "--rig", "crew"],
+    "import": [
+        "import",
+        "--rig-spec",
+        str(tmp_path / "rig.yaml"),
+        "--out",
+        str(tmp_path / "sabicrew.yaml"),
+    ],
         "undo": ["undo", str(tmp_path / "x.json")],
         "prune-journal": ["prune-journal"],
         "unquarantine": [

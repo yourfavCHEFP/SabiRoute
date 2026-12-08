@@ -37,8 +37,21 @@ RESTART_POLICIES = ("none", "on-failure")
 #: Fields allowed at each level. Anything else is refused by name (§9 rule 1).
 FILE_FIELDS = frozenset({"format", "name", "project", "restart_policy", "seats"})
 SEAT_FIELDS = frozenset(
-    {"name", "harness", "model", "budget", "permissions", "cwd", "guidance"}
+    {
+        "name",
+        "harness",
+        "model",
+        "budget",
+        "permissions",
+        "cwd",
+        "guidance",
+        # §12.2 provenance, written by an OpenRig import.
+        "status",
+        "untested",
+    }
 )
+#: The only provenance values a seat entry may carry.
+SEAT_STATUSES = ("manifest", "local")
 BUDGET_FIELDS = frozenset({"usd"})
 
 #: A key-shaped token anywhere in the file is refused (§9 rule 6). The team
@@ -74,6 +87,12 @@ class TeamSeat:
     permissions: str | None = None
     cwd: str = "."
     guidance: str | None = None
+    #: Provenance carried in by an OpenRig import (§12.2). ``local`` means the
+    #: harness has no SabiRoute manifest; ``untested`` keeps the manifest's own
+    #: flag. Both are annotations that surface as gate warnings at ``up`` time,
+    #: never as a hidden pass, and neither changes what the plan does.
+    status: str = "manifest"
+    untested: bool = False
 
 
 @dataclass(frozen=True)
@@ -110,6 +129,9 @@ class SeatPlan:
     guidance: str | None
     rendered_files: tuple[str, ...]
     untested: bool
+    #: §12.2 provenance: ``local`` when the entry came from an OpenRig import
+    #: whose harness has no SabiRoute manifest. Surfaces as a gate warning.
+    status: str = "manifest"
 
 
 @dataclass(frozen=True)
@@ -170,6 +192,38 @@ def _optional_str(
             "invalid_structure", f"{where}.{key} must be a non-empty string", path=path
         )
     return value.strip()
+
+
+def _parse_status(
+    mapping: Mapping[str, Any], *, where: str, path: str | None
+) -> str:
+    """Read the §12.2 provenance annotation. Absent means ``manifest``."""
+
+    value = mapping.get("status")
+    if value is None:
+        return "manifest"
+    if value not in SEAT_STATUSES:
+        raise TeamSpecError(
+            "invalid_structure",
+            f"{where}.status must be one of {list(SEAT_STATUSES)}",
+            path=path,
+        )
+    return str(value)
+
+
+def _parse_untested(
+    mapping: Mapping[str, Any], *, where: str, path: str | None
+) -> bool:
+    """Read the §12.2 ``untested`` flag. Absent means not flagged."""
+
+    value = mapping.get("untested")
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise TeamSpecError(
+            "invalid_structure", f"{where}.untested must be a boolean", path=path
+        )
+    return value
 
 
 def _parse_budget(value: object, *, where: str, path: str | None) -> Decimal | None:
@@ -289,6 +343,8 @@ def parse_team_spec(document: object, *, path: str | None = None) -> TeamSpec:
                 ),
                 cwd=_optional_str(seat_map, "cwd", where=where, path=path) or ".",
                 guidance=_optional_str(seat_map, "guidance", where=where, path=path),
+                status=_parse_status(seat_map, where=where, path=path),
+                untested=_parse_untested(seat_map, where=where, path=path),
             )
         )
 
@@ -370,6 +426,7 @@ def plan_team(
                     sorted(item.path for item in manifest.connect_files)
                 ),
                 untested=not manifest.verified_against.is_tested,
+                status=seat.status,
             )
         )
 

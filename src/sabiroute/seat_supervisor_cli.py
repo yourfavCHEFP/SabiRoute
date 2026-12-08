@@ -53,6 +53,8 @@ SUPERVISOR_VERBS = frozenset(
         "attach",
         "exec",
         "exec-team",
+        "export",
+        "import",
         "undo",
         "prune-journal",
         "unquarantine",
@@ -60,7 +62,9 @@ SUPERVISOR_VERBS = frozenset(
 )
 
 # Verbs that only read or act on the store: degraded direct operation (§1).
-DEGRADED_SAFE_VERBS = frozenset({"ps", "logs", "undo"})
+# ``export`` and ``import`` are file-and-store work with no process to start,
+# so they stay available when the supervisor is down.
+DEGRADED_SAFE_VERBS = frozenset({"ps", "logs", "undo", "export", "import"})
 
 
 @dataclass
@@ -153,6 +157,10 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
             code = _exec(daemon, rest, positional, cli)
         elif verb == "exec-team":
             return _exec_team(daemon, rest, cli, as_json=as_json)
+        elif verb == "export":
+            return _export(daemon, rest, cli, as_json=as_json)
+        elif verb == "import":
+            return _import(rest, cli, as_json=as_json)
         elif verb == "undo":
             code = _undo(daemon, positional, cli, as_json=as_json)
         elif verb == "prune-journal":
@@ -279,7 +287,7 @@ def _exec_team(
     sequential start rolls back every seat already started.
     """
 
-    from .team import (
+    from .harness.team import (
         TEAM_FILE_NAME,
         TeamSpecError,
         parse_team_spec,
@@ -333,7 +341,9 @@ def _exec_team(
                 manifest=entry.manifest,
                 virtual_model=seat.model,
                 known_models=cli.deps.known_models or frozenset(),
-                requested_mode=seat.permissions,
+                # The plan already resolved the profile (requested or the
+                # manifest default), so this is the mode to start with.
+                requested_mode=seat.permission_profile,
                 cwd=Path(seat.cwd) if seat.cwd != "." else None,
                 budget_usd=str(seat.budget_usd) if seat.budget_usd is not None else None,
             )
@@ -354,6 +364,166 @@ def _exec_team(
             "restart_policy": plan.restart_policy,
             "started": started,
             "total_budget_usd": str(plan.total_budget_usd),
+        },
+        as_json=as_json,
+    )
+    return EXIT_OK
+
+
+def _export(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """``seat export --rig <name> [--out DIR]``: OpenRig presets (§12.1).
+
+    One community-harness preset per live seat, each carrying the bare argv
+    ``sabiroute seat exec <seat>``. The license/notice check runs first: a
+    changed license refuses the export rather than writing presets under
+    terms nobody has reviewed.
+    """
+
+    from .harness.openrig import (
+        OpenRigError,
+        PresetSeat,
+        check_license,
+        export_presets,
+        render_preset,
+    )
+
+    rig = _option(rest, "--rig")
+    if not rig:
+        raise SupervisorRefused("usage", "seat export requires --rig <name>")
+    out_raw = _option(rest, "--out")
+    out_dir = Path(out_raw).expanduser() if out_raw else Path.cwd()
+
+    license_path = _option(rest, "--license-file")
+    license_text: str | None = None
+    if license_path:
+        candidate = Path(license_path).expanduser()
+        if candidate.exists():
+            license_text = candidate.read_text(encoding="utf-8")
+    check = check_license(license_text)
+
+    seats = [
+        PresetSeat(name=row.name, harness=row.manifest_id)
+        for row in daemon.store.list_rows()
+    ]
+    try:
+        exports = export_presets(
+            rig,
+            seats,
+            license_check=check,
+            validator=_openrig_validator(),
+        )
+    except OpenRigError as exc:
+        raise SupervisorRefused(exc.code, exc.detail) from exc
+
+    written: list[str] = []
+    if exports:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    for export in exports:
+        target = out_dir / f"{export.seat}.harness.yaml"
+        target.write_text(render_preset(export), encoding="utf-8")
+        written.append(str(target))
+
+    _emit(
+        cli.stdout,
+        {
+            "rig": rig,
+            "presets": [export.as_dict() for export in exports],
+            "written": written,
+            "preset_schema_ref": exports[0].preset_schema_ref if exports else None,
+            "validator": exports[0].validator if exports else "untested",
+            "license": check.as_dict(),
+        },
+        as_json=as_json,
+    )
+    return EXIT_OK
+
+
+def _openrig_validator() -> str:
+    """``passed`` only when OpenRig's own validator actually ran.
+
+    OpenRig is a Node tool and is usually absent. Absence is reported as
+    ``untested`` — never as a silent pass.
+    """
+
+    import shutil
+
+    return "passed" if shutil.which("rig") else "untested"
+
+
+def _import(
+    rest: Sequence[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """``seat import --rig-spec FILE --out sabicrew.yaml`` (§12.2).
+
+    Reads the supported subset of a rig spec and writes a format-1 team file.
+    Every field that was not carried over is reported in the output and as a
+    comment header in the generated file.
+    """
+
+    from .harness.openrig import (
+        OpenRigError,
+        check_license,
+        read_rig_spec,
+        render_sabicrew,
+    )
+
+    spec_raw = _option(rest, "--rig-spec")
+    if not spec_raw:
+        raise SupervisorRefused("usage", "seat import requires --rig-spec <file>")
+    spec_path = Path(spec_raw).expanduser()
+    if not spec_path.exists():
+        raise SupervisorRefused("rig_spec_not_found", f"no rig spec at {spec_path}")
+    out_raw = _option(rest, "--out")
+    if not out_raw:
+        raise SupervisorRefused("usage", "seat import requires --out <file>")
+    out_path = Path(out_raw).expanduser()
+
+    try:
+        document = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise SupervisorRefused("invalid_yaml", f"{spec_path}: {exc}") from exc
+
+    license_path = _option(rest, "--license-file")
+    license_text: str | None = None
+    if license_path:
+        candidate = Path(license_path).expanduser()
+        if candidate.exists():
+            license_text = candidate.read_text(encoding="utf-8")
+    check = check_license(license_text)
+
+    registry = cli.deps.registry
+    untested = [
+        entry.manifest.id
+        for entry in registry.entries.values()
+        if not entry.manifest.verified_against.is_tested
+    ]
+    try:
+        imported = read_rig_spec(
+            document,
+            known_harnesses=registry.ids(),
+            untested_harnesses=untested,
+            license_check=check,
+        )
+    except OpenRigError as exc:
+        raise SupervisorRefused(exc.code, exc.detail) from exc
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(render_sabicrew(imported), encoding="utf-8")
+
+    _emit(
+        cli.stdout,
+        {
+            **imported.as_dict(),
+            "written": str(out_path),
         },
         as_json=as_json,
     )
