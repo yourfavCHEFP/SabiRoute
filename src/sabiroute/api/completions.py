@@ -29,7 +29,12 @@ from ..cache.response_cache import CACHE_HEADER, cache_key, cacheability
 from ..capabilities import RequestType, classify_request
 from ..config.validation import resolve_optimization_policy
 from ..conversations.store import CONVERSATION_HEADER
-from ..cost import COST_SOURCE_UNKNOWN, CostProvenance, resolve_actual_cost
+from ..cost import (
+    COST_SOURCE_LOCAL,
+    COST_SOURCE_UNKNOWN,
+    CostProvenance,
+    resolve_actual_cost,
+)
 from ..freepool.eligibility import (
     FREE_CHAT_MARKER,
     FREE_POOL_NO_CAPABLE_DEPLOYMENT,
@@ -64,6 +69,13 @@ from ..quotas import (
     quota_window_start,
 )
 from ..request_transform import run as run_transform
+from ..routing.local_fallback import RequestRequirements, plan_fallback
+from ..routing.local_fallback_exec import (
+    apply_fallback_to_body,
+    execute_fallback,
+    fallback_headers,
+    strip_unsupported_features,
+)
 from ..routing.policies import RoutingPolicy
 from ..routing.router import NoCapableDeploymentError, NoHealthyDeploymentError
 from ..security.auth import require_client_key
@@ -582,6 +594,36 @@ def _surface_of(request: Request) -> str | None:
         return None
     value = raw.strip().lower()
     return value if value in _KNOWN_SURFACES else None
+def _has_image_content(messages: Any) -> bool:
+    """True when any message carries an image content part (FS-010 §3.1)."""
+    if not isinstance(messages, list):
+        return False
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "image_url":
+                return True
+    return False
+
+
+def _estimate_prompt_tokens(messages: Any) -> int:
+    """Conservative prompt-token estimate for the FS-010 context gate.
+
+    Reuses the byte-based estimator the budget layer already trusts. A
+    multimodal request cannot be estimated by it, and returns 0: the vision
+    capability gate is what decides those, and guessing a size here would
+    refuse a request the gate had already approved.
+    """
+    if not isinstance(messages, list):
+        return 0
+    try:
+        return estimate_input_tokens(messages)
+    except UnsupportedBudgetRequest:
+        return 0
 
 
 def _error_category(exc: LiteLLMClientError) -> str:
@@ -3060,6 +3102,87 @@ async def chat_completions(
             release_budget=not attempted,
         )
         return durable
+
+    # FS-010 phase 41: local-model fallback, consulted only on total
+    # exhaustion (spec §1). Never speculative, never parallel with a cloud
+    # attempt, and never a retry of one failed provider while others remain.
+    # The gate decides; this block only performs the call and builds the
+    # three visibility surfaces spec §4 requires.
+    # Only a request that actually exhausted its route may fall back. A
+    # deadline that expired before the first attempt is not exhaustion, and
+    # ``provider_messages`` is not bound in that case.
+    fallback_plan = (
+        plan_fallback(
+            state.config.local_fallback,
+            state.registry,
+            RequestRequirements(
+            # ``tools`` and ``response_format`` ride through the model's
+            # ``extra="allow"`` passthrough, so they are read defensively.
+            tools=bool(getattr(payload, "tools", None)),
+            vision=_has_image_content(provider_messages),
+            streaming=stream_requested,
+            json_mode=getattr(payload, "response_format", None) is not None,
+            estimated_prompt_tokens=_estimate_prompt_tokens(provider_messages),
+            ),
+        )
+        if attempted
+        else None
+    )
+    if fallback_plan is not None and fallback_plan.attempted and stream_requested:
+        # Streaming fallback is not wired yet. Refusing is the safe direction:
+        # the caller gets the original cloud error rather than a half-streamed
+        # local answer. Recorded so the gap is visible, not silent.
+        logger.warning(
+            "local_fallback_streaming_unsupported provider=%s",
+            fallback_plan.provider,
+        )
+    elif fallback_plan is not None and fallback_plan.attempted:
+        fallback_messages = provider_messages
+        fallback_extras = dict(extras)
+        if fallback_plan.degraded:
+            fallback_messages, fallback_extras = strip_unsupported_features(
+                provider_messages, extras, fallback_plan.stripped
+            )
+        try:
+            fallback_body = await execute_fallback(
+                state.client,
+                fallback_plan,
+                fallback_messages,
+                temperature=temperature,
+                max_tokens=attempt_max_tokens,
+                extras=fallback_extras,
+            )
+        except LiteLLMClientError as exc:
+            # Spec §6: the original cloud error wins. The local error is
+            # diagnostic detail, recorded but never the headline.
+            state.errors.record(
+                "local_fallback_failed",
+                fallback_plan.provider or "local",
+                redact_secrets(exc),
+            )
+        else:
+            fallback_body = apply_fallback_to_body(fallback_body, fallback_plan)
+            served_headers = fallback_headers(fallback_plan)
+            served_headers["X-SabiRoute-Deployment"] = fallback_plan.provider or ""
+            served_headers["X-SabiRoute-Policy"] = policy.name
+            # Spec §7: a local call is a real zero with its own source, never
+            # a free cloud call.
+            local_provenance = CostProvenance(
+                cost_usd=Decimal("0"),
+                cost_source=COST_SOURCE_LOCAL,
+            )
+            return await finish(
+                JSONResponse(
+                    status_code=200,
+                    content=fallback_body,
+                    headers=served_headers,
+                ),
+                deployment=fallback_plan.provider,
+                tokens=(None, None, None),
+                actual_cost=local_provenance.cost_usd,
+                cost_fields=_cost_fields(state, local_provenance),
+                release_budget=not attempted,
+            )
 
     if last_error_category == "deadline_exceeded":
         return await finish(
