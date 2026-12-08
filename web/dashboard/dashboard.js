@@ -13,6 +13,13 @@
   // starts being a failed poll. Letting a request outlive its period is what
   // lets the interval stack overlapping cycles.
   var FETCH_TIMEOUT_MS = POLL_MS;
+ // A gateway that is down must not be hammered every 15 s by a console nobody
+ // is fixing. The delay doubles per consecutive failed cycle up to this bound
+ // and resets on the first cycle that answers. The topbar badge says how many
+ // cycles have failed, so "poll failing" is a state with a length, not a
+ // moment the reader has to guess at.
+ var POLL_BACKOFF_MAX_MS = POLL_MS * 16;
+ var pollFailures = 0;
   var DASH = "—";
 
   // D-07: a three-state draw-time filter, never a topology-mode selector.
@@ -72,7 +79,11 @@
     costs: "/admin/costs",
     cooldowns: "/admin/routing/health",
     translate: "/admin/translate/scenarios",
-    transform: "/admin/transform/policy"
+    transform: "/admin/transform/policy",
+    // TBR-17. Two read-only joins: radar is every deployment's live state,
+    // the catalog is the same rows indexed by capability.
+    radar: "/admin/radar",
+    tools: "/admin/tool-catalog"
   };
 
   // Sources whose last good payload is kept so a failed cycle can still show
@@ -80,6 +91,7 @@
   var RETAINED = {
     webhooks: true, keys: 1, endpoints: true,
     health: 1, latency: 1, errors: 1, usage: 1, recent: 1,
+    radar: 1, tools: 1,
     // Tier A readings are worth keeping too: a failed poll must mark the last
     // chain health, the last spend, or the last trace stale rather than blank.
     chains: 1, traces: 1, pricing: 1, costs: 1,
@@ -103,7 +115,9 @@
     { id: "webhooks",  group: "Tier A", title: "Webhooks",  sub: "Event delivery",     icon: "bell" },
     { id: "keys",      group: "Tier A", title: "Keys",      sub: "Model allowlists",   icon: "key" },
     { id: "endpoints", group: "Tier A", title: "Endpoints", sub: "Per-protocol aliases", icon: "route" },
-    { id: "compare",   group: "Tier A", title: "Compare",   sub: "Parallel branches",   icon: "alert" }
+    { id: "compare",   group: "Tier A", title: "Compare",   sub: "Parallel branches",   icon: "alert" },
+    { id: "radar", group: "Tier A", title: "Radar", sub: "Every route, one read", icon: "hub" },
+    { id: "tools", group: "Tier A", title: "Tool catalog", sub: "What each route can do", icon: "search" }
   ];
 
   var COLUMNS = [
@@ -770,6 +784,8 @@
     else if (state.view === "keys") { renderKeys(); }
     else if (state.view === "endpoints") { renderEndpoints(); }
     else if (state.view === "compare") { renderCompare(); }
+    else if (state.view === "radar") { renderRadar(); }
+    else if (state.view === "tools") { renderTools(); }
     else { renderTokens(); }
 
     stageEl.appendChild(buildFoot());
@@ -835,6 +851,22 @@
     return badge;
   }
 
+ /* C14. A failing poll is a state with a length. The badge counts consecutive
+ failed cycles and names the wait before the next attempt, so the operator can
+ tell a blip from a gateway that has been down for ten minutes. */
+ function buildPollFailureBadge() {
+ if (pollFailures < 1) { return null; }
+ var badge = el("span", "alert-badge is-attention",
+ "Poll failed " + pollFailures + (pollFailures === 1 ? " time" : " times"));
+ badge.setAttribute("title",
+ "Next attempt in about " + Math.round(nextPollDelay() / 1000) + "s");
+ return badge;
+ }
+
+ function nextPollDelay() {
+ return Math.min(POLL_MS * Math.pow(2, Math.min(pollFailures, 4)), POLL_BACKOFF_MAX_MS);
+ }
+
   function buildTopbar() {
     var bar = el("div", "topbar");
     var left = el("div");
@@ -848,6 +880,8 @@
     var right = el("div", "topbar-right");
     var alert = buildAlertBadge();
     if (alert) { right.appendChild(alert); }
+ var stalled = buildPollFailureBadge();
+ if (stalled) { right.appendChild(stalled); }
     var live = el("div", "live" + (state.error ? " is-stale" : ""));
     live.appendChild(el("span", "dot"));
     live.appendChild(el("span", null, state.error ? "Poll failing" : "Live · 15s poll"));
@@ -2040,6 +2074,77 @@
     if (strip) { renderIntoStrip(strip, mergedRoutes()); }
   }
 
+ /* A3 "Why this route". GET /admin/decisions is the one place the gateway
+ says why this deployment and not the others, and it was the only admin
+ surface the console never read. Fetched on selection only -- never on a view
+ load, never on a poll -- so the read-only console still drives no traffic of
+ its own between selections. */
+ var decisionsFor = {};
+ var decisionsBusy = {};
+
+ function loadDecisionsFor(route) {
+ if (!route || decisionsBusy[route]) { return; }
+ decisionsBusy[route] = true;
+ getJSON("/admin/decisions?deployment=" + encodeURIComponent(route) + "&limit=5").then(
+ function (out) { decisionsFor[route] = out.value || { items: [] }; },
+ function (e) {
+ decisionsFor[route] = { error: e && e.code === "AUTH" ? "rejected" : "unavailable" };
+ }
+ ).then(function () {
+ decisionsBusy[route] = false;
+ renderTopoStrip();
+ });
+ }
+
+ function buildDecisionDrawer(route) {
+ var box = el("div", "ts-why");
+ box.appendChild(el("div", "ts-why-head", "Why this route"));
+ var payload = decisionsFor[route];
+ if (!payload) {
+ box.appendChild(el("p", "ts-why-empty",
+ "Loading this route's most recent decisions."));
+ return box;
+ }
+ if (payload.error === "rejected") {
+ box.appendChild(el("p", "ts-why-empty",
+ "The admin key was rejected, so decisions cannot be read."));
+ return box;
+ }
+ if (payload.error) {
+ box.appendChild(el("p", "ts-why-empty",
+ "Decision records are unavailable. This route's history is unknown, not empty."));
+ return box;
+ }
+ var items = (payload && Array.isArray(payload.items)) ? payload.items : [];
+ if (!items.length) {
+ box.appendChild(el("p", "ts-why-empty",
+ "No decision recorded for this route yet. A decision is written when a request settles."));
+ return box;
+ }
+ var list = el("ul", "ts-why-list");
+ for (var i = 0; i < items.length; i++) {
+ var d = items[i] || {};
+ var li = el("li", "ts-why-item");
+ li.appendChild(el("span", "ts-why-when",
+ d.created_at ? String(d.created_at) : DASH));
+ li.appendChild(el("span", "ts-why-sel",
+ (d.selected_deployment ? String(d.selected_deployment) : DASH) + " chosen" +
+ (d.selection_reason ? " (" + String(d.selection_reason) + ")" : " (reason unknown)")));
+ li.appendChild(el("span", "ts-why-id",
+ d.logical_request_id ? String(d.logical_request_id) : DASH));
+ list.appendChild(li);
+ }
+ box.appendChild(list);
+ var total = num(payload.total);
+ if (total !== null && total > items.length) {
+ box.appendChild(el("p", "ts-why-empty",
+ String(total) + " decisions recorded for this route; showing the newest " +
+ items.length + "."));
+ }
+ return box;
+ }
+
+
   function renderIntoStrip(strip, routes) {
     clear(strip);
     var name = state.sel || state.hover;
@@ -2094,10 +2199,15 @@
     actions.appendChild(sel);
     row.appendChild(actions);
     strip.appendChild(row);
+    // The drawer is part of the strip, so it survives the SVG rebuild that
+    // selection triggers and keeps its own error states distinct from empty.
+    strip.appendChild(buildDecisionDrawer(name));
   }
 
   function selectTopo(name) {
     state.sel = name || "";
+ 
+ loadDecisionsFor(state.sel);
     state.hover = "";
     renderStage();
   }
@@ -2647,6 +2757,137 @@
     panel.appendChild(t);
     return panel;
   }
+
+  /* ---------- TBR-17 Radar and tool catalog ----------
+     The same rows read two ways: radar is the table, the catalog is the same
+     rows indexed by capability. Both render what the server sent and nothing
+     else -- an unobserved route shows "unobserved", an unpriced one shows an
+     em dash, never a zero. */
+  function renderRadar() { stageEl.appendChild(buildRadarPanel()); }
+  function renderTools() { stageEl.appendChild(buildToolCatalogPanel()); }
+
+  function radarRows(name) {
+    var payload = readDisplay(name);
+    if (!payload || !Array.isArray(payload.items)) { return null; }
+    return payload.items;
+  }
+
+  function radarTable(panel, rows, columns) {
+    var t = el("table", "table");
+    var thead = el("thead"), htr = el("tr");
+    for (var c = 0; c < columns.length; c++) {
+      htr.appendChild(el("th", c > 0 ? "num" : null, columns[c].label));
+    }
+    thead.appendChild(htr);
+    t.appendChild(thead);
+    var tbody = el("tbody");
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i], tr = el("tr");
+      for (var j = 0; j < columns.length; j++) {
+        tr.appendChild(el("td", j > 0 ? "num" : null, columns[j].value(r)));
+      }
+      tbody.appendChild(tr);
+    }
+    t.appendChild(tbody);
+    panel.appendChild(t);
+  }
+
+  function capabilityCell(r) {
+    var caps = r.capabilities || {}, names = [];
+    for (var k in caps) {
+      if (Object.prototype.hasOwnProperty.call(caps, k) && caps[k] === true) { names.push(k); }
+    }
+    return names.length ? names.sort().join(", ") : DASH;
+  }
+
+  // Named apart from the spend view's priceCell: two function declarations
+  // with one name hoist, and the later one silently wins for every caller.
+  function pricePairCell(r) {
+    if (!r.priced) { return DASH; }
+    return fmt(r.input_per_million_tokens) + " / " + fmt(r.output_per_million_tokens);
+  }
+
+  function buildRadarPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Radar",
+      "Every deployment's live state in one read: health, price, capabilities. " +
+      "Unobserved is not healthy; an unknown price is an em dash, never zero.",
+      "radar"
+    );
+    var rows = radarRows("radar");
+    if (!rows) {
+      tierEmpty(panel, "Radar unavailable",
+        "The radar read did not answer. This is unknown, not empty.");
+      return panel;
+    }
+    if (!rows.length) {
+      tierEmpty(panel, "No deployments configured",
+        "The gateway has no deployments, so there is nothing to observe.");
+      return panel;
+    }
+    radarTable(panel, rows, [
+      { label: "Route", value: function (r) { return pick(r, ["deployment"]) || DASH; } },
+      { label: "Provider", value: function (r) { return pick(r, ["provider"]) || DASH; } },
+      { label: "Status", value: function (r) { return (pick(r, ["status"]) || "unobserved").replace("_", " "); } },
+      { label: "Successes", value: function (r) { return fmt(pick(r, ["total_successes"])); } },
+      { label: "Failures", value: function (r) { return fmt(pick(r, ["total_failures"])); } },
+      { label: "Last failure", value: function (r) { return pick(r, ["last_failure_class"]) || DASH; } },
+      { label: "Cooldown left", value: function (r) { return fmt(pick(r, ["cooldown_remaining_seconds"])); } },
+      { label: "In / out per 1M", value: pricePairCell },
+      { label: "Capabilities", value: capabilityCell }
+    ]);
+    return panel;
+  }
+
+  function buildToolCatalogPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Tool catalog",
+      "Which deployments declare a capability true, and what each costs. " +
+      "A capability left unknown is listed as unknown, never as available.",
+      "tools"
+    );
+    var payload = readDisplay("tools");
+    var rows = radarRows("tools");
+    if (!rows || !payload) {
+      tierEmpty(panel, "Catalog unavailable",
+        "The catalog read did not answer. This is unknown, not empty.");
+      return panel;
+    }
+    var available = payload.available || {}, unknown = payload.unknown || {};
+    var names = {};
+    for (var a in available) { if (Object.prototype.hasOwnProperty.call(available, a)) { names[a] = true; } }
+    for (var u in unknown) { if (Object.prototype.hasOwnProperty.call(unknown, u)) { names[u] = true; } }
+    var keys = [];
+    for (var k in names) { if (Object.prototype.hasOwnProperty.call(names, k)) { keys.push(k); } }
+    keys.sort();
+    if (!keys.length) {
+      tierEmpty(panel, "No capabilities declared",
+        "No deployment has declared a capability, so the catalog has nothing to index.");
+      return panel;
+    }
+    var t = el("table", "table");
+    var thead = el("thead"), htr = el("tr");
+    htr.appendChild(el("th", null, "Capability"));
+    htr.appendChild(el("th", "num", "Available"));
+    htr.appendChild(el("th", "num", "Unknown"));
+    thead.appendChild(htr);
+    t.appendChild(thead);
+    var tbody = el("tbody");
+    for (var i = 0; i < keys.length; i++) {
+      var name = keys[i], tr = el("tr");
+      var yes = available[name] || [], maybe = unknown[name] || [];
+      tr.appendChild(el("td", null, name));
+      tr.appendChild(el("td", "num", yes.length ? yes.join(", ") : DASH));
+      tr.appendChild(el("td", "num", maybe.length ? maybe.join(", ") : DASH));
+      tbody.appendChild(tr);
+    }
+    t.appendChild(tbody);
+    panel.appendChild(t);
+    return panel;
+  }
+
 
   /* ---------- A4 Cooldowns ---------- */
   function renderCooldowns() { stageEl.appendChild(buildCooldownsPanel()); }
@@ -3738,6 +3979,42 @@
     return block;
   }
 
+ /* A8. Export is client-side only: the daily payload is already fetched, so
+ this adds no endpoint and no poll. Estimated and provider-reported tokens
+ stay in separate columns. A summed column would be the README's cardinal
+ sin, and a blank cell is honest where a zero would not be. */
+ function csvCell(v) {
+ var s = String(v);
+ return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+ }
+
+ function exportUsageCSV(payload) {
+ var rows = (payload && Array.isArray(payload.days)) ? payload.days : [];
+ var cols = ["day", "requests", "succeeded", "failed", "unfinished",
+ "total_tokens", "estimated_tokens", "reported_tokens",
+ "requests_with_token_usage"];
+ var out = [cols.join(",")];
+ for (var i = 0; i < rows.length; i++) {
+ var r = rows[i] || {}, line = [];
+ for (var j = 0; j < cols.length; j++) {
+ var v = r[cols[j]];
+ line.push(v === null || v === undefined ? "" : csvCell(v));
+ }
+ out.push(line.join(","));
+ }
+ var blob = new Blob([out.join("\n") + "\n"], { type: "text/csv;charset=utf-8" });
+ var url = URL.createObjectURL(blob);
+ var a = document.createElement("a");
+ a.href = url;
+ a.download = "sabiroute-usage-" + localDayString(new Date()) + ".csv";
+ document.body.appendChild(a);
+ a.click();
+ document.body.removeChild(a);
+ window.setTimeout(function () { URL.revokeObjectURL(url); }, 0);
+ toast(rows.length + " day rows exported");
+ }
+
+
   function buildUsagePanel() {
     var panel = el("section", "panel");
 
@@ -3769,6 +4046,14 @@
         "Last " + USAGE_WINDOW_DAYS + " days · left edge unknown"));
       return panel;
     }
+
+    // A8. Export is offered only where there is something to export: the
+    // button lives past the empty and unreachable returns above, so it never
+    // writes a header-only file for a day range with no ledger rows.
+    var csvBtn = el("button", "btn ghost", "Export CSV");
+    csvBtn.type = "button";
+    csvBtn.addEventListener("click", function () { exportUsageCSV(payload); });
+    head.appendChild(csvBtn);
 
     var byDay = usageBuckets(payload);
     var firstDay = firstLedgerDay(payload);
@@ -4233,6 +4518,11 @@
       state.polledOnce = true;
       state.error = firstErr;
       state.dailyError = dailyErr;
+ // Backoff counts cycles, not endpoints: one cycle that could not answer is
+ // one strike. A 422 on the daily window is a client-side window error and
+ // stays out of the count, so a bad date range never slows the console.
+ var cycleFailed = !!firstErr || !!(dailyErr && dailyErr.status !== 422);
+ pollFailures = cycleFailed ? pollFailures + 1 : 0;
       // Freshness is per endpoint: the snapshots and failure flags were set
       // above, from the headers each endpoint declared. A failed poll leaves
       // the previous snapshot in place, which is what "stale" is for -- the
@@ -4317,10 +4607,20 @@
     // A background tab keeps its last reading rather than driving the gateway
     // from a window nobody is watching, and the operator never comes back to a
     // figure that stopped moving while they were away.
-    window.setInterval(function () {
-      if (document.visibilityState !== "visible") { return; }
-      load();
-    }, POLL_MS);
+    //
+    // C14: one self-scheduling timer rather than a fixed interval, so
+    // consecutive failures back the console off (15s, 30s, 60s, 120s, then
+    // the 240s bound) and one good cycle restores the base rate. The next
+    // timer is armed before load() runs, so a throw inside a cycle can never
+    // stop polling for the life of the page.
+    function schedulePoll() {
+      window.setTimeout(function () {
+        schedulePoll();
+        if (document.visibilityState !== "visible") { return; }
+        load();
+      }, nextPollDelay());
+    }
+    schedulePoll();
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "visible") { load(); }
     });

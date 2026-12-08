@@ -79,6 +79,7 @@ def _iso(value: datetime | None) -> str | None:
     return normalized.isoformat() if normalized is not None else None
 
 
+
 def _row_to_dict(row: Any) -> dict[str, Any]:
     return {
         "fact_id": row.fact_id,

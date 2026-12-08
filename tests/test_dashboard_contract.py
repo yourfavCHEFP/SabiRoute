@@ -1,0 +1,162 @@
+"""Phase 15 dashboard — the endpoint contract, asserted instead of assumed.
+
+Every ``/admin`` path the console reads is listed here because the console
+itself lists it: the set is parsed out of ``dashboard.js`` rather than typed
+twice, so a view wired to a path the server does not serve, or a server path
+that quietly disappears, fails this file instead of rendering an empty panel.
+
+Covered per path: it exists in the route table, it refuses a request with no
+admin credential, it answers the admin credential (or its documented
+refusal), and its empty payload is a payload rather than an error body.
+Also asserts the read-only rule (D-08) mechanically: the console source
+contains no mutating request.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from conftest import InMemoryApiKeyStore, StubLiteLLMClient, make_config
+from fastapi.testclient import TestClient
+
+from sabiroute.gateway import build_gateway_state
+from sabiroute.main import create_app
+
+DASHBOARD_JS = (
+    Path(__file__).resolve().parents[1] / "web" / "dashboard" / "dashboard.js"
+).read_text(encoding="utf-8")
+
+ADMIN_KEY = "phase15-contract-admin-secret-not-a-real-credential"
+
+#: The polled reads: the console's own ENDPOINTS table, query string removed.
+#: Parsed from the source rather than retyped, so a view wired to a path the
+#: server does not serve fails here instead of rendering an empty panel.
+_ENDPOINTS_BLOCK = re.search(r"var ENDPOINTS = \{(.*?)\n\s*\};", DASHBOARD_JS, re.S)
+assert _ENDPOINTS_BLOCK is not None
+POLLED = sorted(
+    {match.split("?")[0]
+     for match in re.findall(r':\s*"(/admin/[^"]*)"', _ENDPOINTS_BLOCK.group(1))}
+)
+
+#: Reads fired on demand rather than on every poll (the "why this route"
+#: drawer asks only when a route is selected).
+ON_DEMAND = sorted(set(re.findall(r'getJSON\("(/admin/[^"?]*)', DASHBOARD_JS)))
+
+CONSUMED = sorted(set(POLLED) | set(ON_DEMAND))
+
+#: Query strings the console actually sends, so the contract is exercised
+#: with the same parameters rather than a bare path.
+REQUEST_PATH = {
+    "/admin/requests": "/admin/requests?limit=50",
+    "/admin/usage/daily": (
+        "/admin/usage/daily?from=2026-11-20&to=2026-12-07&tz=UTC"
+    ),
+    "/admin/requests/recent": "/admin/requests/recent?limit=10",
+    "/admin/decisions": "/admin/decisions?limit=5",
+}
+
+#: Servers that legitimately refuse without a configured backing store. Each
+#: entry must name why; an unexplained refusal is a failure, not a pass.
+DOCUMENTED_REFUSAL = {
+    "/admin/decisions": "needs the route-decision store",
+}
+
+MUTATING = (
+    'method: "POST"',
+    'method: "PUT"',
+    'method: "PATCH"',
+    'method: "DELETE"',
+)
+
+
+def build_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
+    monkeypatch.setenv("SABIROUTE_ADMIN_KEY", ADMIN_KEY)
+    state = build_gateway_state(
+        config=make_config(),
+        client=StubLiteLLMClient(),
+        key_store=InMemoryApiKeyStore(),
+    )
+    return TestClient(create_app(state=state))
+
+
+def path_of(name: str) -> str:
+    return REQUEST_PATH.get(name, name)
+
+
+def test_console_reads_at_least_the_documented_paths() -> None:
+    # A guard against the extraction silently matching nothing: an empty set
+    # would make every assertion below vacuous.
+    assert len(CONSUMED) >= 15, CONSUMED
+    assert "/admin/health" in CONSUMED
+    # The "why this route" drawer is the reason /admin/decisions is listed.
+    assert "/admin/decisions" in ON_DEMAND
+    assert len(POLLED) >= 14, POLLED
+
+
+def test_every_consumed_path_is_a_real_route(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    client = build_client(monkeypatch, tmp_path)
+    # The route table as the app publishes it, so a mounted router's paths
+    # count rather than only the paths declared directly on the app.
+    served = set(client.app.openapi()["paths"])  # type: ignore[attr-defined]
+    missing = [path for path in CONSUMED if path not in served]
+    assert missing == [], f"console reads paths the server does not serve: {missing}"
+
+
+def test_every_consumed_path_refuses_without_an_admin_credential(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    client = build_client(monkeypatch, tmp_path)
+    for path in CONSUMED:
+        response = client.get(path_of(path))
+        assert response.status_code in (401, 403), (path, response.status_code)
+
+
+def test_a_client_key_is_not_an_admin_credential(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    client = build_client(monkeypatch, tmp_path)
+    for path in ("/admin/health", "/admin/decisions"):
+        response = client.get(
+            path_of(path), headers={"Authorization": "Bearer sr_live_not_admin"}
+        )
+        assert response.status_code in (401, 403), (path, response.status_code)
+
+
+def test_every_consumed_path_answers_the_admin_credential(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    client = build_client(monkeypatch, tmp_path)
+    headers = {"Authorization": f"Bearer {ADMIN_KEY}"}
+    unexpected: list[tuple[str, int]] = []
+    for path in CONSUMED:
+        response = client.get(path_of(path), headers=headers)
+        if response.status_code == 200:
+            # A 200 must be a payload, never a smuggled error body.
+            body = response.json()
+            assert body is not None, path
+            if isinstance(body, dict) and set(body) == {"error"}:
+                unexpected.append((path, response.status_code))
+            continue
+        if path not in DOCUMENTED_REFUSAL:
+            unexpected.append((path, response.status_code))
+    assert unexpected == [], f"undeclared refusals: {unexpected}"
+
+
+def test_undeclared_refusals_are_named_and_explained() -> None:
+    # Every documented refusal must say why it is refused; an unexplained
+    # exception is how a broken endpoint stays broken.
+    for path, why in DOCUMENTED_REFUSAL.items():
+        assert path in CONSUMED, path
+        assert why.strip()
+
+
+def test_console_sends_no_mutating_request() -> None:
+    # D-08: the slice is read-only. Asserted on the source the browser runs,
+    # not on a claim in a comment.
+    for marker in MUTATING:
+        assert marker not in DASHBOARD_JS, marker
+    assert 'method: "GET"' in DASHBOARD_JS

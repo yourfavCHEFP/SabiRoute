@@ -929,6 +929,9 @@ async function main() {
       { view: "keys", titles: ["API keys"] },
       { view: "endpoints", titles: ["Endpoints"] },
       { view: "compare", titles: ["Parallel compare"] },
+      // TBR-17: two read-only joins over state the gateway already holds.
+      { view: "radar", titles: ["Radar"] },
+      { view: "tools", titles: ["Tool catalog"] },
     ];
     const tierA = [];
     for (const spec of TIER_A_VIEWS) {

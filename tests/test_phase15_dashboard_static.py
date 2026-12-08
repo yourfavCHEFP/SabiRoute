@@ -659,10 +659,12 @@ def test_stale_keeps_the_reading_it_marks_stale():
     retained = set(re.findall(r"([a-z]+):\s*1", retained_match.group(1)))
     # Tier A adds seven readings, each of which carries its own as-of head, so
     # each may be carried across a failed poll and marked stale.
+    # TBR-17 adds radar and the tool catalog: both carry their own as-of head
+    # through tierHead, so both may be carried across a failed poll.
     assert retained == {
         "health", "latency", "errors", "usage", "recent",
         "chains", "traces", "pricing", "costs", "cooldowns", "translate",
-        "transform", "keys",
+        "transform", "keys", "radar", "tools",
     }, f"retention moved: {sorted(retained)!r}"
     for refused in ("metrics", "daily", "caps"):
         assert refused not in retained, (

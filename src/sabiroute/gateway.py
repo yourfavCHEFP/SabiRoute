@@ -10,10 +10,13 @@ from typing import Any
 from redis import Redis as SyncRedis
 from redis.asyncio import Redis
 
+from .cache.media_cache import MediaCache, MediaCachePolicy
+from .cache.response_cache import ResponseCache, ResponseCachePolicy
 from .chat.store import SabiChatStore
 from .config.loader import load_config
 from .config.models import SabiRouteConfig
 from .config.validation import OptimizationSettings, load_optimization_settings
+from .conversations.store import ConversationPolicy, ConversationStore
 from .evidence import build_evidence_from_config
 from .freepool.eligibility import FreePoolPolicy
 from .monitoring.errors import ErrorTracker
@@ -167,6 +170,14 @@ class GatewayState:
     #: FS-005: alias -> policy name from the merged policy file. Empty when no
     #: policy file is adopted, so resolution falls back to the alias itself.
     policy_names: dict[str, str] = field(default_factory=dict)
+    # TBR-12: response cache. ``None`` means disabled (D-12-A), so the request
+    # path never touches cache code on an unconfigured gateway.
+    response_cache: ResponseCache | None = None
+    # TBR-13: conversation store. ``None`` means disabled (D-13-B).
+    conversations: ConversationStore | None = None
+    # TBR-16: media cache. ``None`` means disabled (D-16-A), so the request
+    # path never touches media-cache code on an unconfigured gateway.
+    media_cache: MediaCache | None = None
 
 
 class AllowlistStartupError(RuntimeError):
@@ -525,6 +536,48 @@ def build_gateway_state(
         exporter_from_env(config_enabled=config.otel.enabled)
     )
 
+    # TBR-12 / TBR-13: built only when the config enables them, so an
+    # unconfigured gateway holds ``None`` and the request path is unchanged.
+    cache_settings = getattr(config, "response_cache", None)
+    response_cache = (
+        ResponseCache(
+            ResponseCachePolicy(
+                enabled=cache_settings.enabled,
+                max_entries=cache_settings.max_entries,
+                ttl_seconds=cache_settings.ttl_seconds,
+            )
+        )
+        if cache_settings is not None and cache_settings.enabled
+        else None
+    )
+    media_settings = getattr(config, "media_cache", None)
+    media_cache = (
+        MediaCache(
+            MediaCachePolicy(
+                enabled=media_settings.enabled,
+                max_entries=media_settings.max_entries,
+                max_bytes_total=media_settings.max_bytes_total,
+                max_bytes_per_entry=media_settings.max_bytes_per_entry,
+                ttl_seconds=media_settings.ttl_seconds,
+            )
+        )
+        if media_settings is not None and media_settings.enabled
+        else None
+    )
+    conversation_settings = getattr(config, "conversations", None)
+    conversations = (
+        ConversationStore(
+            ConversationPolicy(
+                enabled=conversation_settings.enabled,
+                max_turns_per_conversation=conversation_settings.max_turns_per_conversation,
+                max_bytes_per_turn=conversation_settings.max_bytes_per_turn,
+                retention_days=conversation_settings.retention_days,
+            )
+        )
+        if conversation_settings is not None and conversation_settings.enabled
+        else None
+    )
+
     return GatewayState(
         config=config,
         registry=registry,
@@ -533,6 +586,9 @@ def build_gateway_state(
         policy_names=policy_names,
         combos=combos,
         otel=otel,
+        response_cache=response_cache,
+        conversations=conversations,
+        media_cache=media_cache,
         router=router,
         health=health,
         webhooks=webhooks,

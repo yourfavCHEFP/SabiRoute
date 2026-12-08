@@ -129,6 +129,28 @@ def _web_dir() -> Path | None:
     return None
 
 
+def _harness_plane_enabled(state: GatewayState | None = None) -> bool:
+    """Whether the harness plane is switched on.
+
+    FS-007 H0's guard is that "the flag is off" means "the surface is absent",
+    so seat-facing routers are included only when this is true. Injected state
+    wins, because that is the config the app will actually serve with; without
+    it the config file is loaded. A config that cannot be read leaves the plane
+    off: the request path must not fail because an optional surface could not
+    decide whether to exist.
+    """
+
+    config = getattr(state, "config", None)
+    if config is not None:
+        return bool(config.harness_plane.enabled)
+    try:
+        from sabiroute.config.loader import load_config
+
+        return bool(load_config().harness_plane.enabled)
+    except Exception:  # noqa: BLE001 - absence is the safe answer here
+        return False
+
+
 def create_app(state: GatewayState | None = None) -> FastAPI:
     """Create the SabiRoute app.
 
@@ -335,7 +357,9 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     app.include_router(cost_admin_router)
     # TBR-10: three read-only memory admin routes (status/counts/search), carrying
     # the same require_admin_key dependency as every other /admin surface.
+    from sabiroute.api.cache_admin import router as cache_admin_router
     from sabiroute.api.config_admin import router as config_admin_router
+    from sabiroute.api.conversations_admin import router as conversations_admin_router
     from sabiroute.api.memory_admin import router as memory_admin_router
 
     # FS-006 phase 34: durable memory lifecycle surfaces (admin CRUD/export/
@@ -347,11 +371,23 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     from sabiroute.api.memory_lifecycle_admin import (
         router as memory_lifecycle_router,
     )
+    from sabiroute.api.radar_admin import router as radar_admin_router
 
     app.include_router(config_admin_router)
     app.include_router(memory_admin_router)
     app.include_router(memory_lifecycle_router)
     app.include_router(memory_proposal_router)
+    # FS-008 S2 (11): seat-scoped proposals. Seats propose; only admins accept.
+    # Gated on the harness-plane flag: while it is off the seat surface must be
+    # absent, not merely hidden (see test_harness_plane_adds_no_routes_or_commands).
+    from sabiroute.api.seat_memory import router as seat_memory_router
+
+    if _harness_plane_enabled(state):
+        app.include_router(seat_memory_router)
+    # TBR-12 / TBR-13: read-only cache status and conversation metadata/delete.
+    app.include_router(cache_admin_router)
+    app.include_router(conversations_admin_router)
+    app.include_router(radar_admin_router)
     app.include_router(chat_router)
     from sabiroute.protocols.messages import (
         messages_protocol_enabled,

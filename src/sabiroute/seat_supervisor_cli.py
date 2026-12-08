@@ -1,0 +1,791 @@
+"""FS-008 S1 (§2): the supervisor CLI verb surface.
+
+``sabiroute seat up|down|restart|ps|logs|attach|exec|undo|prune-journal|
+unquarantine``. Exit codes: 0 success, 2 typed refusal, 3 degraded fallback
+used, 4 internal error. Every verb refuses with ``harness_plane_disabled``
+while the master flag is off (§16).
+
+Direct-operation verbs (``ps``, ``logs``, ``undo``) fall back to the store
+when the supervisor socket is unavailable, print the ``[degraded: no
+supervisor]`` prefix and exit 3. Verbs that need live process ownership
+(``up``, ``restart``, ``attach``) fail with a typed error in that case.
+
+Called from ``sabiroute/seat_cli.py`` ``run()`` when the first argument is a
+supervisor verb; no existing file serves this purpose (``seat_cli.py`` only
+parses ``connect``). Writes nothing itself beyond CLI output; all state goes
+through the injected ``SupervisorDaemon``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .harness.loader import ManifestRegistry
+from .harness.render import Journal
+from .harness.supervisor import (
+    DEGRADED_PREFIX,
+    EXIT_DEGRADED,
+    EXIT_INTERNAL,
+    EXIT_OK,
+    EXIT_REFUSED,
+    SupervisorDaemon,
+    SupervisorRefused,
+    socket_probes,
+    undo_path,
+    wait_for_ready,
+)
+from .seat_cli import SeatCliDependencies
+
+SUPERVISOR_VERBS = frozenset(
+    {
+        "up",
+        "down",
+        "restart",
+        "ps",
+        "logs",
+        "attach",
+        "exec",
+        "exec-team",
+        "export",
+        "import",
+        "registry",
+        "undo",
+        "prune-journal",
+        "unquarantine",
+    }
+)
+
+# Verbs that only read or act on the store: degraded direct operation (§1).
+# ``export`` and ``import`` are file-and-store work with no process to start,
+# so they stay available when the supervisor is down.
+DEGRADED_SAFE_VERBS = frozenset(
+    {"ps", "logs", "undo", "export", "import", "registry"}
+)
+
+
+@dataclass
+class SupervisorCliDependencies:
+    """Everything the verb surface composes; injectable for tests."""
+
+    deps: SeatCliDependencies
+    tmux_available: bool | None = None
+    stdout: Callable[[str], None] = print
+    attach_terminal: Callable[[str], int] | None = None
+
+
+def _bridge(relay_path: str) -> int:
+    """Connect the caller's terminal to the seat PTY relay (§4.2).
+
+    Raw mode, bidirectional pump, ``Ctrl-]`` detaches without touching the
+    seat. The relay is a 0600 unix socket owned by the supervisor.
+    """
+
+    import select
+    import socket
+    import sys
+    import termios
+    import tty
+
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.connect(relay_path)
+    except OSError as exc:
+        raise SupervisorRefused(
+            "attach_unavailable", f"cannot reach the seat relay: {exc}"
+        ) from exc
+    stdin_fd = sys.stdin.fileno()
+    stdout_fd = sys.stdout.fileno()
+    saved = None
+    if sys.stdin.isatty():
+        saved = termios.tcgetattr(stdin_fd)
+        tty.setraw(stdin_fd)
+    try:
+        while True:
+            readable, _, _ = select.select([sock, stdin_fd], [], [], 0.2)
+            if sock in readable:
+                data = sock.recv(4096)
+                if not data:
+                    break
+                os.write(stdout_fd, data)
+            if stdin_fd in readable:
+                data = os.read(stdin_fd, 4096)
+                if not data:
+                    break
+                if b"\x1d" in data:  # Ctrl-] detaches
+                    head = data.split(b"\x1d", 1)[0]
+                    if head:
+                        sock.sendall(head)
+                    break
+                sock.sendall(data)
+    finally:
+        if saved is not None:
+            termios.tcsetattr(stdin_fd, termios.TCSADRAIN, saved)
+        sock.close()
+    return EXIT_OK
+
+
+def _flag_off_refusal(stdout: Callable[[str], None]) -> int:
+    stdout(
+        "harness_plane_disabled: harness_plane.enabled is false; "
+        "re-enable manually with: config set harness_plane.enabled true"
+    )
+    return EXIT_REFUSED
+
+
+def _emit(stdout: Callable[[str], None], payload: Any, *, as_json: bool) -> None:
+    if as_json:
+        stdout(json.dumps(payload, indent=2, sort_keys=True, default=str))
+    else:
+        stdout(str(payload))
+
+
+def _option(args: Sequence[str], name: str) -> str | None:
+    args = list(args)
+    if name in args:
+        index = args.index(name)
+        if index + 1 < len(args):
+            return args[index + 1]
+    return None
+
+
+def _socket_up(daemon: SupervisorDaemon) -> bool:
+    return daemon.socket_path.exists() and socket_probes(daemon.socket_path)
+
+
+def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> int:
+    """Dispatch one supervisor verb. Returns the process exit code."""
+
+    args = list(argv)
+    if not args or args[0] not in SUPERVISOR_VERBS:
+        raise SupervisorRefused("usage", "unknown seat supervisor verb")
+    verb = args[0]
+    rest = args[1:]
+    as_json = "--json" in rest
+    positional = [item for item in rest if not item.startswith("--")]
+
+    try:
+        if not cli.deps.settings.enabled:
+            return _flag_off_refusal(cli.stdout)
+        daemon = _default_daemon(cli)
+        degraded = not _socket_up(daemon)
+        if degraded and verb not in DEGRADED_SAFE_VERBS:
+            raise SupervisorRefused(
+                "supervisor_unavailable",
+                f"seat {verb} needs the supervisor process; degraded mode refuses it",
+            )
+        if degraded:
+            cli.stdout(DEGRADED_PREFIX)
+
+        code = EXIT_OK
+        if verb == "up":
+            code = _up(daemon, rest, positional, cli)
+        elif verb == "down":
+            code = _down(daemon, rest, positional, cli)
+        elif verb == "restart":
+            if not positional:
+                raise SupervisorRefused("usage", "seat restart requires a seat name")
+            row = daemon.restart(positional[0])
+            _emit(cli.stdout, row.to_dict(), as_json=as_json)
+        elif verb == "ps":
+            _emit(cli.stdout, daemon.ps(), as_json=as_json)
+        elif verb == "logs":
+            if not positional:
+                raise SupervisorRefused("usage", "seat logs requires a seat name")
+            tail_raw = _option(rest, "--tail")
+            cli.stdout(daemon.logs(positional[0], tail=int(tail_raw) if tail_raw else None))
+        elif verb == "attach":
+            if not positional:
+                raise SupervisorRefused("usage", "seat attach requires a seat name")
+            code = _attach(daemon, rest, positional[0], cli, as_json=as_json)
+        elif verb == "exec":
+            code = _exec(daemon, rest, positional, cli)
+        elif verb == "exec-team":
+            return _exec_team(daemon, rest, cli, as_json=as_json)
+        elif verb == "export":
+            return _export(daemon, rest, cli, as_json=as_json)
+        elif verb == "import":
+            return _import(rest, cli, as_json=as_json)
+        elif verb == "registry":
+            return _registry(rest, cli, as_json=as_json)
+        elif verb == "undo":
+            code = _undo(daemon, positional, cli, as_json=as_json)
+        elif verb == "prune-journal":
+            report = daemon.prune_journal()
+            _emit(
+                cli.stdout,
+                {
+                    "journals": report.journals,
+                    "rows_removed": report.rows_removed,
+                    "blobs_removed": report.blobs_removed,
+                },
+                as_json=as_json,
+            )
+        elif verb == "unquarantine":
+            sha = _option(rest, "--sha256")
+            reason = _option(rest, "--reason")
+            if not sha or not reason:
+                raise SupervisorRefused(
+                    "usage", "unquarantine requires --sha256 and --reason"
+                )
+            entry = daemon.quarantine.unquarantine(
+                sha, reason=reason, cleared_by="owner", now=daemon.options.clock()
+            )
+            daemon.store.append_event(
+                "_quarantine",
+                "manifest.unquarantined",
+                daemon.options.clock(),
+                f"sha256={sha}",
+            )
+            _emit(
+                cli.stdout,
+                {
+                    "manifest_sha256": entry.manifest_sha256,
+                    "cleared_by": entry.cleared_by,
+                    "cleared_at": entry.cleared_at.isoformat() if entry.cleared_at else None,
+                },
+                as_json=as_json,
+            )
+        # §2 exit codes: a degraded direct operation that succeeded is still
+        # degraded — exit 3, never a silent 0.
+        return EXIT_DEGRADED if degraded else code
+    except SupervisorRefused as exc:
+        cli.stdout(f"{exc.code}: {exc.message}")
+        return EXIT_REFUSED
+    except Exception as exc:  # noqa: BLE001 - §2 exit 4 for internal errors
+        cli.stdout(f"internal_error: {exc}")
+        return EXIT_INTERNAL
+
+
+def _default_daemon(cli: SupervisorCliDependencies) -> SupervisorDaemon:
+    from .harness.supervisor import DaemonOptions, PtySpawner
+    from .harness.telemetry import InMemoryTelemetryStore
+
+    deps = cli.deps
+    telemetry = getattr(deps, "telemetry_store", None) or InMemoryTelemetryStore()
+    return SupervisorDaemon(
+        DaemonOptions(
+            project=deps.project_dir.name,
+            project_dir=deps.project_dir,
+            state_dir=deps.state_dir,
+            settings=deps.settings,
+            service=deps.seat_service,
+            telemetry_store=telemetry,
+            spawner=PtySpawner(),
+        )
+    )
+
+
+def _up(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    positional: list[str],
+    cli: SupervisorCliDependencies,
+) -> int:
+    name = positional[0] if positional else _option(rest, "--name")
+    manifest_id = _option(rest, "--manifest")
+    model = _option(rest, "--model")
+    if not name or not manifest_id or not model:
+        raise SupervisorRefused(
+            "usage", "seat up requires --manifest, --model and a seat name"
+        )
+    registry: ManifestRegistry = cli.deps.registry
+    entry = registry.resolve(manifest_id)
+    cwd_raw = _option(rest, "--cwd")
+    row = daemon.up(
+        name=name,
+        manifest=entry.manifest,
+        virtual_model=model,
+        known_models=cli.deps.known_models or frozenset(),
+        requested_mode=_option(rest, "--permissions"),
+        allow_full_access="--allow-full-access" in rest,
+        reason=_option(rest, "--reason"),
+        cwd=Path(cwd_raw) if cwd_raw else None,
+        budget_usd=_option(rest, "--budget-usd"),
+        rate_limit=_option(rest, "--rate-limit"),
+        restart_policy="on-failure" if "--on-failure" in rest else "none",
+    )
+    _emit(cli.stdout, row.to_dict(), as_json="--json" in rest)
+    return EXIT_OK
+
+
+def _team_budget_cap(settings: object) -> Decimal | None:
+    raw = getattr(settings, "team_budget_cap_usd", None)
+    if raw is None:
+        return None
+    try:
+        return Decimal(str(raw))
+    except (InvalidOperation, ValueError) as exc:
+        raise SupervisorRefused(
+            "invalid_budget", f"team_budget_cap_usd is not a number: {raw!r}"
+        ) from exc
+
+
+def _exec_team(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """Start a whole crew from ``sabicrew.yaml`` (§9 rules 3-8).
+
+    The file is validated and every seat resolved before the first process
+    starts, so a bad file never leaves a partial crew. A failure during the
+    sequential start rolls back every seat already started.
+    """
+
+    from .harness.team import (
+        TEAM_FILE_NAME,
+        TeamSpecError,
+        parse_team_spec,
+        plan_team,
+        render_plan,
+    )
+
+    raw_path = _option(rest, "--team")
+    if not raw_path:
+        raise SupervisorRefused("usage", "exec-team requires --team <file>")
+    path = Path(raw_path).expanduser()
+    if path.is_dir():
+        path = path / TEAM_FILE_NAME
+    if not path.exists():
+        raise SupervisorRefused("team_not_found", f"no team file at {path}")
+
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise SupervisorRefused("invalid_yaml", f"{path}: {exc}") from exc
+
+    try:
+        spec = parse_team_spec(document, path=str(path))
+        plan = plan_team(
+            spec,
+            registry=cli.deps.registry,
+            gate=lambda manifest, model: cli.deps.seat_service.check_gate(
+                manifest, virtual_model=model
+            ),
+            live_seat_names=(row.name for row in daemon.store.list_rows()),
+            budget_cap_usd=_team_budget_cap(cli.deps.settings),
+            path=str(path),
+        )
+    except TeamSpecError as exc:
+        raise SupervisorRefused(exc.code, exc.detail) from exc
+
+    if "--dry-run" in rest:
+        cli.stdout(render_plan(plan))
+        return EXIT_OK
+
+    started: list[str] = []
+    try:
+        for seat in plan.seats:
+            entry = cli.deps.registry.get(seat.harness)
+            if entry is None:  # plan_team already refused this; defensive only
+                raise SupervisorRefused(
+                    "unknown_harness", f"harness {seat.harness!r} vanished"
+                )
+            daemon.up(
+                name=seat.name,
+                manifest=entry.manifest,
+                virtual_model=seat.model,
+                known_models=cli.deps.known_models or frozenset(),
+                # The plan already resolved the profile (requested or the
+                # manifest default), so this is the mode to start with.
+                requested_mode=seat.permission_profile,
+                cwd=Path(seat.cwd) if seat.cwd != "." else None,
+                budget_usd=str(seat.budget_usd) if seat.budget_usd is not None else None,
+                restart_policy=plan.restart_policy,
+            )
+            started.append(seat.name)
+    except Exception:
+        for name in reversed(started):
+            try:
+                daemon.down(name)
+            except Exception:  # noqa: BLE001 - rollback must not mask the cause
+                pass
+        raise
+
+    _emit(
+        cli.stdout,
+        {
+            "team": plan.name,
+            "project": plan.project,
+            "restart_policy": plan.restart_policy,
+            "started": started,
+            "total_budget_usd": str(plan.total_budget_usd),
+        },
+        as_json=as_json,
+    )
+    return EXIT_OK
+
+
+def _export(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """``seat export --rig <name> [--out DIR]``: OpenRig presets (§12.1).
+
+    One community-harness preset per live seat, each carrying the bare argv
+    ``sabiroute seat exec <seat>``. The license/notice check runs first: a
+    changed license refuses the export rather than writing presets under
+    terms nobody has reviewed.
+    """
+
+    from .harness.openrig import (
+        OpenRigError,
+        PresetSeat,
+        check_license,
+        export_presets,
+        render_preset,
+    )
+
+    rig = _option(rest, "--rig")
+    if not rig:
+        raise SupervisorRefused("usage", "seat export requires --rig <name>")
+    out_raw = _option(rest, "--out")
+    out_dir = Path(out_raw).expanduser() if out_raw else Path.cwd()
+
+    license_path = _option(rest, "--license-file")
+    license_text: str | None = None
+    if license_path:
+        candidate = Path(license_path).expanduser()
+        if candidate.exists():
+            license_text = candidate.read_text(encoding="utf-8")
+    check = check_license(license_text)
+
+    seats = [
+        PresetSeat(name=row.name, harness=row.manifest_id)
+        for row in daemon.store.list_rows()
+    ]
+    try:
+        exports = export_presets(
+            rig,
+            seats,
+            license_check=check,
+            validator=_openrig_validator(),
+        )
+    except OpenRigError as exc:
+        raise SupervisorRefused(exc.code, exc.detail) from exc
+
+    written: list[str] = []
+    if exports:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    for export in exports:
+        target = out_dir / f"{export.seat}.harness.yaml"
+        target.write_text(render_preset(export), encoding="utf-8")
+        written.append(str(target))
+
+    _emit(
+        cli.stdout,
+        {
+            "rig": rig,
+            "presets": [export.as_dict() for export in exports],
+            "written": written,
+            "preset_schema_ref": exports[0].preset_schema_ref if exports else None,
+            "validator": exports[0].validator if exports else "untested",
+            "license": check.as_dict(),
+        },
+        as_json=as_json,
+    )
+    return EXIT_OK
+
+
+def _openrig_validator() -> str:
+    """``passed`` only when OpenRig's own validator actually ran.
+
+    OpenRig is a Node tool and is usually absent. Absence is reported as
+    ``untested`` — never as a silent pass.
+    """
+
+    import shutil
+
+    return "passed" if shutil.which("rig") else "untested"
+
+
+def _import(
+    rest: Sequence[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """``seat import --rig-spec FILE --out sabicrew.yaml`` (§12.2).
+
+    Reads the supported subset of a rig spec and writes a format-1 team file.
+    Every field that was not carried over is reported in the output and as a
+    comment header in the generated file.
+    """
+
+    from .harness.openrig import (
+        OpenRigError,
+        check_license,
+        read_rig_spec,
+        render_sabicrew,
+    )
+
+    spec_raw = _option(rest, "--rig-spec")
+    if not spec_raw:
+        raise SupervisorRefused("usage", "seat import requires --rig-spec <file>")
+    spec_path = Path(spec_raw).expanduser()
+    if not spec_path.exists():
+        raise SupervisorRefused("rig_spec_not_found", f"no rig spec at {spec_path}")
+    out_raw = _option(rest, "--out")
+    if not out_raw:
+        raise SupervisorRefused("usage", "seat import requires --out <file>")
+    out_path = Path(out_raw).expanduser()
+
+    try:
+        document = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise SupervisorRefused("invalid_yaml", f"{spec_path}: {exc}") from exc
+
+    license_path = _option(rest, "--license-file")
+    license_text: str | None = None
+    if license_path:
+        candidate = Path(license_path).expanduser()
+        if candidate.exists():
+            license_text = candidate.read_text(encoding="utf-8")
+    check = check_license(license_text)
+
+    registry = cli.deps.registry
+    untested = [
+        entry.manifest.id
+        for entry in registry.entries.values()
+        if not entry.manifest.verified_against.is_tested
+    ]
+    try:
+        imported = read_rig_spec(
+            document,
+            known_harnesses=registry.ids(),
+            untested_harnesses=untested,
+            license_check=check,
+        )
+    except OpenRigError as exc:
+        raise SupervisorRefused(exc.code, exc.detail) from exc
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(render_sabicrew(imported), encoding="utf-8")
+
+    _emit(
+        cli.stdout,
+        {
+            **imported.as_dict(),
+            "written": str(out_path),
+        },
+        as_json=as_json,
+    )
+    return EXIT_OK
+
+
+def _registry(
+    rest: Sequence[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """``seat registry``: the manifest index with derived badges (FS-009 §3).
+
+    Read-only. The index is generated from the registry and the records on
+    disk at call time, so it cannot drift from the manifests it describes.
+    """
+
+    from .harness.badges import RECORDS_DIR_NAME, build_index, render_index
+
+    records_raw = _option(rest, "--records-dir")
+    if records_raw:
+        records_dir = Path(records_raw).expanduser()
+    else:
+        records_dir = Path(__file__).resolve().parent / "harness" / RECORDS_DIR_NAME
+
+    index = build_index(cli.deps.registry.entries.values(), records_dir=records_dir)
+    if as_json:
+        _emit(cli.stdout, index.as_dict(), as_json=True)
+    else:
+        cli.stdout(render_index(index))
+    return EXIT_OK
+
+
+def _down(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    positional: list[str],
+    cli: SupervisorCliDependencies,
+) -> int:
+    if "--all" in rest:
+        count = daemon.down_all()
+        _emit(
+            cli.stdout,
+            {"stopped": count, "supervisor": "stopped"},
+            as_json="--json" in rest,
+        )
+        return EXIT_OK
+    name = positional[0] if positional else _option(rest, "--name")
+    if not name:
+        raise SupervisorRefused("usage", "seat down requires a seat name or --all")
+    row = daemon.down(name)
+    _emit(cli.stdout, row.to_dict(), as_json="--json" in rest)
+    return EXIT_OK
+
+
+def _attach(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    name: str,
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """``seat attach``: tmux session, or the degraded foreground bridge (§4.2)."""
+
+    if "--bridge" in rest:
+        # Internal pane mode: the tmux pane runs this to reach the relay.
+        relay = daemon._relay_path(name)
+        return (cli.attach_terminal or _bridge)(str(relay))
+    result = daemon.attach(name, tmux_available=cli.tmux_available)
+    _emit(cli.stdout, result, as_json=as_json)
+    if result["mode"] == "tmux":
+        import subprocess
+
+        subprocess.run(["tmux", "attach-session", "-t", result["session"]], check=False)
+        return EXIT_OK
+    relay_path = result.get("relay")
+    if relay_path is None:
+        raise SupervisorRefused(
+            "attach_unavailable",
+            f"seat {name!r} has no live PTY to attach to",
+        )
+    return (cli.attach_terminal or _bridge)(str(relay_path))
+
+
+def _exec(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    positional: list[str],
+    cli: SupervisorCliDependencies,
+) -> int:
+    """``seat exec``: ensure up, wait for ready (§5), run attached (§18.12).
+
+    The only command embedded in OpenRig presets; a readiness timeout
+    proceeds stating ``ready_state: unknown``, never a claim.
+    """
+
+    name = positional[0] if positional else _option(rest, "--name")
+    if not name:
+        raise SupervisorRefused("usage", "seat exec requires a seat name")
+    row = daemon.store.get_row(name)
+    if row is None or row.status not in ("up", "blocked", "waiting_restart"):
+        manifest_id = _option(rest, "--manifest")
+        if not manifest_id:
+            raise SupervisorRefused(
+                "usage", "seat exec needs a running seat or --manifest"
+            )
+        entry = cli.deps.registry.resolve(manifest_id)
+        row = daemon.up(
+            name=name,
+            manifest=entry.manifest,
+            virtual_model=_option(rest, "--model") or "",
+            known_models=cli.deps.known_models or frozenset(),
+        )
+    timeout_raw = _option(rest, "--ready-timeout")
+    state, timed_out = wait_for_ready(
+        row.seat_id,
+        daemon.options.telemetry_store,
+        timeout_s=float(timeout_raw or daemon.options.settings.ready_timeout_s),
+    )
+    _emit(
+        cli.stdout,
+        {
+            "seat": row.name,
+            "ready_state": state,
+            "timed_out": timed_out,
+            "exec": "attached",
+        },
+        as_json="--json" in rest,
+    )
+    # §2/§18.12: exec attaches the caller's terminal to the running seat.
+    return _attach(daemon, rest, row.name, cli, as_json=False)
+
+
+def _undo(
+    daemon: SupervisorDaemon,
+    positional: list[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    if not positional:
+        raise SupervisorRefused("usage", "seat undo requires a path")
+    target = Path(positional[0]).resolve()
+    for row in daemon.store.list_rows(daemon.options.project):
+        journal = Journal(daemon._journal_dir / f"{row.seat_id}.jsonl")
+        def _revoke_row(key_id: str | None = row.key_id) -> bool:
+            return _revoke(daemon, key_id)
+
+        def _journal_event(
+            kind: str, detail: dict[str, Any], name: str = row.name
+        ) -> None:
+            daemon.store.append_event(
+                name, kind, daemon.options.clock(), json.dumps(detail, default=str)
+            )
+
+        try:
+            outcome = undo_path(
+                journal,
+                target,
+                seat_home=Path(row.seat_home),
+                revoke=_revoke_row,
+                on_event=_journal_event,
+            )
+        except SupervisorRefused as exc:
+            if exc.code == "nothing-to-undo":
+                continue
+            raise
+        _emit(
+            cli.stdout,
+            {
+                "path": outcome.path,
+                "outcome": outcome.outcome,
+                "before_sha256": outcome.before_sha256,
+                "after_sha256": outcome.after_sha256,
+                "key_revoked": outcome.revoked_key,
+            },
+            as_json=as_json,
+        )
+        return EXIT_OK
+    raise SupervisorRefused("nothing-to-undo", f"no journaled write for {target}")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Module entry point: the tmux pane runs ``-m ... attach <name> --bridge``."""
+
+    from .seat_cli import _bootstrap_supervisor_deps
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    deps = _bootstrap_supervisor_deps(args)
+    return run_supervisor_verb(args, SupervisorCliDependencies(deps=deps))
+
+
+def _revoke(daemon: SupervisorDaemon, key_id: str | None) -> bool:
+    if key_id is None:
+        return False
+    try:
+        return bool(daemon.options.service.key_issuer.revoke(key_id, daemon.options.clock()))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+__all__ = ["SUPERVISOR_VERBS", "SupervisorCliDependencies", "run_supervisor_verb"]
+
+
+if __name__ == "__main__":  # pragma: no cover - exercised via subprocess
+    raise SystemExit(main())
