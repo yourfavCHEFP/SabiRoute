@@ -246,3 +246,70 @@ Approved by: SabiRoute owner Date: 2026-12-07 Conditions: none
 ("commit what is needed and chnage every proposed to done, and append my
 signature to TBR-14-TBR-17-SIGNATURE.md. I authorize this action !"); the
 acceptance is the owner's.*
+
+## FS-008 (seat supervisor and team spec): **Accepted (2026-12-07, owner)**
+Basis: the owner's verbatim reply, relayed by `chef-p@external` after the full
+spec was written: "I accept, they should start cooking immediately!"
+
+- [x] Accept spec `docs/planning/harness-plane/FS-008_seat_supervisor_and_team_spec.md`
+      (371 lines, 21 sections, status Accepted).
+- [x] D-1: PTY transport; tmux is the human-attach surface only.
+- [x] D-2: no auto-restart by default; opt-in `on-failure` with a small cap; never
+      restart a revoked seat.
+- [x] D-3: seat home under the project's `.sabiroute/seats/<name>`.
+- [x] D-4: journal retention 30 days, content-free.
+- [x] D-5: team spec file `sabicrew.yaml`, format 1.
+- [x] D-6: shared memory is accepted project memory only; seats propose.
+- [x] D-7: OpenRig interop export first, import later.
+- [x] D-8: phases 36-38 ship as three slices with one review at the wave boundary.
+- [x] Section 18's decisions beyond D-1..D-8 are accepted at their stated values,
+      overturnable by the owner at any time.
+- [x] Phases 36 (R-3 supervisor), 37 (R-4 team spec) and 38 (R-5 OpenRig interop)
+      are authorised to build in that order.
+
+Approved by: SabiRoute owner Date: 2026-12-07 Conditions: none. No further owner
+gate for 36-38.
+
+*Recording note 2026-12-07: transcribed from the owner's verbatim reply; the
+acceptance is the owner's. The agent recorded it and did not author it.*
+
+## FS-009 (community registry and conformance badges): **Accepted (2026-12-08, owner)**
+Basis: the owner's verbatim reply, in-session, after both phase 39/40 documents
+were presented for acceptance: "I ACCEPT phase 39/40 scope, append my signature
+and start working"
+
+- [x] Accept spec `docs/planning/harness-plane/FS-009_registry_and_conformance_badges.md`
+      (168 lines, 10 sections, status Accepted).
+- [x] D-1: a badge is derived from evidence, never hand-written, and never rounds up.
+- [x] D-2: conformance records are content-addressed by manifest sha256, so an edit
+      cannot inherit a badge.
+- [x] D-3: an untested submission is accepted, not refused; it simply carries no badge.
+- [x] D-4: the registry index is generated at call time, never a checked-in artifact.
+- [x] Phase 39 (R-6) is authorised to build.
+
+Approved by: SabiRoute owner Date: 2026-12-08 Conditions: none.
+
+*Recording note 2026-12-08: transcribed from the owner's verbatim reply; the
+acceptance is the owner's. The agent recorded it and did not author it.*
+
+## ADR-003 (tool-call firewall and controlled MCP proxy): **Accepted (2026-12-08, owner)**
+Basis: the same owner reply, covering the phase 39/40 scope presented together:
+"I ACCEPT phase 39/40 scope, append my signature and start working"
+
+- [x] Accept ADR `docs/planning/harness-plane/ADR-003_tool_call_firewall.md`
+      (146 lines, status Accepted).
+- [x] Decision: Option C — one controlled MCP proxy per seat, opt-in per project
+      (`tool_firewall.enabled`, default false), holding the real server connections
+      and applying the TBR-07 policy vocabulary.
+- [x] Fail closed: a call that cannot be policed or recorded is refused.
+- [x] Audit is durable and content-free; arguments are never stored.
+- [x] Open question 1: the proxy is off by default for new projects.
+- [x] Open question 2: a denied call returns a tool error to the model and is
+      recorded, rather than failing the whole request.
+- [x] Open question 3: `tool_call_audit` retention is 30 days, matching FS-008 D-4.
+- [x] Phase 40 (L-1) is authorised to build.
+
+Approved by: SabiRoute owner Date: 2026-12-08 Conditions: none.
+
+*Recording note 2026-12-08: transcribed from the owner's verbatim reply; the
+acceptance is the owner's. The agent recorded it and did not author it.*

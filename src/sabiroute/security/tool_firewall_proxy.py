@@ -1,0 +1,259 @@
+"""ADR-003: the controlled MCP proxy — policy, audit and fail-closed routing.
+
+TBR-07 decides whether a tool call reaches the *client* on the response path.
+That is a filter on what the gateway hands back, not a boundary around what a
+seat can do: a seat's harness can call any MCP server its own config names, and
+the gateway never sees those calls.
+
+This module is the boundary. One proxy per seat holds the real server
+connections; the seat's rendered config names only the proxy. Every call is
+decided here, recorded here, and refused here when either step cannot happen.
+
+Three rules, in order of precedence:
+
+1. **Fail closed.** A call that cannot be policed or cannot be recorded is
+   refused. A tool call that cannot be audited is a tool call that did not
+   happen.
+2. **Deny wins.** A name in both ``allow`` and ``deny`` is denied. An empty
+   ``allow`` denies everything, matching TBR-07's deny-by-default.
+3. **Content-free.** Server name, tool name, decision and a stable reason word
+   are recorded. Arguments never are.
+
+The reason words are TBR-07's, so an operator learns one vocabulary for two
+enforcement points.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any, Protocol
+
+from .tool_firewall import (
+    REASON_ALLOWED,
+    REASON_MALFORMED,
+    REASON_NOT_ALLOWED,
+)
+
+#: ADR-003 reasons beyond TBR-07's three. Stable words, never free text.
+REASON_SERVER_UNKNOWN = "server_unknown"
+REASON_AUDIT_UNAVAILABLE = "audit_unavailable"
+REASON_FIREWALL_DISABLED = "firewall_disabled"
+
+#: The gate warning a seat carries when its config names a server directly.
+WARNING_MCP_UNPROXIED = "mcp_unproxied"
+
+
+@dataclass(frozen=True, slots=True)
+class ProxyDecision:
+    """One call's terminal decision at the proxy."""
+
+    server: str
+    tool: str
+    allowed: bool
+    reason: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "server": self.server,
+            "tool": self.tool,
+            "allowed": self.allowed,
+            "reason": self.reason,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class AuditEntry:
+    """One durable, content-free audit row. Arguments are never stored."""
+
+    project_id: str
+    seat_id: str
+    server: str
+    tool: str
+    decision: str
+    reason: str
+    at: datetime
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "project_id": self.project_id,
+            "seat_id": self.seat_id,
+            "server": self.server,
+            "tool": self.tool,
+            "decision": self.decision,
+            "reason": self.reason,
+            "at": self.at.isoformat(),
+        }
+
+
+class AuditSink(Protocol):
+    """Where audit rows go. A sink that raises makes the call fail closed."""
+
+    def write(self, entry: AuditEntry) -> None: ...
+
+
+@dataclass
+class InMemoryAuditSink:
+    """A bounded in-memory sink for tests and for a proxy with no database."""
+
+    rows: list[AuditEntry] = field(default_factory=list)
+    maxlen: int = 10_000
+
+    def write(self, entry: AuditEntry) -> None:
+        self.rows.append(entry)
+        if len(self.rows) > self.maxlen:
+            del self.rows[: len(self.rows) - self.maxlen]
+
+
+@dataclass(frozen=True, slots=True)
+class ServerSpec:
+    """One real MCP server the proxy holds."""
+
+    name: str
+    command: str
+    args: tuple[str, ...] = ()
+    env_from: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class FirewallPolicy:
+    """The allow/deny sets, in TBR-07's vocabulary."""
+
+    allow: frozenset[str] = frozenset()
+    deny: frozenset[str] = frozenset()
+
+    def decide(self, tool: str) -> tuple[bool, str]:
+        """Deny wins; an empty allow denies everything."""
+
+        if tool in self.deny:
+            return False, REASON_NOT_ALLOWED
+        if tool not in self.allow:
+            return False, REASON_NOT_ALLOWED
+        return True, REASON_ALLOWED
+
+
+class ToolCallProxy:
+    """The proxy core: decide, record, then (only then) forward.
+
+    The transport is injected as ``forward``, so this class holds the policy
+    and audit behaviour without owning a subprocess. A caller that cannot
+    supply a working ``forward`` still gets correct refusals.
+    """
+
+    def __init__(
+        self,
+        *,
+        enabled: bool,
+        servers: Iterable[ServerSpec],
+        policy: FirewallPolicy,
+        audit: AuditSink,
+        project_id: str,
+        seat_id: str,
+        now: Callable[[], datetime] | None = None,
+        forward: Callable[[str, str, Mapping[str, Any]], Any] | None = None,
+    ) -> None:
+        self.enabled = enabled
+        self.servers = {server.name: server for server in servers}
+        self.policy = policy
+        self.audit = audit
+        self.project_id = project_id
+        self.seat_id = seat_id
+        self._now = now or (lambda: datetime.now(UTC))
+        self._forward = forward
+
+    def call(
+        self, server: str, tool: str, arguments: Mapping[str, Any] | None = None
+    ) -> tuple[ProxyDecision, Any]:
+        """Decide, record, forward. Returns the decision and the result.
+
+        The result is ``None`` for every refusal. A refusal is never retried
+        blindly: the caller sees the reason and decides.
+        """
+
+        decision = self._decide(server, tool)
+        if not decision.allowed:
+            self._record(decision)
+            return decision, None
+
+        # Record before forwarding: a call that cannot be audited must not
+        # reach the server. This is the fail-closed ordering.
+        if not self._record(decision):
+            refused = ProxyDecision(
+                server=server,
+                tool=tool,
+                allowed=False,
+                reason=REASON_AUDIT_UNAVAILABLE,
+            )
+            return refused, None
+
+        if self._forward is None:
+            return decision, None
+        return decision, self._forward(server, tool, arguments or {})
+
+    def _decide(self, server: str, tool: str) -> ProxyDecision:
+        if not self.enabled:
+            return ProxyDecision(server, tool, False, REASON_FIREWALL_DISABLED)
+        if not isinstance(server, str) or not server:
+            return ProxyDecision(str(server), str(tool), False, REASON_MALFORMED)
+        if not isinstance(tool, str) or not tool:
+            return ProxyDecision(server, str(tool), False, REASON_MALFORMED)
+        if server not in self.servers:
+            return ProxyDecision(server, tool, False, REASON_SERVER_UNKNOWN)
+        allowed, reason = self.policy.decide(tool)
+        return ProxyDecision(server, tool, allowed, reason)
+
+    def _record(self, decision: ProxyDecision) -> bool:
+        """Write one audit row. Returns False when the write failed."""
+
+        entry = AuditEntry(
+            project_id=self.project_id,
+            seat_id=self.seat_id,
+            server=decision.server,
+            tool=decision.tool,
+            decision="allowed" if decision.allowed else "denied",
+            reason=decision.reason,
+            at=self._now(),
+        )
+        try:
+            self.audit.write(entry)
+        except Exception:  # noqa: BLE001 - a failed write must fail closed
+            return False
+        return True
+
+
+def unproxied_servers(
+    rendered_config: Mapping[str, Any], *, proxy_endpoint: str
+) -> tuple[str, ...]:
+    """Names of MCP servers a seat config points at directly (ADR-003).
+
+    A seat whose config names a server the proxy does not hold is a
+    configuration the proxy cannot protect. It is reported as
+    ``mcp_unproxied`` at ``up`` time rather than silently proceeding.
+    """
+
+    servers = rendered_config.get("mcpServers")
+    if not isinstance(servers, Mapping):
+        return ()
+    direct: list[str] = []
+    for name, spec in servers.items():
+        if not isinstance(spec, Mapping):
+            direct.append(str(name))
+            continue
+        url = spec.get("url")
+        command = spec.get("command")
+        if isinstance(url, str) and url == proxy_endpoint:
+            continue
+        if isinstance(command, str) and command == proxy_endpoint:
+            continue
+        direct.append(str(name))
+    return tuple(sorted(direct))
+
+
+def prune_audit(
+    rows: Sequence[AuditEntry], *, now: datetime, retention_days: int
+) -> list[AuditEntry]:
+    """Drop rows older than the retention window (ADR-003 open question 3)."""
+
+    cutoff = now - timedelta(days=retention_days)
+    return [row for row in rows if row.at >= cutoff]

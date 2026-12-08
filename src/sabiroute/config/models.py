@@ -221,6 +221,14 @@ class HarnessPlaneSettings(BaseModel):
     # here as data in H0; issuing and expiring a key is H2 work.
     seat_key_ttl_seconds: int = Field(default=43200, gt=0)
     max_seats_per_project: int = Field(default=8, ge=1)
+    # FS-008 S1 (§15): supervisor knobs. Additive; all inert while the
+    # master flag is off.
+    restart_cap: int = Field(default=3, ge=1, le=5)
+    ready_idle_window_s: int = Field(default=30, gt=0)
+    ready_blocked_refusals: int = Field(default=3, gt=0)
+    ready_timeout_s: int = Field(default=60, gt=0)
+    journal_retention_days: int = Field(default=30, ge=1)
+    team_budget_cap_usd: str | None = None
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     @field_validator("registry_paths")
@@ -240,6 +248,48 @@ class ToolProjectPolicy(BaseModel):
     """
 
     allowlist: frozenset[str] = frozenset()
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ToolFirewallServer(BaseModel):
+    """ADR-003: one real MCP server the proxy holds.
+
+    ``env_from`` names environment variables, never literal secrets: a config
+    file is not a place to put a credential.
+    """
+
+    name: str
+    command: str
+    args: list[str] = Field(default_factory=list)
+    env_from: list[str] = Field(default_factory=list)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ToolFirewallPolicy(BaseModel):
+    """ADR-003: the TBR-07 vocabulary, applied at the proxy.
+
+    ``deny`` wins over ``allow``, so a name in both is denied. An empty
+    ``allow`` denies everything, matching TBR-07's deny-by-default.
+    """
+
+    allow: frozenset[str] = frozenset()
+    deny: frozenset[str] = frozenset()
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ToolFirewallSettings(BaseModel):
+    """ADR-003: the controlled MCP proxy. Off by default, inert while off.
+
+    While ``enabled`` is false there is no proxy process, no new key in a
+    rendered seat config and no audit table: the gateway behaves exactly as
+    it did before this section existed.
+    """
+
+    enabled: bool = False
+    servers: list[ToolFirewallServer] = Field(default_factory=list)
+    policy: ToolFirewallPolicy = Field(default_factory=ToolFirewallPolicy)
+    #: ADR-003 open question 3: 30 days, matching the seat journal (FS-008 D-4).
+    audit_retention_days: int = Field(default=30, ge=1)
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
@@ -273,6 +323,7 @@ class MediaCacheSettings(BaseModel):
     max_bytes_per_entry: int = Field(default=16 * 1024 * 1024, ge=1)
     ttl_seconds: float = Field(default=3600.0, gt=0)
     model_config = ConfigDict(extra="forbid", frozen=True)
+
 
 class ConversationSettings(BaseModel):
     """TBR-13: opt-in conversation store, disabled by default (D-13-B)."""
@@ -317,6 +368,9 @@ class SabiRouteConfig(BaseModel):
     # TBR-07: keyed by the authenticated project id. Absent means no project
     # has an allowlist, so every tool call is denied on the response path.
     tool_policy: dict[str, ToolProjectPolicy] = Field(default_factory=dict)
+    # ADR-003: the controlled MCP proxy. Off by default; while off there is no
+    # proxy, no rendered key and no audit table.
+    tool_firewall: ToolFirewallSettings = Field(default_factory=ToolFirewallSettings)
     # TBR-10: per-project memory capabilities, all default off (D-10-A).
     # Absent means no injection for that project; no store is read unless a
     # capability is configured for it.
