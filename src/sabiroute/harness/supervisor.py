@@ -25,10 +25,11 @@ import signal
 import subprocess
 import threading
 import time
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Protocol, Sequence
+from typing import Any, Protocol, cast
 
 from .errors import HarnessManifestError
 from .model import FULL_ACCESS_MODES, HarnessManifest
@@ -148,7 +149,7 @@ class SupervisorSeatRow:
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {}
-        for item in self.__dataclass_fields__:  # type: ignore[attr-defined]
+        for item in self.__dataclass_fields__:
             value = getattr(self, item)
             payload[item] = value.isoformat() if isinstance(value, datetime) else value
         return payload
@@ -156,7 +157,7 @@ class SupervisorSeatRow:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> SupervisorSeatRow:
         kwargs: dict[str, Any] = {}
-        for item in cls.__dataclass_fields__:  # type: ignore[attr-defined]
+        for item in cls.__dataclass_fields__:
             value = raw.get(item)
             if item in ("started_at", "stopped_at") and isinstance(value, str):
                 value = datetime.fromisoformat(value)
@@ -180,7 +181,7 @@ class SupervisorStore:
     def _read(self) -> dict[str, Any]:
         if not self.path.exists():
             return {"rows": {}, "events": []}
-        return json.loads(self.path.read_text(encoding="utf-8"))
+        return cast(dict[str, Any], json.loads(self.path.read_text(encoding="utf-8")))
 
     def _write(self, payload: dict[str, Any]) -> None:
         atomic_write(
@@ -217,7 +218,7 @@ class SupervisorStore:
             self._write(payload)
 
     def events(self, name: str | None = None) -> list[dict[str, Any]]:
-        events = self._read()["events"]
+        events = cast(list[dict[str, Any]], self._read()["events"])
         if name is not None:
             events = [event for event in events if event.get("name") == name]
         return events
@@ -361,7 +362,7 @@ class QuarantineStore:
     def _read(self) -> dict[str, Any]:
         if not self.path.exists():
             return {"failures": {}, "entries": {}}
-        return json.loads(self.path.read_text(encoding="utf-8"))
+        return cast(dict[str, Any], json.loads(self.path.read_text(encoding="utf-8")))
 
     def _write(self, payload: dict[str, Any]) -> None:
         atomic_write(
@@ -936,7 +937,9 @@ class SupervisorDaemon:
                 continue  # adopted in-process
             self.store.save_row(replace(row, status="orphaned"))
             self._revoke(row)
-            self.store.append_event(row.name, "seat.orphaned", self.options.clock(), f"pid={row.pid}")
+            self.store.append_event(
+                row.name, "seat.orphaned", self.options.clock(), f"pid={row.pid}"
+            )
 
     def stop(self, reason: str = "supervisor shutdown") -> None:
         self._stop_requested = True
@@ -1325,7 +1328,9 @@ class SupervisorDaemon:
             # A fresh (non-resumed) start carries the counter forward and
             # increments it (§18.8: "restart_count +1").
             restart_count=row.restart_count + 1 if not resumed else row.restart_count,
-            cumulative_restarts=row.cumulative_restarts + 1 if not resumed else row.cumulative_restarts,
+            cumulative_restarts=(
+                row.cumulative_restarts + 1 if not resumed else row.cumulative_restarts
+            ),
         )
 
     def _require_manifest(self, row: SupervisorSeatRow) -> HarnessManifest:

@@ -16,6 +16,7 @@ import os
 import sys
 import time
 
+
 def main() -> int:
     mode = os.environ.get("STUB_MODE", "sleep")
     print("SEAT_READY", flush=True)

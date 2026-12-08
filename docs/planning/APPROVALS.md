@@ -224,3 +224,29 @@ Approved by: SabiRoute owner Date: 2026-12-07 Conditions: none
 *Recording note 2026-12-07: transcribed from the owner's verbatim instruction;
 the acceptance is the owner's. The owner asked to see the spec's scope alongside
 the acceptance; the scope summary was presented in the same conversation.*
+
+## FS-008 (seat supervisor and team spec): **Accepted (2026-12-07, owner)**
+Basis: the owner's verbatim reply, relayed by `chef-p@external` after the full
+spec was written: "I accept, they should start cooking immediately!"
+
+- [x] Accept spec `docs/planning/harness-plane/FS-008_seat_supervisor_and_team_spec.md`
+      (371 lines, 21 sections, status Accepted).
+- [x] D-1: PTY transport; tmux is the human-attach surface only.
+- [x] D-2: no auto-restart by default; opt-in `on-failure` with a small cap; never
+      restart a revoked seat.
+- [x] D-3: seat home under the project's `.sabiroute/seats/<name>`.
+- [x] D-4: journal retention 30 days, content-free.
+- [x] D-5: team spec file `sabicrew.yaml`, format 1.
+- [x] D-6: shared memory is accepted project memory only; seats propose.
+- [x] D-7: OpenRig interop export first, import later.
+- [x] D-8: phases 36-38 ship as three slices with one review at the wave boundary.
+- [x] Section 18's decisions beyond D-1..D-8 are accepted at their stated values,
+      overturnable by the owner at any time.
+- [x] Phases 36 (R-3 supervisor), 37 (R-4 team spec) and 38 (R-5 OpenRig interop)
+      are authorised to build in that order.
+
+Approved by: SabiRoute owner Date: 2026-12-07 Conditions: none. No further owner
+gate for 36-38.
+
+*Recording note 2026-12-07: transcribed from the owner's verbatim reply; the
+acceptance is the owner's. The agent recorded it and did not author it.*

@@ -19,9 +19,10 @@ through the injected ``SupervisorDaemon``.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any
 
 from .harness.loader import ManifestRegistry
 from .harness.render import Journal
@@ -334,15 +335,23 @@ def _undo(
     target = Path(positional[0]).resolve()
     for row in daemon.store.list_rows(daemon.options.project):
         journal = Journal(daemon._journal_dir / f"{row.seat_id}.jsonl")
+        def _revoke_row(key_id: str | None = row.key_id) -> bool:
+            return _revoke(daemon, key_id)
+
+        def _journal_event(
+            kind: str, detail: dict[str, Any], name: str = row.name
+        ) -> None:
+            daemon.store.append_event(
+                name, kind, daemon.options.clock(), json.dumps(detail, default=str)
+            )
+
         try:
             outcome = undo_path(
                 journal,
                 target,
                 seat_home=Path(row.seat_home),
-                revoke=lambda key_id=row.key_id: _revoke(daemon, key_id),
-                on_event=lambda kind, detail, name=row.name: daemon.store.append_event(
-                    name, kind, daemon.options.clock(), json.dumps(detail, default=str)
-                ),
+                revoke=_revoke_row,
+                on_event=_journal_event,
             )
         except SupervisorRefused as exc:
             if exc.code == "nothing-to-undo":

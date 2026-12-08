@@ -12,20 +12,19 @@ import pytest
 from fs008_support import (
     MODEL,
     NOW,
-    Harness,
     journal_for,
     make_harness,
     opencode_manifest,
     up_default,
 )
 
+from sabiroute.evidence import CapabilityEvidence
 from sabiroute.harness.supervisor import (
     QuarantineStore,
     SupervisorRefused,
     prune_journals,
     undo_path,
 )
-from sabiroute.evidence import CapabilityEvidence
 
 
 def _seed_restorable(tmp_path: Path) -> Path:
