@@ -1,6 +1,6 @@
 # FS-009: Community harness registry and conformance badges
 
-- **Status:** Proposed — awaiting owner acceptance
+- **Status:** Accepted (2026-12-08, owner) — see `docs/planning/APPROVALS.md`
 - **Date:** 2026-12-08
 - **Phase:** 39 (R-6)
 - **Depends on:** phase 30 conformance runner (`harness/conformance.py`, merged
@@ -164,5 +164,7 @@ One slice, phase 39. Estimated 4 days: badge derivation and record reading
 
 ## Approval
 
-Not yet accepted. This spec is proposed and requires the owner's acceptance
-before phase 39 builds.
+Accepted 2026-12-08 by the SabiRoute owner. The owner's verbatim reply:
+"I ACCEPT phase 39/40 scope, append my signature and start working". Recorded in
+`docs/planning/APPROVALS.md`; D-1 to D-4 accepted at their stated values and
+overturnable by the owner at any time.

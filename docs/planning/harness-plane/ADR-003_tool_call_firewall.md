@@ -1,6 +1,6 @@
 # ADR-003: Tool-call firewall and controlled MCP proxy
 
-- **Status:** Proposed — awaiting owner acceptance
+- **Status:** Accepted (2026-12-08, owner) — see `docs/planning/APPROVALS.md`
 - **Date:** 2026-12-08
 - **Phase:** 40 (L-1)
 - **Depends on:** phase 35 (cross-client memory), TBR-07 tool policy
@@ -142,5 +142,7 @@ benchmark (0.5).
 
 ## Approval
 
-Not yet accepted. This ADR is proposed and requires the owner's acceptance
-before phase 40 builds.
+Accepted 2026-12-08 by the SabiRoute owner. The owner's verbatim reply:
+"I ACCEPT phase 39/40 scope, append my signature and start working". Recorded in
+`docs/planning/APPROVALS.md`; the three open questions are accepted at their
+stated safe defaults and overturnable by the owner at any time.
