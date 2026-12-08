@@ -10,6 +10,7 @@ from typing import Any
 from redis import Redis as SyncRedis
 from redis.asyncio import Redis
 
+from .cache.media_cache import MediaCache, MediaCachePolicy
 from .cache.response_cache import ResponseCache, ResponseCachePolicy
 from .chat.store import SabiChatStore
 from .config.loader import load_config
@@ -174,6 +175,9 @@ class GatewayState:
     response_cache: ResponseCache | None = None
     # TBR-13: conversation store. ``None`` means disabled (D-13-B).
     conversations: ConversationStore | None = None
+    # TBR-16: media cache. ``None`` means disabled (D-16-A), so the request
+    # path never touches media-cache code on an unconfigured gateway.
+    media_cache: MediaCache | None = None
 
 
 class AllowlistStartupError(RuntimeError):
@@ -546,6 +550,20 @@ def build_gateway_state(
         if cache_settings is not None and cache_settings.enabled
         else None
     )
+    media_settings = getattr(config, "media_cache", None)
+    media_cache = (
+        MediaCache(
+            MediaCachePolicy(
+                enabled=media_settings.enabled,
+                max_entries=media_settings.max_entries,
+                max_bytes_total=media_settings.max_bytes_total,
+                max_bytes_per_entry=media_settings.max_bytes_per_entry,
+                ttl_seconds=media_settings.ttl_seconds,
+            )
+        )
+        if media_settings is not None and media_settings.enabled
+        else None
+    )
     conversation_settings = getattr(config, "conversations", None)
     conversations = (
         ConversationStore(
@@ -570,6 +588,7 @@ def build_gateway_state(
         otel=otel,
         response_cache=response_cache,
         conversations=conversations,
+        media_cache=media_cache,
         router=router,
         health=health,
         webhooks=webhooks,
