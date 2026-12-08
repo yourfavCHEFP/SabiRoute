@@ -25,6 +25,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -133,6 +134,53 @@ def agent_card(state: Any) -> dict[str, Any]:
     }
 
 
+async def _settle(
+    request: Request, task: A2ATask, payload: A2ATaskRequest
+) -> None:
+    """Route the task through the gateway and record how it ended.
+
+    The call is in-process (ASGI transport) and carries the caller's own
+    ``Authorization`` header, so the task is subject to exactly the policy,
+    budget and allowlist the key would meet on ``/v1/chat/completions``. A
+    task that fails is ``failed`` with the reason, never left ``working``.
+    """
+    messages = payload.input.get("messages")
+    if not isinstance(messages, list) or not messages:
+        prompt = payload.input.get("prompt") or payload.input.get("text") or ""
+        messages = [{"role": "user", "content": str(prompt)}]
+    headers: dict[str, str] = {}
+    authorization = request.headers.get("authorization")
+    if authorization:
+        headers["Authorization"] = authorization
+    transport = httpx.ASGITransport(app=request.app)
+    try:
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url="http://a2a-internal",
+            timeout=httpx.Timeout(120.0),
+        ) as client:
+            response = await client.post(
+                "/v1/chat/completions",
+                json={"model": payload.model, "messages": messages},
+                headers=headers,
+            )
+    except httpx.HTTPError as exc:
+        task.state = STATE_FAILED
+        task.error = f"gateway transport error: {exc}"
+        return
+    try:
+        body = response.json()
+    except ValueError:
+        body = {}
+    if response.status_code == 200 and isinstance(body, dict):
+        task.state = STATE_COMPLETED
+        task.result = body
+        return
+    task.state = STATE_FAILED
+    detail = body.get("detail") if isinstance(body, dict) else None
+    task.error = str(detail or f"gateway returned {response.status_code}")
+
+
 def build_router(state: Any, settings: A2ASettings) -> APIRouter:
     """The A2A routes. Only called when the feature is enabled."""
     router = APIRouter(tags=["a2a"])
@@ -146,7 +194,7 @@ def build_router(state: Any, settings: A2ASettings) -> APIRouter:
         return agent_card(state)
 
     @router.post("/a2a/tasks", dependencies=[Depends(require_client_key)])
-    def submit_task(
+    async def submit_task(
         payload: A2ATaskRequest,
         request: Request,
     ) -> dict[str, Any]:
@@ -170,6 +218,13 @@ def build_router(state: Any, settings: A2ASettings) -> APIRouter:
             created_at=time.monotonic(),
         )
         store.put(task)
+        # The task settles before the response: a peer that submits and polls
+        # must never find a task parked in ``submitted`` forever. Routing goes
+        # through the gateway's own completions path with the caller's key, so
+        # policy, budgets and usage accounting apply unchanged and the task
+        # shows up in /admin/requests with its true cost.
+        task.state = STATE_WORKING
+        await _settle(request, task, payload)
         return {"id": task.id, "state": task.state, "model": task.model}
 
     @router.get("/a2a/tasks/{task_id}", dependencies=[Depends(require_client_key)])

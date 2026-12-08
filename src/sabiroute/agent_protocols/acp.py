@@ -19,6 +19,7 @@ import ipaddress
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -45,6 +46,14 @@ class UnknownPeerError(LookupError):
 
 class InsecurePeerError(ValueError):
     """Raised at startup when a peer is neither loopback nor tailnet."""
+
+
+class AcpDisabledError(RuntimeError):
+    """Raised when a call is attempted with the ACP client switched off."""
+
+
+class AcpPeerError(RuntimeError):
+    """Raised when a configured peer cannot be reached or answers badly."""
 
 
 def _is_private_host(host: str) -> bool:
@@ -101,6 +110,48 @@ class AcpClient:
             )
         return peer
 
+    async def send(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Hand a request to a configured peer and return its answer.
+
+        ``name`` is the only thing the caller supplies. The address comes from
+        config via :meth:`resolve`, so a request body can never steer this
+        call at a host of its choosing — that is the whole trust boundary
+        (D-15-E). The wire shape is the peer's own: we POST the payload as
+        JSON to the peer's configured ``base_url`` and return what it says.
+        """
+        if not self.enabled:
+            raise AcpDisabledError(
+                "ACP is disabled. No outbound call is made when the client "
+                "is off (D-15-A)."
+            )
+        peer = self.resolve(name)
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(self.settings.timeout_seconds)
+            ) as client:
+                response = await client.post(peer.base_url, json=payload)
+        except httpx.HTTPError as exc:
+            raise AcpPeerError(
+                f"ACP peer {peer.name!r} could not be reached: {exc}"
+            ) from exc
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise AcpPeerError(
+                f"ACP peer {peer.name!r} returned non-JSON "
+                f"(status {response.status_code})."
+            ) from exc
+        if not isinstance(body, dict):
+            raise AcpPeerError(
+                f"ACP peer {peer.name!r} returned {type(body).__name__}, "
+                "not a JSON object."
+            )
+        return {
+            "peer": peer.name,
+            "status": response.status_code,
+            "body": body,
+        }
+
     def status(self) -> dict[str, Any]:
         """Peer names only. A URL is config, not a reading."""
         return {
@@ -112,7 +163,9 @@ class AcpClient:
 
 __all__ = [
     "AcpClient",
+    "AcpDisabledError",
     "AcpPeer",
+    "AcpPeerError",
     "AcpSettings",
     "InsecurePeerError",
     "UnknownPeerError",
