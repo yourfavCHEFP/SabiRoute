@@ -50,6 +50,38 @@ No A2A federation, no remote agent discovery, no agent-card signing in slice 1, 
 - Non-loopback/non-tailnet bind is refused at startup.
 - Full suite, `ruff` and `mypy` clean; live peer interop remains UNVERIFIED (no peer available to test against).
 
+## Live interop — VERIFIED 2026-12-08
+
+The "no peer available" caveat above is now discharged. Two harnesses stand up
+real servers on real loopback ports and speak to them over TCP, which
+`TestClient` (in-process ASGI) never did:
+
+- `scripts/a2a_live_interop.py` — 10/10. Agent card, task submit, task poll,
+  unknown-task 404, unauthenticated 401, allowlist 403, extra-field 422.
+- `scripts/acp_live_interop.py` — 6/6. Disabled client refuses, unknown peer
+  refused, configured peer reached over TCP, non-JSON peer rejected,
+  unreachable peer rejected, public peer refused at startup.
+
+Two defects were found by doing this and are fixed in the same change:
+
+1. **A2A tasks never settled.** `STATE_WORKING`, `STATE_COMPLETED` and
+   `STATE_FAILED` were defined and exported but never assigned, so every task
+   stayed `submitted` forever and acceptance line 46 was not met. `submit_task`
+   now routes the task through the gateway's own `/v1/chat/completions`
+   in-process with the caller's key, so policy, budgets and usage accounting
+   apply unchanged, and records `completed`/`failed` before responding.
+2. **ACP had no outbound call.** `AcpClient` resolved a peer name to a URL and
+   stopped; nothing ever dialled a peer, so "live ACP interop" had nothing to
+   test. `AcpClient.send(name, payload)` now POSTs to the configured peer and
+   returns its answer, raising `AcpDisabledError`, `UnknownPeerError` or
+   `AcpPeerError` as appropriate. The address still comes only from config
+   (D-15-E), so the trust boundary is unchanged.
+
+`tests/test_tbr15_agent_protocols.py::test_a2a_accepts_a_model_inside_the_allowlist`
+was amended: it asserted the stub's `submitted` state, which encoded defect 1.
+It now asserts the allowlist intent (200 with an id, not 403) and that the
+task reaches a terminal state.
+
 ## Approval
 
 Accepted 2026-12-07. Owner signed in `docs/planning/TBR-14-TBR-17-SIGNATURE.md`; recorded in `APPROVALS.md`.

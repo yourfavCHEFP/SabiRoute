@@ -20,6 +20,8 @@ from conftest import (
 from fastapi.testclient import TestClient
 
 from sabiroute.agent_protocols.a2a import (
+    STATE_COMPLETED,
+    STATE_FAILED,
     STATE_SUBMITTED,
     A2ASettings,
     A2ATask,
@@ -130,7 +132,14 @@ def test_a2a_accepts_a_model_inside_the_allowlist() -> None:
             json={"model": "only-this-model", "input": {}},
         )
     assert response.status_code == 200
-    assert response.json()["state"] == STATE_SUBMITTED
+    body = response.json()
+    # D-15-B is about the allowlist, not the outcome: the task is accepted
+    # (200, an id) rather than refused with 403. It then settles — here to
+    # ``failed``, because ``only-this-model`` is in the key's allowlist but
+    # not in the registry, so routing cannot serve it. What must never happen
+    # is a task parked in ``submitted``/``working``.
+    assert body["id"]
+    assert body["state"] in (STATE_COMPLETED, STATE_FAILED)
 
 
 def test_task_store_evicts_the_oldest_at_the_cap() -> None:
