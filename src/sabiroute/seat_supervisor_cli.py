@@ -21,8 +21,11 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from .harness.loader import ManifestRegistry
 from .harness.render import Journal
@@ -149,9 +152,7 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
         elif verb == "exec":
             code = _exec(daemon, rest, positional, cli)
         elif verb == "exec-team":
-            raise SupervisorRefused(
-                "not_in_slice", "exec-team lands in phase 37 (team spec §9)"
-            )
+            return _exec_team(daemon, rest, cli, as_json=as_json)
         elif verb == "undo":
             code = _undo(daemon, positional, cli, as_json=as_json)
         elif verb == "prune-journal":
@@ -249,6 +250,113 @@ def _up(
         rate_limit=_option(rest, "--rate-limit"),
     )
     _emit(cli.stdout, row.to_dict(), as_json="--json" in rest)
+    return EXIT_OK
+
+
+def _team_budget_cap(settings: object) -> Decimal | None:
+    raw = getattr(settings, "team_budget_cap_usd", None)
+    if raw is None:
+        return None
+    try:
+        return Decimal(str(raw))
+    except (InvalidOperation, ValueError) as exc:
+        raise SupervisorRefused(
+            "invalid_budget", f"team_budget_cap_usd is not a number: {raw!r}"
+        ) from exc
+
+
+def _exec_team(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """Start a whole crew from ``sabicrew.yaml`` (§9 rules 3-8).
+
+    The file is validated and every seat resolved before the first process
+    starts, so a bad file never leaves a partial crew. A failure during the
+    sequential start rolls back every seat already started.
+    """
+
+    from .team import (
+        TEAM_FILE_NAME,
+        TeamSpecError,
+        parse_team_spec,
+        plan_team,
+        render_plan,
+    )
+
+    raw_path = _option(rest, "--team")
+    if not raw_path:
+        raise SupervisorRefused("usage", "exec-team requires --team <file>")
+    path = Path(raw_path).expanduser()
+    if path.is_dir():
+        path = path / TEAM_FILE_NAME
+    if not path.exists():
+        raise SupervisorRefused("team_not_found", f"no team file at {path}")
+
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise SupervisorRefused("invalid_yaml", f"{path}: {exc}") from exc
+
+    try:
+        spec = parse_team_spec(document, path=str(path))
+        plan = plan_team(
+            spec,
+            registry=cli.deps.registry,
+            gate=lambda manifest, model: cli.deps.seat_service.check_gate(
+                manifest, virtual_model=model
+            ),
+            live_seat_names=(row.name for row in daemon.store.list_rows()),
+            budget_cap_usd=_team_budget_cap(cli.deps.settings),
+            path=str(path),
+        )
+    except TeamSpecError as exc:
+        raise SupervisorRefused(exc.code, exc.detail) from exc
+
+    if "--dry-run" in rest:
+        cli.stdout(render_plan(plan))
+        return EXIT_OK
+
+    started: list[str] = []
+    try:
+        for seat in plan.seats:
+            entry = cli.deps.registry.get(seat.harness)
+            if entry is None:  # plan_team already refused this; defensive only
+                raise SupervisorRefused(
+                    "unknown_harness", f"harness {seat.harness!r} vanished"
+                )
+            daemon.up(
+                name=seat.name,
+                manifest=entry.manifest,
+                virtual_model=seat.model,
+                known_models=cli.deps.known_models or frozenset(),
+                requested_mode=seat.permissions,
+                cwd=Path(seat.cwd) if seat.cwd != "." else None,
+                budget_usd=str(seat.budget_usd) if seat.budget_usd is not None else None,
+            )
+            started.append(seat.name)
+    except Exception:
+        for name in reversed(started):
+            try:
+                daemon.down(name)
+            except Exception:  # noqa: BLE001 - rollback must not mask the cause
+                pass
+        raise
+
+    _emit(
+        cli.stdout,
+        {
+            "team": plan.name,
+            "project": plan.project,
+            "restart_policy": plan.restart_policy,
+            "started": started,
+            "total_budget_usd": str(plan.total_budget_usd),
+        },
+        as_json=as_json,
+    )
     return EXIT_OK
 
 
