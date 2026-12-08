@@ -19,6 +19,7 @@ through the injected ``SupervisorDaemon``.
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -74,6 +75,58 @@ class SupervisorCliDependencies:
     deps: SeatCliDependencies
     tmux_available: bool | None = None
     stdout: Callable[[str], None] = print
+    attach_terminal: Callable[[str], int] | None = None
+
+
+def _bridge(relay_path: str) -> int:
+    """Connect the caller's terminal to the seat PTY relay (§4.2).
+
+    Raw mode, bidirectional pump, ``Ctrl-]`` detaches without touching the
+    seat. The relay is a 0600 unix socket owned by the supervisor.
+    """
+
+    import select
+    import socket
+    import sys
+    import termios
+    import tty
+
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.connect(relay_path)
+    except OSError as exc:
+        raise SupervisorRefused(
+            "attach_unavailable", f"cannot reach the seat relay: {exc}"
+        ) from exc
+    stdin_fd = sys.stdin.fileno()
+    stdout_fd = sys.stdout.fileno()
+    saved = None
+    if sys.stdin.isatty():
+        saved = termios.tcgetattr(stdin_fd)
+        tty.setraw(stdin_fd)
+    try:
+        while True:
+            readable, _, _ = select.select([sock, stdin_fd], [], [], 0.2)
+            if sock in readable:
+                data = sock.recv(4096)
+                if not data:
+                    break
+                os.write(stdout_fd, data)
+            if stdin_fd in readable:
+                data = os.read(stdin_fd, 4096)
+                if not data:
+                    break
+                if b"\x1d" in data:  # Ctrl-] detaches
+                    head = data.split(b"\x1d", 1)[0]
+                    if head:
+                        sock.sendall(head)
+                    break
+                sock.sendall(data)
+    finally:
+        if saved is not None:
+            termios.tcsetattr(stdin_fd, termios.TCSADRAIN, saved)
+        sock.close()
+    return EXIT_OK
 
 
 def _flag_off_refusal(stdout: Callable[[str], None]) -> int:
@@ -148,11 +201,7 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
         elif verb == "attach":
             if not positional:
                 raise SupervisorRefused("usage", "seat attach requires a seat name")
-            _emit(
-                cli.stdout,
-                daemon.attach(positional[0], tmux_available=cli.tmux_available),
-                as_json=as_json,
-            )
+            code = _attach(daemon, rest, positional[0], cli, as_json=as_json)
         elif verb == "exec":
             code = _exec(daemon, rest, positional, cli)
         elif verb == "exec-team":
@@ -256,6 +305,7 @@ def _up(
         cwd=Path(cwd_raw) if cwd_raw else None,
         budget_usd=_option(rest, "--budget-usd"),
         rate_limit=_option(rest, "--rate-limit"),
+        restart_policy="on-failure" if "--on-failure" in rest else "none",
     )
     _emit(cli.stdout, row.to_dict(), as_json="--json" in rest)
     return EXIT_OK
@@ -346,6 +396,7 @@ def _exec_team(
                 requested_mode=seat.permission_profile,
                 cwd=Path(seat.cwd) if seat.cwd != "." else None,
                 budget_usd=str(seat.budget_usd) if seat.budget_usd is not None else None,
+                restart_policy=plan.restart_policy,
             )
             started.append(seat.name)
     except Exception:
@@ -552,6 +603,36 @@ def _down(
     return EXIT_OK
 
 
+def _attach(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    name: str,
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """``seat attach``: tmux session, or the degraded foreground bridge (§4.2)."""
+
+    if "--bridge" in rest:
+        # Internal pane mode: the tmux pane runs this to reach the relay.
+        relay = daemon._relay_path(name)
+        return (cli.attach_terminal or _bridge)(str(relay))
+    result = daemon.attach(name, tmux_available=cli.tmux_available)
+    _emit(cli.stdout, result, as_json=as_json)
+    if result["mode"] == "tmux":
+        import subprocess
+
+        subprocess.run(["tmux", "attach-session", "-t", result["session"]], check=False)
+        return EXIT_OK
+    relay = result.get("relay")
+    if relay is None:
+        raise SupervisorRefused(
+            "attach_unavailable",
+            f"seat {name!r} has no live PTY to attach to",
+        )
+    return (cli.attach_terminal or _bridge)(relay)
+
+
 def _exec(
     daemon: SupervisorDaemon,
     rest: Sequence[str],
@@ -586,7 +667,6 @@ def _exec(
         row.seat_id,
         daemon.options.telemetry_store,
         timeout_s=float(timeout_raw or daemon.options.settings.ready_timeout_s),
-        sleep=lambda _: None,
     )
     _emit(
         cli.stdout,
@@ -598,7 +678,8 @@ def _exec(
         },
         as_json="--json" in rest,
     )
-    return EXIT_OK
+    # §2/§18.12: exec attaches the caller's terminal to the running seat.
+    return _attach(daemon, rest, row.name, cli, as_json=False)
 
 
 def _undo(
@@ -650,6 +731,16 @@ def _undo(
     raise SupervisorRefused("nothing-to-undo", f"no journaled write for {target}")
 
 
+def main(argv: Sequence[str] | None = None) -> int:
+    """Module entry point: the tmux pane runs ``-m ... attach <name> --bridge``."""
+
+    from .seat_cli import _bootstrap_supervisor_deps
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    deps = _bootstrap_supervisor_deps(args)
+    return run_supervisor_verb(args, SupervisorCliDependencies(deps=deps))
+
+
 def _revoke(daemon: SupervisorDaemon, key_id: str | None) -> bool:
     if key_id is None:
         return False
@@ -660,3 +751,7 @@ def _revoke(daemon: SupervisorDaemon, key_id: str | None) -> bool:
 
 
 __all__ = ["SUPERVISOR_VERBS", "SupervisorCliDependencies", "run_supervisor_verb"]
+
+
+if __name__ == "__main__":  # pragma: no cover - exercised via subprocess
+    raise SystemExit(main())

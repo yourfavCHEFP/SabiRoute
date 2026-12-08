@@ -427,7 +427,8 @@ def test_resume_supported_vs_fresh(tmp_path: Path) -> None:
 
 def test_exit_code_and_signal_captured(tmp_path: Path) -> None:
     h = make_harness(tmp_path)
-    up_default(h)
+    # §7: restarts are opt-in, so the decision test opts in.
+    up_default(h, restart_policy="on-failure")
     decision = h.daemon.seat_exit("dev", 137, None)
     assert decision.action == "restart"
     assert decision.delay_s == 30.0

@@ -3,7 +3,8 @@
 Prints ``SEAT_READY`` on stdout once, then behaves per ``STUB_MODE``:
 
 * ``sleep``  — stay alive until signalled (default);
-* ``exit7``  — exit immediately with code 7.
+* ``exit7``  — exit immediately with code 7;
+* ``echo``   — echo stdin back to stdout (proves the attach relay).
 
 Used by ``tests/test_fs008_supervisor_lifecycle.py`` to prove the real
 ``PtySpawner`` path (setsid, process-group teardown, exit capture) without
@@ -22,6 +23,11 @@ def main() -> int:
     print("SEAT_READY", flush=True)
     if mode == "exit7":
         return 7
+    if mode == "echo":
+        for line in sys.stdin:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+        return 0
     # Stay reachable for SIGTERM/process-group teardown.
     while True:
         time.sleep(0.1)

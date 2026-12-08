@@ -17,20 +17,27 @@ event, or a PTY capture.
 from __future__ import annotations
 
 import hashlib
+import hashlib
 import json
 import os
 import re
+import select
 import shutil
 import signal
+import socket
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Protocol, cast
 
+from ..security.keys import ApiKeyRateLimit
 from .errors import HarnessManifestError
 from .model import FULL_ACCESS_MODES, HarnessManifest
 from .render import (
@@ -42,7 +49,7 @@ from .render import (
     render_text,
     seat_environment,
 )
-from .seats import SeatRefused, SeatService
+from .seats import SeatBudget, SeatRefused, SeatService
 from .telemetry import TelemetryStore, infer_state
 
 # --- exit codes (§2) -------------------------------------------------------
@@ -146,6 +153,7 @@ class SupervisorSeatRow:
     no_restart_reason: str | None = None
     budget_usd: str | None = None
     rate_limit: str | None = None
+    restart_policy: str = "none"
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {}
@@ -325,11 +333,14 @@ def decide_restart(
 ) -> RestartDecision:
     """Decide whether a crashed seat restarts, and when (§7).
 
-    An operator ``down`` or a key revoked for budget/security never
+    §7 default is ``none``: a seat that exits stays exited unless the seat
+    was started with ``--on-failure``. An operator ``down`` or a key revoked for budget/security never
     restarts; the condition is recorded so ``seat ps`` can surface it.
     After 5 cumulative restarts the seat needs manual intervention.
     """
 
+    if row.restart_policy != "on-failure":
+        return RestartDecision("none", 0.0, "policy_none")
     if stop_reason in NO_RESTART_REASONS:
         return RestartDecision("none", 0.0, stop_reason or "suppressed")
     if row.cumulative_restarts >= RESTART_CUMULATIVE_CAP:
@@ -613,6 +624,31 @@ class PtySpawnHandle:
     master_fd: int
     log_path: Path
     canaries: tuple[str, ...] = ()
+    subscribers: list[Any] = field(default_factory=list)
+    _sub_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def subscribe(self, conn: Any) -> None:
+        """Register an attached terminal; the mirror thread fans out to it."""
+
+        with self._sub_lock:
+            self.subscribers.append(conn)
+
+    def unsubscribe(self, conn: Any) -> None:
+        with self._sub_lock:
+            try:
+                self.subscribers.remove(conn)
+            except ValueError:
+                pass
+
+    def broadcast(self, chunk: bytes) -> None:
+        """Send one PTY chunk to every attached terminal (§4.2)."""
+
+        with self._sub_lock:
+            for conn in list(self.subscribers):
+                try:
+                    conn.sendall(chunk)
+                except OSError:
+                    self.subscribers.remove(conn)
 
     def terminate(self, grace_s: float) -> tuple[int | None, int | None]:
         try:
@@ -685,6 +721,18 @@ class PtySpawner:
             close_fds=True,
         )
         os.close(slave_fd)
+        try:
+            tty_name = os.ttyname(master_fd)
+        except (OSError, ValueError):  # pragma: no cover - platform backstop
+            tty_name = f"pts-{master_fd}"
+        handle = PtySpawnHandle(
+            pid=process.pid,
+            master_path=tty_name if tty_name.startswith("/dev/") else f"/dev/{tty_name}",
+            process=process,
+            master_fd=master_fd,
+            log_path=log_path,
+            canaries=self.canaries,
+        )
 
         def mirror() -> None:
             try:
@@ -692,6 +740,7 @@ class PtySpawner:
                     chunk = os.read(master_fd, 4096)
                     if not chunk:
                         break
+                    handle.broadcast(chunk)
                     with open(log_path, "ab") as stream:
                         stream.write(
                             redact_capture(
@@ -703,18 +752,7 @@ class PtySpawner:
 
         thread = threading.Thread(target=mirror, daemon=True)
         thread.start()
-        try:
-            tty_name = os.ttyname(master_fd)
-        except (OSError, ValueError):  # pragma: no cover - platform backstop
-            tty_name = f"pts-{master_fd}"
-        return PtySpawnHandle(
-            pid=process.pid,
-            master_path=tty_name if tty_name.startswith("/dev/") else f"/dev/{tty_name}",
-            process=process,
-            master_fd=master_fd,
-            log_path=log_path,
-            canaries=self.canaries,
-        )
+        return handle
 
 
 class FakeSpawnHandle:
@@ -869,6 +907,43 @@ def resolve_permission(
     return profile
 
 
+def _seat_budget(raw: str | None) -> SeatBudget | None:
+    """Parse ``--budget-usd`` into the seat-local daily ceiling (§6.3)."""
+
+    if raw is None:
+        return None
+    try:
+        value = Decimal(raw)
+    except InvalidOperation as exc:
+        raise SupervisorRefused(
+            "invalid_budget", f"--budget-usd {raw!r} is not a decimal number"
+        ) from exc
+    if value <= 0:
+        raise SupervisorRefused("invalid_budget", "--budget-usd must be positive")
+    return SeatBudget(daily_cost_usd=value)
+
+
+def _rate_limit(raw: str | None) -> ApiKeyRateLimit | None:
+    """Parse ``--rate-limit <rpm>[/<burst>]`` into the key rate limit (§6.3)."""
+
+    if raw is None:
+        return None
+    parts = raw.split("/")
+    try:
+        rpm = int(parts[0])
+        burst = int(parts[1]) if len(parts) > 1 else rpm
+    except ValueError as exc:
+        raise SupervisorRefused(
+            "invalid_rate_limit",
+            f"--rate-limit {raw!r} must be <requests-per-minute>[/<burst>]",
+        ) from exc
+    if rpm < 1 or burst < 1:
+        raise SupervisorRefused(
+            "invalid_rate_limit", "--rate-limit values must be positive"
+        )
+    return ApiKeyRateLimit(requests_per_minute=rpm, burst_capacity=burst)
+
+
 # --- the daemon (§1) ---------------------------------------------------------
 
 
@@ -884,6 +959,7 @@ class DaemonOptions:
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     scheduler: Callable[[float, Callable[[], None]], Any] | None = None
     canaries: Sequence[str] = ()
+    tmux_runner: Callable[[Sequence[str]], Any] | None = None
 
 
 class SupervisorDaemon:
@@ -899,6 +975,8 @@ class SupervisorDaemon:
             options.state_dir / "supervisor" / "quarantine.json"
         )
         self.handles: dict[str, Any] = {}
+        self.monitors: dict[str, threading.Thread] = {}
+        self._relays: dict[str, tuple[Any, threading.Event, threading.Thread]] = {}
         self.timers: list[Any] = []
         self._last_activity = options.clock()
         self._journal_dir = options.state_dir / "journals"
@@ -928,21 +1006,53 @@ class SupervisorDaemon:
         return outcome
 
     def adopt_orphans(self) -> None:
-        """Re-parent survivors or mark and revoke the dead (§1 crash row)."""
+        """Adopt a live process bound to its PTY; orphan and revoke the dead.
+
+        §1: a supervisor restart must not kill healthy seats. A row whose PID
+        is alive and whose PTY device still exists is adopted (the key stays
+        valid); only a dead PID or a lost PTY is orphaned and revoked.
+        """
 
         for row in self.store.list_rows(self.options.project):
             if row.status not in LIVE_STATUSES:
                 continue
-            if row.pid is not None and row.name in self.handles:
-                continue  # adopted in-process
+            if row.name in self.handles:
+                continue  # already owned in-process
+            if self._adoptable(row):
+                self.store.append_event(
+                    row.name,
+                    "seat.adopted",
+                    self.options.clock(),
+                    f"pid={row.pid} pty={row.pty_master_path}",
+                )
+                continue
             self.store.save_row(replace(row, status="orphaned"))
             self._revoke(row)
             self.store.append_event(
                 row.name, "seat.orphaned", self.options.clock(), f"pid={row.pid}"
             )
 
+    @staticmethod
+    def _adoptable(row: SupervisorSeatRow) -> bool:
+        """A live PID bound to the expected PTY is adopted, never killed (§1)."""
+
+        if row.pid is None or not pid_alive(row.pid):
+            return False
+        if not row.pty_master_path:
+            return False
+        return Path(row.pty_master_path).exists()
+
     def stop(self, reason: str = "supervisor shutdown") -> None:
         self._stop_requested = True
+        for server, stop, _thread in self._relays.values():
+            stop.set()
+            try:
+                server.close()
+            except OSError:
+                pass
+        for name in list(self._relays):
+            self._relay_path(name).unlink(missing_ok=True)
+        self._relays.clear()
         for timer in self.timers:
             try:
                 timer.cancel()
@@ -1006,6 +1116,7 @@ class SupervisorDaemon:
         cwd: Path | None = None,
         budget_usd: str | None = None,
         rate_limit: str | None = None,
+        restart_policy: str = "none",
         restart_count: int = 0,
         cumulative_restarts: int = 0,
     ) -> SupervisorSeatRow:
@@ -1038,6 +1149,8 @@ class SupervisorDaemon:
         work_dir = (cwd or self.options.project_dir).resolve()
         home = self.root / "seats" / name  # D-3
 
+        budget = _seat_budget(budget_usd)
+        rate = _rate_limit(rate_limit)
         try:
             seat, plaintext = self.options.service.create_seat(
                 manifest,
@@ -1047,6 +1160,8 @@ class SupervisorDaemon:
                 created_by="sabiroute seat up",
                 permission_profile=profile,
                 escalation_reason=reason,
+                budget=budget,
+                rate_limit=rate,
             )
         except SeatRefused as exc:
             if sha is not None and exc.code in GATE_REFUSAL_CODES:
@@ -1118,9 +1233,16 @@ class SupervisorDaemon:
             status="up",
             budget_usd=budget_usd,
             rate_limit=rate_limit,
+            restart_policy=restart_policy,
         )
         self.handles[name] = handle
         self.store.save_row(row)
+        # Start watching only after the row exists: a fast crash must find
+        # its row, or the restart policy would silently miss it.
+        self._start_exit_monitor(name, handle)
+        # The relay lives as long as the seat: a separate CLI process can
+        # then attach without owning the PTY master (§4.2).
+        self._ensure_relay(name)
         self.store.append_event(
             name,
             "seat.started",
@@ -1138,6 +1260,48 @@ class SupervisorDaemon:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _start_exit_monitor(self, name: str, handle: Any) -> None:
+        """Watch the child and feed its exit into the restart policy (§7).
+
+        Without this the policy is unreachable: nothing else observes a seat
+        process dying. The monitor only acts while its handle is still the
+        current one, so an operator ``down`` never looks like a crash.
+        """
+
+        process = getattr(handle, "process", None)
+        if process is None:
+            return
+
+        def watch() -> None:
+            try:
+                status = process.wait()
+            except Exception:  # noqa: BLE001 - a dead child is not an error
+                return
+            if self.handles.get(name) is not handle:
+                return  # downed or replaced; not a crash
+            sig = -status if status is not None and status < 0 else None
+            code = None if sig is not None else status
+            try:
+                self.seat_exit(name, code, sig)
+            except SupervisorRefused:
+                pass
+
+        thread = threading.Thread(target=watch, daemon=True)
+        thread.start()
+        self.monitors[name] = thread
+
+    def _close_relay(self, name: str) -> None:
+        entry = self._relays.pop(name, None)
+        if entry is None:
+            return
+        server, stop, _thread = entry
+        stop.set()
+        try:
+            server.close()
+        except OSError:
+            pass
+        self._relay_path(name).unlink(missing_ok=True)
+
     def down(self, name: str, *, operator: bool = True) -> SupervisorSeatRow:
         """SIGTERM the process group, 10 s, SIGKILL; revoke; journal (§2)."""
 
@@ -1145,6 +1309,7 @@ class SupervisorDaemon:
         if row is None or row.status not in LIVE_STATUSES:
             raise SupervisorRefused("seat_not_running", f"seat {name!r} is not up")
         handle = self.handles.pop(name, None)
+        self._close_relay(name)
         exit_code: int | None = None
         sig: int | None = None
         if handle is not None:
@@ -1196,8 +1361,14 @@ class SupervisorDaemon:
             raise SupervisorRefused("seat_not_found", f"seat {name!r} is unknown")
         now = self.options.clock()
         cap = min(self.options.settings.restart_cap, 5)
-        decision = decide_restart(row, stop_reason=None, cap=cap)
+        stop_reason = row.no_restart_reason
+        if stop_reason is None and row.key_id is not None:
+            binding = self.options.service.store.get_key_binding(row.key_id)
+            if binding is not None and binding.revoked_at is not None:
+                stop_reason = "key_revoked"
+        decision = decide_restart(row, stop_reason=stop_reason, cap=cap)
         self.handles.pop(name, None)
+        self._close_relay(name)
         if decision.action == "restart":
             updated = replace(
                 row,
@@ -1415,6 +1586,77 @@ class SupervisorDaemon:
             text = "\n".join(lines[-tail:])
         return text
 
+    def _relay_path(self, name: str) -> Path:
+        """A short, stable socket path: AF_UNIX caps paths at ~104 bytes."""
+
+        digest = hashlib.sha256(
+            f"{self.options.project}\0{name}".encode("utf-8")
+        ).hexdigest()[:16]
+        return Path(tempfile.gettempdir()) / f"sabiroute-attach-{digest}.sock"
+
+    def _ensure_relay(self, name: str) -> Path | None:
+        """Start (once) the socket relay bridging the seat PTY (§4.2).
+
+        The supervisor owns the PTY master, so a human terminal cannot open
+        it directly. The relay accepts one client at a time on a 0600 unix
+        socket: client bytes go to the master, and the mirror thread fans
+        PTY output out to every attached client.
+        """
+
+        handle = self.handles.get(name)
+        master_fd = getattr(handle, "master_fd", None)
+        if handle is None or master_fd is None:
+            return None
+        path = self._relay_path(name)
+        if name in self._relays:
+            return path
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path.unlink(missing_ok=True)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(path))
+        os.chmod(path, 0o600)
+        server.listen(1)
+        stop = threading.Event()
+
+        def serve() -> None:
+            while not stop.is_set():
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    break
+                handle.subscribe(conn)
+                try:
+                    while not stop.is_set():
+                        data = conn.recv(4096)
+                        if not data:
+                            break
+                        os.write(master_fd, data)
+                except OSError:
+                    pass
+                finally:
+                    handle.unsubscribe(conn)
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        self._relays[name] = (server, stop, thread)
+        return path
+
+    def _bridge_command(self, name: str) -> list[str]:
+        """The pane command that connects a terminal to the relay (§4.2)."""
+
+        return [
+            sys.executable,
+            "-m",
+            "sabiroute.seat_supervisor_cli",
+            "attach",
+            name,
+            "--bridge",
+        ]
+
     def attach(self, name: str, *, tmux_available: bool | None = None) -> dict[str, Any]:
         """Attach a human terminal (§4.2): tmux session, or degraded foreground."""
 
@@ -1423,18 +1665,37 @@ class SupervisorDaemon:
             raise SupervisorRefused("seat_not_running", f"seat {name!r} is not up")
         if tmux_available is None:
             tmux_available = shutil.which("tmux") is not None
+        relay_path = self._relay_path(name)
+        relay = relay_path if relay_path.exists() else None
         session = f"sabiroute-{self.options.project}-{name}"
         if tmux_available:
-            updated = replace(row, attach_tmux_session=session)
-            self.store.save_row(updated)
-            return {
-                "mode": "tmux",
-                "session": session,
-                "detail": f"tmux attach -t {session}; detach with Ctrl-b d",
-            }
+            runner = self.options.tmux_runner or subprocess.run
+            try:
+                runner(
+                    [
+                        "tmux",
+                        "new-session",
+                        "-d",
+                        "-s",
+                        session,
+                        *self._bridge_command(name),
+                    ]
+                )
+            except (OSError, subprocess.CalledProcessError):
+                tmux_available = False
+            else:
+                updated = replace(row, attach_tmux_session=session)
+                self.store.save_row(updated)
+                return {
+                    "mode": "tmux",
+                    "session": session,
+                    "relay": str(relay) if relay is not None else None,
+                    "detail": f"tmux attach -t {session}; detach with Ctrl-b d",
+                }
         return {
             "mode": "foreground",
             "session": None,
+            "relay": str(relay) if relay is not None else None,
             "detail": "[degraded attach: no tmux; detach with Ctrl-]",
         }
 

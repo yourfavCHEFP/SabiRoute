@@ -78,6 +78,8 @@ class MemoryKeyIssuer:
         self.records: dict[str, ApiKeyRecord] = {}
         self.plaintexts: dict[str, str] = {}
         self.revoked: list[str] = []
+        self.budgets: dict[str, ApiKeyBudget] = {}
+        self.limits: dict[str, ApiKeyRateLimit] = {}
         self._next = 1
 
     def issue_seat_key(
@@ -106,9 +108,11 @@ class MemoryKeyIssuer:
         return record, plaintext
 
     def set_budget(self, key_id: str, budget: ApiKeyBudget) -> bool:
+        self.budgets[key_id] = budget
         return True
 
     def set_rate_limit(self, key_id: str, limit: ApiKeyRateLimit) -> bool:
+        self.limits[key_id] = limit
         return True
 
     def revoke(self, key_id: str, at: datetime) -> bool:
