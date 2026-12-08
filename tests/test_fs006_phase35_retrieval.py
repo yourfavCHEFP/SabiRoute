@@ -12,17 +12,17 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import StubLiteLLMClient
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import (
+    JSON,
     Column,
     DateTime,
     Integer,
-    JSON,
     MetaData,
     Numeric,
     String,
@@ -32,8 +32,6 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.pool import StaticPool
-
-from pydantic import ValidationError
 
 from sabiroute.config.models import MemoryPolicy, SabiRouteConfig
 from sabiroute.config.validation import validate_config

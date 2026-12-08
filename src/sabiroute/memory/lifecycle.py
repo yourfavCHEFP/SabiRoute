@@ -73,6 +73,12 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value
 
 
+def _iso(value: datetime | None) -> str | None:
+    """ISO-8601 text for a nullable timestamp, or None when absent."""
+    normalized = _as_utc(value)
+    return normalized.isoformat() if normalized is not None else None
+
+
 def _row_to_dict(row: Any) -> dict[str, Any]:
     return {
         "fact_id": row.fact_id,
@@ -83,10 +89,10 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
         "source_client": row.source_client,
         "proposed_by": row.proposed_by,
         "accepted_by": row.accepted_by,
-        "accepted_at": _as_utc(row.accepted_at).isoformat() if row.accepted_at else None,
-        "expires_at": _as_utc(row.expires_at).isoformat() if row.expires_at else None,
+        "accepted_at": _iso(row.accepted_at),
+        "expires_at": _iso(row.expires_at),
         "supersedes": row.supersedes,
-        "created_at": _as_utc(row.created_at).isoformat() if row.created_at else None,
+        "created_at": _iso(row.created_at),
     }
 
 

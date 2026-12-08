@@ -27,8 +27,8 @@ from typing import Any
 
 from ..config.models import SabiRouteConfig
 from ..memory.lifecycle import (
-    LifecycleError,
     MAX_FACT_CHARS,
+    LifecycleError,
     accept,
     delete_fact,
     propose,
@@ -149,7 +149,7 @@ def build_fixture(
     adversarial["canary_bearing"] = 1
 
     # Duplicate content: the lifecycle refuses it at proposal time.
-    duplicate = {"raised": None}
+    duplicate: dict[str, str | None] = {"raised": None}
     try:
         propose(
             engine,
@@ -163,7 +163,7 @@ def build_fixture(
         duplicate["raised"] = exc.kind
 
     # Oversize content: refused at proposal time (501 characters).
-    oversize = {"raised": None}
+    oversize: dict[str, str | None] = {"raised": None}
     try:
         propose(
             engine,

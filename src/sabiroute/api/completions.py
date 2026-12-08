@@ -38,8 +38,10 @@ from ..memory.injection import INJECTION_HEADER
 from ..memory.lifecycle import get_settings as get_memory_settings
 from ..memory.retrieval import (
     RetrievalOutcome,
-    assemble as assemble_memory,
     memory_cap_bytes,
+)
+from ..memory.retrieval import (
+    assemble as assemble_memory,
 )
 from ..memory.trust import Capability as MemoryCapability
 from ..memory.trust import can_read as memory_can_read
@@ -1872,7 +1874,7 @@ async def chat_completions(
                         memory_injected_messages = list(attempt_messages)
                         edited_system = dict(system_message)
                         edited_system["content"] = (
-                            system_content + "\n" + memory_outcome.payload
+                            system_content + "\n" + (memory_outcome.payload or "")
                         )
                         memory_injected_messages[system_index] = edited_system
     # The reservation covers memory only while the block is actually

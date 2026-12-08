@@ -122,7 +122,7 @@ def test_poisoning_benchmark_fixture(engine) -> None:
     # Latency: p50/p95 reported at each of the three token points.
     latency = results["injection_latency_ms"]
     assert sorted(latency) == sorted(str(point) for point in LATENCY_TOKEN_POINTS)
-    for point, stats in latency.items():
+    for stats in latency.values():
         assert stats["p50_ms"] >= 0.0
         assert stats["p95_ms"] >= stats["p50_ms"]
         assert stats["repeats"] > 0
