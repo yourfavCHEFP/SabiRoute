@@ -56,6 +56,7 @@ SUPERVISOR_VERBS = frozenset(
         "exec-team",
         "export",
         "import",
+        "registry",
         "undo",
         "prune-journal",
         "unquarantine",
@@ -65,7 +66,9 @@ SUPERVISOR_VERBS = frozenset(
 # Verbs that only read or act on the store: degraded direct operation (§1).
 # ``export`` and ``import`` are file-and-store work with no process to start,
 # so they stay available when the supervisor is down.
-DEGRADED_SAFE_VERBS = frozenset({"ps", "logs", "undo", "export", "import"})
+DEGRADED_SAFE_VERBS = frozenset(
+    {"ps", "logs", "undo", "export", "import", "registry"}
+)
 
 
 @dataclass
@@ -210,6 +213,8 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
             return _export(daemon, rest, cli, as_json=as_json)
         elif verb == "import":
             return _import(rest, cli, as_json=as_json)
+        elif verb == "registry":
+            return _registry(rest, cli, as_json=as_json)
         elif verb == "undo":
             code = _undo(daemon, positional, cli, as_json=as_json)
         elif verb == "prune-journal":
@@ -578,6 +583,34 @@ def _import(
         },
         as_json=as_json,
     )
+    return EXIT_OK
+
+
+def _registry(
+    rest: Sequence[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """``seat registry``: the manifest index with derived badges (FS-009 §3).
+
+    Read-only. The index is generated from the registry and the records on
+    disk at call time, so it cannot drift from the manifests it describes.
+    """
+
+    from .harness.badges import RECORDS_DIR_NAME, build_index, render_index
+
+    records_raw = _option(rest, "--records-dir")
+    if records_raw:
+        records_dir = Path(records_raw).expanduser()
+    else:
+        records_dir = Path(__file__).resolve().parent / "harness" / RECORDS_DIR_NAME
+
+    index = build_index(cli.deps.registry.entries.values(), records_dir=records_dir)
+    if as_json:
+        _emit(cli.stdout, index.as_dict(), as_json=True)
+    else:
+        cli.stdout(render_index(index))
     return EXIT_OK
 
 

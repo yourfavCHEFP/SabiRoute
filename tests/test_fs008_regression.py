@@ -56,6 +56,7 @@ def test_flag_off_all_seat_ops_refuse(tmp_path: Path) -> None:
         "exec": ["exec", "dev"],
         "exec-team": ["exec-team", "dev"],
     "export": ["export", "--rig", "crew"],
+    "registry": ["registry"],
     "import": [
         "import",
         "--rig-spec",
