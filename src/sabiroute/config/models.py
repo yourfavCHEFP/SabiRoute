@@ -3,13 +3,38 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..agent_protocols.a2a import A2ASettings
 from ..agent_protocols.acp import AcpSettings
 from ..capabilities import Capability, CapabilityDeclaration
+
+#: Hosts that mean "this machine". FS-010 §5 refuses a ``kind: local``
+#: deployment whose ``api_base`` resolves anywhere else.
+_LOOPBACK_HOSTS: frozenset[str] = frozenset(
+    {"localhost", "127.0.0.1", "::1", "0.0.0.0", "[::1]"}
+)
+
+
+def _is_loopback_url(url: str) -> bool:
+    """True when ``url``'s host is a loopback name or address.
+
+    Deliberately literal: no DNS resolution, because a name that resolves to
+    loopback today may not tomorrow, and config validation must be
+    deterministic. A hostname that is not one of the loopback spellings is
+    treated as remote.
+    """
+    from urllib.parse import urlsplit
+
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return False
+    if not host:
+        return False
+    return host.lower() in _LOOPBACK_HOSTS
 
 
 class LiteLLMParams(BaseModel):
@@ -49,7 +74,69 @@ class DeploymentConfig(BaseModel):
     #: Per-deployment currency override. Null means unknown, never an implied
     #: unit; a disagreement with the config default makes the cost unknown.
     currency: str | None = None
+    #: FS-010 phase 41: ``local`` marks a provider that runs on this machine.
+    #: A local deployment is reachable only through ``local_fallback.providers``
+    #: and is excluded from normal route selection, so it can never be picked
+    #: as a primary route by accident. Null means an ordinary cloud provider.
+    kind: str | None = None
+    #: FS-010: how a call's cost is accounted. ``local`` means "no provider
+    #: cost", which is not the same as a free cloud call (spec §7).
+    cost_basis: str | None = None
     model_config = ConfigDict(extra="allow", frozen=True)
+
+    @field_validator("kind")
+    @classmethod
+    def validate_kind(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if normalized != "local":
+            raise ValueError(
+                "kind must be 'local' when set; omit it for a cloud provider"
+            )
+        return normalized
+
+    @field_validator("cost_basis")
+    @classmethod
+    def validate_cost_basis(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if normalized != "local":
+            raise ValueError(
+                "cost_basis must be 'local' when set; omit it for a priced provider"
+            )
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_local_deployment(self) -> DeploymentConfig:
+        """FS-010 §5: a ``kind: local`` deployment is loopback-only and keyless.
+
+        "Local" means this machine. A remote endpoint wearing the label is a
+        normal provider, and a local provider that names an API key is either
+        mislabelled or leaking a credential into a config that should not
+        carry one. Both are refused at load rather than at request time.
+        """
+        if self.kind != "local":
+            return self
+
+        base_url = self.litellm_params.api_base
+        if not base_url:
+            raise ValueError(
+                f"local deployment {self.model_name!r} must declare "
+                "litellm_params.api_base"
+            )
+        if not _is_loopback_url(base_url):
+            raise ValueError(
+                f"local deployment {self.model_name!r} must use a loopback "
+                f"api_base; {base_url!r} is not this machine"
+            )
+        if self.litellm_params.api_key is not None:
+            raise ValueError(
+                f"local deployment {self.model_name!r} must not declare an "
+                "api_key; a local provider is keyless"
+            )
+        return self
 
     @field_validator("capabilities", mode="before")
     @classmethod
@@ -434,6 +521,59 @@ class ShadowEvalSettings(BaseModel):
     timeout_s: float = Field(default=120.0, gt=0)
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+class LocalFallbackConfig(BaseModel):
+    """FS-010 phase 41: serve an exhausted request from a local model.
+
+    Off by default. While ``enabled`` is false nothing in the request path
+    changes: no local provider is consulted, no header is added and no ledger
+    row is written (spec §8).
+    """
+
+    enabled: bool = False
+    #: Ordered provider ids, each naming a ``kind: local`` deployment. Order is
+    #: the attempt order; the first that can honour the request wins.
+    providers: tuple[str, ...] = ()
+    #: Per-attempt ceiling for the local call. A local model that hangs must
+    #: not hold the request open indefinitely.
+    timeout_s: float = Field(default=60.0, gt=0)
+    #: Refuse rather than truncate when the estimated prompt is larger than
+    #: this (spec §3.3). Truncation would answer a different question.
+    max_prompt_tokens: int = Field(default=8192, ge=1)
+    #: ``refuse`` keeps the original cloud error when the local model cannot
+    #: honour a declared requirement. ``allow-degraded`` strips the unsupported
+    #: features and labels the response; it is opt-in because dropping tools
+    #: changes what the agent can do, not just how well it does it.
+    on_capability_mismatch: Literal["refuse", "allow-degraded"] = "refuse"
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    @field_validator("providers")
+    @classmethod
+    def validate_providers(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for entry in value:
+            name = entry.strip()
+            if not name:
+                raise ValueError("local_fallback.providers cannot contain an empty id")
+            if name in seen:
+                continue
+            seen.add(name)
+            cleaned.append(name)
+        return tuple(cleaned)
+
+    @model_validator(mode="after")
+    def validate_enabled(self) -> LocalFallbackConfig:
+        """An enabled fallback with no providers is a config fault, not a no-op.
+
+        Refusing at load means the operator learns at startup rather than
+        discovering at 3am that the fallback they configured never ran.
+        """
+        if self.enabled and not self.providers:
+            raise ValueError(
+                "local_fallback.enabled requires at least one provider id"
+            )
+        return self
+
 
 class SabiRouteConfig(BaseModel):
     """The full configuration shape used by SabiRoute."""
@@ -488,6 +628,9 @@ class SabiRouteConfig(BaseModel):
     # FS-012: the shadow-evaluation runner is off unless this section enables
     # it, and it still refuses to run without an explicit cost ceiling.
     shadow_eval: ShadowEvalSettings = Field(default_factory=ShadowEvalSettings)
+    # FS-010 phase 41: local-model fallback. Off by default; while off the
+    # request path is byte-identical to pre-feature behaviour.
+    local_fallback: LocalFallbackConfig = Field(default_factory=LocalFallbackConfig)
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @classmethod
