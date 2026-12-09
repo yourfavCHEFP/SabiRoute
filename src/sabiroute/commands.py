@@ -26,6 +26,8 @@ def _usage() -> str:
         "  sabiroute config apply --file <path> [--write]\n"
         "  sabiroute setup <client> [--write <path>] [--base-url <url>]\n"
         " sabiroute outcomes export\n"
+        " sabiroute eval run --corpus <name> --route <id> [--route <id> ...]\n"
+        " sabiroute eval report <run-id> [--json] [--compare <run-id>]\n"
     )
 
 
@@ -57,6 +59,8 @@ def dispatch(argv: list[str]) -> int:
         return _config(rest)
     if command == "outcomes":
         return _outcomes(rest)
+    if command == "eval":
+        return _eval(rest)
 
     print(_usage(), file=sys.stderr)
     return EXIT_USAGE
@@ -203,3 +207,97 @@ def _config(args: list[str]) -> int:
 
     print(_usage(), file=sys.stderr)
     return EXIT_USAGE
+
+
+def _eval(args: list[str]) -> int:
+    """FS-012: synthetic shadow evaluation. Off the request path by design."""
+    if not args:
+        print(_usage(), file=sys.stderr)
+        return EXIT_USAGE
+    action = args[0]
+    if action == "run":
+        return _eval_run(args[1:])
+    if action == "report":
+        return _eval_report(args[1:])
+    print(_usage(), file=sys.stderr)
+    return EXIT_USAGE
+
+
+def _eval_settings() -> object:
+    from .config.loader import load_config
+
+    return load_config().shadow_eval
+
+
+def _eval_run(args: list[str]) -> int:
+    from .eval import CorpusError, load_corpus, render_report, run, write_run
+    from .eval.runner import BudgetError
+
+    corpus_name = _option(args, "--corpus")
+    routes = [args[i + 1] for i, arg in enumerate(args) if arg == "--route" and i + 1 < len(args)]
+    if corpus_name is None or not routes:
+        print(_usage(), file=sys.stderr)
+        return EXIT_USAGE
+
+    settings = _eval_settings()
+    if not getattr(settings, "enabled", False):
+        # Flag off: no corpus is read, no call is made, no report is written.
+        print("shadow_eval_disabled", file=sys.stderr)
+        return EXIT_POLICY
+
+    try:
+        corpus = load_corpus(corpus_name)
+    except CorpusError as exc:
+        print(f"400 {exc.kind}: {exc.detail}", file=sys.stderr)
+        return EXIT_POLICY
+
+    from .eval.executor import litellm_executor
+
+    try:
+        report = run(
+            corpus=corpus,
+            routes=routes,
+            executor=litellm_executor(),
+            max_cost_usd=float(getattr(settings, "max_cost_usd", 0.0)),
+            max_requests=int(getattr(settings, "max_requests", 0)),
+            timeout_s=float(getattr(settings, "timeout_s", 0.0)),
+        )
+    except BudgetError as exc:
+        print(f"400 {exc.kind}: {exc.detail}", file=sys.stderr)
+        return EXIT_POLICY
+
+    path = write_run(report)
+    sys.stdout.write(render_report(report) + "\n")
+    print(f"written: {path}")
+    return EXIT_OK
+
+
+def _eval_report(args: list[str]) -> int:
+    import json
+
+    from .eval import render_report
+    from .eval.report import compare_corpora, load_run
+
+    if not args:
+        print(_usage(), file=sys.stderr)
+        return EXIT_USAGE
+    run_id = args[0]
+    try:
+        report = load_run(run_id)
+    except FileNotFoundError:
+        print(f"no such run: {run_id}", file=sys.stderr)
+        return EXIT_POLICY
+
+    if "--json" in args:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        sys.stdout.write(render_report(report) + "\n")
+
+    other = _option(args, "--compare")
+    if other is not None:
+        try:
+            print(compare_corpora(report, load_run(other)))
+        except FileNotFoundError:
+            print(f"no such run: {other}", file=sys.stderr)
+            return EXIT_POLICY
+    return EXIT_OK

@@ -1,0 +1,22 @@
+# FS-012 smoke corpus. Synthetic only: every case here was written by hand for
+# this file, and none of it came from a request.
+source: synthetic
+cases:
+  - id: json-extraction-001
+    prompt: |
+      Extract the "id" field from this JSON and return only the value:
+      {"id": "abc-123"}
+    assert:
+      kind: exact
+      value: "abc-123"
+    tags: [extraction, short]
+    max_cost_usd: 0.01
+
+  - id: json-extraction-002
+    prompt: |
+      Return only the value of "count" from: {"count": 7, "unit": "items"}
+    assert:
+      kind: exact
+      value: "7"
+    tags: [extraction, short]
+    max_cost_usd: 0.01
