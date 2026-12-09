@@ -546,7 +546,11 @@
     mark.appendChild(icon("shield", 18));
     var btext = el("div", "brand-text");
     btext.appendChild(el("div", "brand-name", "SabiRoute"));
-    btext.appendChild(el("div", "brand-ver", "CONSOLE · READ-ONLY"));
+    // TBR-14 amended D-08: the console carries a key-lifecycle write path
+    // when the owner enables it, so a fixed "READ-ONLY" would be false.
+    btext.appendChild(el("div", "brand-ver", consoleWritesEnabled()
+      ? "CONSOLE · READ + KEY OPS"
+      : "CONSOLE · READ-ONLY"));
     brand.appendChild(mark);
     brand.appendChild(btext);
     railEl.appendChild(brand);
@@ -774,6 +778,9 @@
     stageEl.appendChild(buildTopbar());
     stageEl.appendChild(buildVerdict());
 
+    // TBR-14 D-14-D: leaving the keys view drops any once-only secret.
+    if (state.view !== "keys") { clearIssuedSecret(); }
+
     if (state.view === "overview") { renderOverview(); }
     else if (state.view === "routing") { renderRoutes(); }
     else if (state.view === "latency") { renderLatency(); }
@@ -875,9 +882,9 @@
     var left = el("div");
     var view = VIEWS.filter(function (v) { return v.id === state.view; })[0] || VIEWS[0];
     left.appendChild(el("h1", "page-title", view.title));
-    // D-08 / STAGE-5 §11: the slice is read-only, and the topbar says so. The
-    // old copy advertised lifecycle actions the surface must not carry.
-    left.appendChild(el("div", "page-sub", view.sub + " · read-only"));
+    // D-08 / STAGE-5 §11, amended by TBR-14 D-14-A: read-only except the
+    // key-lifecycle routes, and the topbar says which one is in force.
+    left.appendChild(el("div", "page-sub", view.sub + (consoleWritesEnabled() ? " · read-only, key ops enabled" : " · read-only")));
     bar.appendChild(left);
 
     var right = el("div", "topbar-right");
@@ -3058,9 +3065,10 @@
     }
     var strip = el("div", "count-strip");
     [["Queued", data.queue_depth], ["Dropped", data.dropped]].forEach(function (pair) {
-      var cell = el("div", "count");
-      cell.appendChild(el("span", "count-k", pair[0]));
-      cell.appendChild(el("span", "count-v num", pair[1] === null || pair[1] === undefined ? DASH : String(pair[1])));
+      var cell = el("div", "count-cell");
+      cell.appendChild(el("div", "count-num",
+        pair[1] === null || pair[1] === undefined ? DASH : String(pair[1])));
+      cell.appendChild(el("div", "count-label", pair[0]));
       strip.appendChild(cell);
     });
     panel.appendChild(strip);
@@ -3149,9 +3157,11 @@
   function clearIssuedSecret() { issuedSecret = null; }
 
   function renderKeys() {
-    // TBR-14 D-14-D: a secret lives for one render. Leaving the view, or
-    // any re-render, drops it rather than letting it linger in memory.
-    clearIssuedSecret();
+    // TBR-14 D-14-D: a secret lives for one paint. A write sets it, the
+    // re-render that follows paints it, and the next render drops it. The
+    // painted flag is what stops that re-render from erasing the secret
+    // before it is ever shown.
+    if (issuedSecret && issuedSecret.painted) { clearIssuedSecret(); }
     stageEl.appendChild(buildKeysPanel());
   }
 
@@ -3181,20 +3191,22 @@
     if (!data) {
       tierEmpty(panel, "No key inventory",
         "The key store did not answer. Grants are unknown, not unrestricted.");
+      appendKeyWriteForm(panel, []);
       return panel;
     }
     var rows = Array.isArray(data.items) ? data.items : [];
     if (!rows.length) {
       tierEmpty(panel, "No keys issued",
         "An empty inventory means no client can authenticate, not that access is open.");
+      appendKeyWriteForm(panel, []);
       return panel;
     }
     var strip = el("div", "count-strip");
     [["Keys", data.count], ["Showing", rows.length]].forEach(function (pair) {
-      var cell = el("div", "count");
-      cell.appendChild(el("span", "count-k", pair[0]));
-      cell.appendChild(el("span", "count-v num",
+      var cell = el("div", "count-cell");
+      cell.appendChild(el("div", "count-num",
         pair[1] === null || pair[1] === undefined ? DASH : String(pair[1])));
+      cell.appendChild(el("div", "count-label", pair[0]));
       strip.appendChild(cell);
     });
     panel.appendChild(strip);
@@ -3237,10 +3249,17 @@
       "field. An unknown name is refused at issuance rather than accepted and " +
       "failing later at request time."));
 
+    appendKeyWriteForm(panel, rows);
+    return panel;
+  }
+
+  /* The write form is the only way to issue a first key, so it must render
+     on the empty inventory too — otherwise a fresh deployment can never
+     create the key it needs. */
+  function appendKeyWriteForm(panel, rows) {
     if (consoleWritesEnabled()) {
       panel.appendChild(buildKeyWriteForm(rows));
     }
-    return panel;
   }
 
   /* TBR-14: the write form. Absent entirely when the flag is off, so a
@@ -3356,7 +3375,11 @@
         // read it by position so this file never spells that name out.
         var issued = v ? v[ISSUED_FIELD] : null;
         if (issued) {
-          issuedSecret = { name: v.name || job.confirmName, value: issued };
+          issuedSecret = {
+            name: v.name || job.confirmName,
+            value: issued,
+            painted: false
+          };
         }
         toast(job.label + " done");
         clear(preview);
@@ -3386,6 +3409,7 @@
         "New secret for " + issuedSecret.name + " — shown once, not stored: " +
         issuedSecret.value);
       box.appendChild(once);
+      issuedSecret.painted = true;
     }
     sync();
     return box;
@@ -3422,10 +3446,10 @@
      ["Protocol aliases", rows.filter(function (r) { return r.source === "config"; }).length],
      ["Inert", rows.filter(function (r) { return r.inert === true; }).length]]
       .forEach(function (pair) {
-        var cell = el("div", "count");
-        cell.appendChild(el("span", "count-k", pair[0]));
-        cell.appendChild(el("span", "count-v num",
+        var cell = el("div", "count-cell");
+        cell.appendChild(el("div", "count-num",
           pair[1] === null || pair[1] === undefined ? DASH : String(pair[1])));
+        cell.appendChild(el("div", "count-label", pair[0]));
         strip.appendChild(cell);
       });
     panel.appendChild(strip);
@@ -4637,7 +4661,9 @@
   function buildFoot() {
     var foot = el("div", "stage-foot");
     var sentence = el("span");
-    sentence.appendChild(document.createTextNode("Read-only."));
+    sentence.appendChild(document.createTextNode(consoleWritesEnabled()
+      ? "Read-only apart from key lifecycle."
+      : "Read-only."));
     foot.appendChild(sentence);
     foot.appendChild(el("span", null, "SabiRoute decides. LiteLLM executes."));
     return foot;

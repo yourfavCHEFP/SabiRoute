@@ -361,7 +361,9 @@ html.is-hidden *::after {
 }
 .nav-item .ico { color: var(--text-3); display: grid; place-items: center; }
 .nav-item:hover .ico { color: var(--text-2); }
-.nav-item-text { min-width: 0; }
+/* Title and sub-label stack: as inline spans they flowed onto one line and
+   the sub-label ran into the title. */
+.nav-item-text { min-width: 0; display: grid; }
 .nav-item-title { font-size: 12.5px; line-height: 1.25; }
 .nav-item-sub {
   font-size: 10px;
