@@ -287,6 +287,9 @@ def _eval_report(args: list[str]) -> int:
     except FileNotFoundError:
         print(f"no such run: {run_id}", file=sys.stderr)
         return EXIT_POLICY
+    except ValueError:
+        print(f"invalid run id: {run_id}", file=sys.stderr)
+        return EXIT_POLICY
 
     if "--json" in args:
         print(json.dumps(report, indent=2, sort_keys=True))
@@ -299,5 +302,8 @@ def _eval_report(args: list[str]) -> int:
             print(compare_corpora(report, load_run(other)))
         except FileNotFoundError:
             print(f"no such run: {other}", file=sys.stderr)
+            return EXIT_POLICY
+        except ValueError:
+            print(f"invalid run id: {other}", file=sys.stderr)
             return EXIT_POLICY
     return EXIT_OK
