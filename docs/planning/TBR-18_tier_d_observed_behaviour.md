@@ -14,17 +14,47 @@
 
 ## What the deep pass observed, and the disposition of each
 
-| §7.1 page | Observed | Disposition |
+Every one of the twelve §7.1 pages and every one of the six §7.3 implications
+carries a disposition here: **built**, **slice**, **declined by record**, or
+**forbidden**. Nothing is left implicit — an agent picking this spec up should
+never have to guess whether a page was considered.
+
+### The twelve pages (§7.1)
+
+| §7.1 page | Rendered contents | Disposition |
 |---|---|---|
-| `/dashboard/analytics/utilization` | `Global View` vs `Account Split`; windows `1h / 24h / 7d / 30d` | **Slice 1.** The presets already exist on `/admin/requests?since=`; `/admin/usage` is all-time. Add the same vocabulary to the usage view. No `Account Split` — see D-18-B |
-| `/dashboard/providers` | Provider detail: per-channel concurrency, price, limits | **Slice 2.** `GET /admin/radar` already carries price and health; per-gate rows exist. This is the Provider view, composed from radar, not a new endpoint |
-| `/dashboard/providers/all-providers` | The pricing table, with an edit surface | **Slice 2, read-only.** `GET /admin/pricing` exists. The edit surface does not, and §7.2 forbids a console write on pricing — D-18-C |
-| `combinations` | Cascade view: hop → model → provider, source, latency band | **Already built** (§9.2). Evidence, not work |
-| `dashboard/settings/feature-flags` | Grouped `Security / Network / Policies / Runtime / CLI / Health`, each flagged **Requires Restart** | **Slice 3.** SabiRoute has no flag register. The value is the *restart-scoped* honesty, not the toggles — D-18-D |
-| `dashboard/logs` | Empty states that say why | **Slice 4.** The console already says why in most views; audit the ones that don't |
-| `dashboard/api-manager/routing` | Alias defaults: retries + timeout + provider overrides | **Declined by record.** §8.1 already declined per-hop timeout/retries (LiteLLM owns them); provider override remains a per-hop field decision, not a Tier D build |
-| `dashboard/api-manager/endpoints` | Key reveal affordance | **Forbidden, §7.2.** No key is ever revealed after issue |
-| `dashboard/api-manager/api` | Copy buttons, quota walls, version badges | **Declined by record.** No consumer need in SabiRoute today |
+| `dashboard/combos` | Empty-state copy; cascade view sibling | **Built.** `GET /admin/combos`, console Routes view. §9.2 |
+| `dashboard/logs/console` | Level filter (`All/Info/Warn/Error`), windows `Last 1h/24h/168h`, search, `Load More` / `Pause` / `Auto-scroll` | **Built (backend).** `/admin/requests` already accepts `level=info\|warn\|error` (`warn` means warn-and-above), `since=` over the same preset table, `q=` and `limit=` (`api/admin.py:585`). **Slice 4** is the console half: the load-more paging and pause/auto-scroll semantics, not the filter itself |
+| `dashboard/resilience/cooldowns` | "Tune how long they last" | **Split.** The **bulk lift is forbidden** (§7.2, below). Per-deployment cooldown duration is **config**, validated at startup — changing it from the console would be a config write. No slice; recorded here so nobody builds it |
+| `dashboard/translator` | Scenario matrix | **Built.** A5: `POST /admin/translate`, `GET /admin/translate/scenarios`, console Protocol view; `compatibility_percent` in the payload |
+| `dashboard/chaos` | Run panel | **Built as A7.** `POST /admin/chaos`, console Compare view (§7.3.6 below) |
+| `dashboard/costs/pricing` | Pricing table with Total/Average rows, health, **context window**, **discounted price**, limits; `Edit` affordance | **Slice 2 (read-only).** `GET /admin/pricing` and radar carry price, health and limits. **Not built and not sliced:** context-window and discounted-price columns — SabiRoute's price model is input/output per million, and adding a discount figure with no cost basis would be a fabricated number. The `Edit` affordance is forbidden by §7.2 |
+| `dashboard/health` | Per-model `UP/DOWN`, success, latency, errors | **Built.** `GET /admin/health`, console Overview/Routing. Unobserved renders `null`, never `true` or `UP` |
+| `dashboard/models` | 10 filters; bulk `Assign to API keys…`; `Test selected/all` | **Split.** The catalogue filters are **built** as `GET /admin/tool-catalog` (capability, provider, price-known, health). **Declined, no slice:** Type/Subtype/Visibility filters and Test-result (no such fields exist in SabiRoute's registry — inventing them would guess), bulk assign-to-keys and test-selected/all (writes from the console; §7.2). If the registry ever gains those fields, this becomes a slice of its own |
+| `dashboard/providers` | Per-provider detail: channels, concurrency, price, limits | **Slice 2.** Composed from radar+pricing; not a new endpoint |
+| `dashboard/webhooks` | Totals `TOTAL/ACTIVE/INACTIVE/ERRORED`; events `completion errors, model fallbacks, usage limits`; verifies `X-Webhook-Signature` as HMAC-SHA256 | **Built.** FS-002 (`monitoring/webhooks.py`); console Webhooks view renders the totals and event names. The signature check stays a property of the receiver config, not a console control |
+| `dashboard/settings/routing` | Combo Defaults (retries, timeout, provider overrides) and Model Aliases; CLI Fingerprint Matching; System-block Transform | **Split.** Aliases **built** (FS-001 M0, §9.2). Combo defaults **declined by record** (§8.1 — LiteLLM owns retries/timeouts). CLI Fingerprint Matching **declined** (client-identification with no auth value; invites spoofing). System-block Transform **forbidden** (§7.2) |
+| `dashboard/settings/feature-flags` | Grouped Security/Network/Policies/Runtime/CLI/Health, **Requires Restart** | **Slice 3.** Read-only register; no config field, no row |
+
+### The six implications (§7.3)
+
+| # | §7.3 implication | Disposition |
+|---|---|---|
+| 1 | A1's cascade view must derive from router state (§4.5's planned path), not a second static config snapshot | **Built.** `GET /admin/combos` derives cascades from the router's own eligibility (`api/admin.py` `combo_cascades`) |
+| 2 | A2's logs need `level`/`since`/`q`/`limit`, not just `recent` | **Built** on `/admin/requests`. The console half (paging, pause/auto-scroll) is **Slice 4** |
+| 3 | A3's pricing edit surface is built on the existing price model; unknown price renders `—`, never `0` | **Split.** Rendering rule **built** and restated in Slice 2. The edit surface is **forbidden** (§7.2) — pricing changes in validated config |
+| 4 | A4 must not sum concurrency gates; each is a row with its own limit and count | **Built** (radar per-gate rows) and restated as an acceptance test in Slice 2 |
+| 5 | A5 gains a measurable `compatibility %` criterion — the FS-001 conformance harness | **Built.** `compatibility_percent` over the fixed scenario set in `protocols/translator.py`; the same scenarios the conformance harness runs |
+| 6 | A7 result shape is per-branch `{deployment, status, latency_ms, tokens, cost, output}`, parallel, metered individually | **Built.** A7 (`benchmarks/chaos.py`, console Compare) |
+
+### Mechanisms not to copy (§7.2) — restated, not relaxed
+
+Key reveal after issue · pricing/config write from the console · client
+fingerprint matching · system-block transform pipeline · opaque LKGP cache
+(any cache we add is keyed, bounded and inspectable — TBR-12/TBR-16 comply) ·
+bulk cooldown lift · the 12-mode compression menu (rejected in §4). Each is
+named in Non-goals below so this spec cannot be read as authorising any of
+them.
 
 ## Slices
 
@@ -71,14 +101,19 @@
     persisted, nothing is invented: a switch with no config field does not
     appear.
 
-### Slice 4 — empty states that say why
+### Slice 4 — console logs controls and empty states that say why
 
-11. Audit every console view's empty state against the §7.1 logs observation:
-    the empty panel must name the reason (no ledger rows / not yet polled /
-    endpoint failed / feature off) rather than a generic "nothing here". Where
-    the reason is not knowable from the payload, the view says so rather than
-    guessing.
-12. Where a fix is a console-only string, it is console-only. Where the reason
+11. The logs view grows the console half of §7.3.2: `Load More` paging over
+    `/admin/requests?limit=`, and `Pause` / `Auto-scroll` semantics for the
+    poll. The backend needs nothing — `level`, `since=`, `q=` and `limit=` are
+    already there. Pausing stops the *requests view's* refresh only; the poll
+    that feeds every other view keeps running, and the view says so.
+12. Audit every console view's empty state against the §7.1 logs/combos
+    observation: the empty panel must name the reason (no ledger rows / not
+    yet polled / endpoint failed / feature off) rather than a generic
+    "nothing here". Where the reason is not knowable from the payload, the
+    view says so rather than guessing.
+13. Where a fix is a console-only string, it is console-only. Where the reason
     is missing from the payload, the slice records the gap instead of widening
     an endpoint under a documentation task.
 
@@ -115,6 +150,8 @@ prohibitions are restated here so this spec cannot be read as relaxing them.
 - `GET /admin/feature-flags` requires the admin key, returns only switches that
   exist in the loaded config, each with `requires_restart: true`, and persists
   nothing.
+- The logs view pages older entries on `Load More` without refetching the
+  newest page, and `Pause` leaves every other view's snapshot untouched.
 - Every console empty state names its reason or says the reason is unknown;
   no view fabricates a cause.
 - No mutating call is added to the console bundle (both `POST` helpers stay
