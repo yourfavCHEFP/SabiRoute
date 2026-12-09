@@ -171,6 +171,17 @@ def normalize(payload: Any) -> dict[str, Any]:
     if not isinstance(fallback_used, bool):
         raise OutcomeError("invalid_field", "fallback_used")
 
+    # F42-1: the column is String(16). A non-string or an over-long value is
+    # a client input error, not a storage failure: refuse it here with the
+    # field named rather than letting the driver raise a 503.
+    cost_basis = payload.get("cost_basis")
+    if cost_basis is not None:
+        if not isinstance(cost_basis, str):
+            raise OutcomeError("invalid_field", "cost_basis")
+        cost_basis = cost_basis.strip()
+        if not cost_basis or len(cost_basis) > 16:
+            raise OutcomeError("invalid_field", "cost_basis")
+
     return {
         "logical_request_id": logical_request_id.strip(),
         "source": source.strip(),
@@ -181,7 +192,7 @@ def normalize(payload: Any) -> dict[str, Any]:
         "tokens_prompt": prompt_tokens,
         "tokens_completion": completion_tokens,
         "cost_usd": cost_usd,
-        "cost_basis": payload.get("cost_basis"),
+        "cost_basis": cost_basis,
         "fallback_used": fallback_used,
         "user_signal": user_signal,
         "recorded_at": payload.get("recorded_at"),
@@ -288,6 +299,11 @@ def record(
         if raw_recorded_at is None
         else _parse_time(raw_recorded_at, field="recorded_at")
     )
+    # F42-2: a ``recorded_at`` in the future is accepted, not clamped. The
+    # client is the only witness to when the outcome happened, and a skewed
+    # clock is not evidence that the outcome is false; clamping would rewrite
+    # the client's own record. The retention window is the only bound, and it
+    # is applied here.
     if recorded_at < now - timedelta(days=retention_days):
         raise OutcomeError("expired", "recorded_at")
 

@@ -214,6 +214,20 @@ def test_invalid_error_class_is_refused(client, engine, key):
     assert response.json()["detail"]["error"]["type"] == "invalid_error_class"
 
 
+def test_invalid_cost_basis_is_refused(client, engine, key):
+    """F42-1: ``cost_basis`` is bounded by its column, so it is validated."""
+    _seed_decision(engine, "lr_cost")
+    for bad in ("x" * 17, 42, ""):
+        response = client.post(
+            "/v1/outcomes",
+            json=_body("lr_cost", cost_basis=bad),
+            headers=_headers(key),
+        )
+        assert response.status_code == 400, bad
+        assert response.json()["detail"]["error"]["type"] == "invalid_field"
+        assert response.json()["detail"]["error"]["field"] == "cost_basis"
+
+
 def test_no_record_reads_as_unknown(client, engine, key):
     """Acceptance 7: absence is ``unknown``, never ``success``."""
     _seed_decision(engine, "lr_silent")
