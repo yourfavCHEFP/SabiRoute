@@ -275,6 +275,9 @@ def _queue(args: list[str]) -> int:
         return EXIT_OK
 
     if action == "drain":
+        if "--limit" in args and args.index("--limit") + 1 >= len(args):
+            print("queue drain: --limit requires a value", file=sys.stderr)
+            return EXIT_USAGE
         limit_text = _option(args, "--limit")
         limit: int | None = None
         if limit_text is not None:
@@ -428,7 +431,15 @@ def _replay_entry(entry: object) -> bool:
     messages = body.pop("messages", None) or []
     temperature = body.pop("temperature", None)
     max_tokens = body.pop("max_tokens", None)
+    # A client-supplied extra_headers in the stored body must not collide
+    # with the explicit parameter below (duplicate-kwarg TypeError).
+    stored_headers = body.pop("extra_headers", None)
     idempotency_key = getattr(entry, "idempotency_key", None)
+    extra_headers: dict[str, str] = {}
+    if isinstance(stored_headers, dict):
+        extra_headers.update({str(k): str(v) for k, v in stored_headers.items()})
+    if idempotency_key:
+        extra_headers["Idempotency-Key"] = str(idempotency_key)
     client = LiteLLMClient()
     try:
         asyncio.run(
@@ -437,11 +448,7 @@ def _replay_entry(entry: object) -> bool:
                 messages,
                 temperature=temperature,
                 max_tokens=max_tokens,
-                extra_headers=(
-                    {"Idempotency-Key": str(idempotency_key)}
-                    if idempotency_key
-                    else None
-                ),
+                extra_headers=extra_headers or None,
                 **body,
             )
         )
