@@ -230,6 +230,41 @@ Index(
     _DECISION_EVENT.c.created_at,
 )
 
+# FS-011 (phase 42): the outcome of a logical request, appended beside its
+# decision record. Metadata only -- there is no column here through which
+# prompt or completion text could arrive. Corrections are new rows whose
+# ``supersedes`` names the prior one, so the history is append-only (D-3) and
+# a reader resolves the current answer as the newest row per
+# ``(logical_request_id, source)``.
+_OUTCOMES = Table(
+    "sabiroute_outcomes",
+    _METADATA,
+    Column("outcome_id", String(36), primary_key=True),
+    Column("logical_request_id", String(36), nullable=False),
+    Column("source", String(64), nullable=False),
+    Column("outcome", String(16), nullable=False),
+    Column("error_class", String(32), nullable=True),
+    Column("latency_ms", Integer, nullable=True),
+    Column("attempts", Integer, nullable=True),
+    Column("tokens_prompt", Integer, nullable=True),
+    Column("tokens_completion", Integer, nullable=True),
+    Column("cost_usd", Numeric(18, 8), nullable=True),
+    Column("cost_basis", String(16), nullable=True),
+    Column("fallback_used", Boolean, nullable=False, default=False),
+    Column("user_signal", String(16), nullable=True),
+    Column("body_sha256", String(64), nullable=False),
+    Column("supersedes", String(36), nullable=True),
+    Column("recorded_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+Index(
+    "ix_sabiroute_outcomes_request",
+    _OUTCOMES.c.logical_request_id,
+    _OUTCOMES.c.source,
+    _OUTCOMES.c.recorded_at,
+)
+Index("ix_sabiroute_outcomes_recorded_at", _OUTCOMES.c.recorded_at)
+
 # FS-006 phase 34: durable memory facts and per-project memory settings.
 # Additive tables; no existing table is altered and a core-group database
 # simply never sees them (memory is opt-in). Imported by
@@ -545,6 +580,7 @@ def _schema_tables() -> list[Any]:
         _DECISION_EVENT,
         _MEMORY_FACTS,
         _MEMORY_SETTINGS,
+    _OUTCOMES,
     ]
 
 

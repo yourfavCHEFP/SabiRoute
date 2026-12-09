@@ -25,6 +25,7 @@ def _usage() -> str:
         "  sabiroute config diff --file <path> --against <path>\n"
         "  sabiroute config apply --file <path> [--write]\n"
         "  sabiroute setup <client> [--write <path>] [--base-url <url>]\n"
+        " sabiroute outcomes export\n"
     )
 
 
@@ -54,9 +55,35 @@ def dispatch(argv: list[str]) -> int:
         return _setup(rest)
     if command == "config":
         return _config(rest)
+    if command == "outcomes":
+        return _outcomes(rest)
 
     print(_usage(), file=sys.stderr)
     return EXIT_USAGE
+
+
+def _outcomes(args: list[str]) -> int:
+    """`sabiroute outcomes export` -- metadata-only JSON lines (FS-011)."""
+    if not args or args[0] != "export":
+        print(_usage(), file=sys.stderr)
+        return EXIT_USAGE
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        print("DATABASE_URL is required for outcomes export", file=sys.stderr)
+        return EXIT_POLICY
+    from sqlalchemy import create_engine
+
+    from . import outcomes
+
+    engine = create_engine(url)
+    try:
+        sys.stdout.write(outcomes.export_jsonl(engine))
+    except Exception as exc:  # noqa: BLE001 - a CLI reports, it does not trace
+        print(f"export failed: {exc}", file=sys.stderr)
+        return EXIT_POLICY
+    finally:
+        engine.dispose()
+    return EXIT_OK
 
 
 def _setup(args: list[str]) -> int:
