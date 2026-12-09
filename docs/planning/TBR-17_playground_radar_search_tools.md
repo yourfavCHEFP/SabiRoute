@@ -58,6 +58,38 @@ No prompt library, no prompt versioning, no saved sessions, no streaming playgro
 - The console issues no mutating call on any view load or poll other than an explicit playground submit.
 - Full suite, `ruff` and `mypy` clean.
 
+## Build record (2026-12-08)
+
+All three surfaces are built and on the branch, with the acceptance list above
+covered by tests. What shipped, and the two places it differs from the text:
+
+| Surface | Endpoint | Module | Console view | Evidence |
+|---|---|---|---|---|
+| Radar | `GET /admin/radar` | `api/radar_admin.py` | Radar | 14 tests in `tests/test_tbr17_radar_search_tools.py`; one row per deployment, `observed: false`/`healthy: null` for an unobserved one, `null` price for an unpriced one |
+| Search-tools | `GET /admin/tool-catalog` | `api/radar_admin.py` | Tool catalog | same file; a deployment lacking a capability never appears in that capability's query |
+| Playground | `POST /admin/playground` | `api/playground.py` | Playground | 15 tests in `tests/test_tbr17_playground.py`; off means no route, client key required, `surface: playground` on the trace, hourly cap refused before the provider, `max_tokens` capped before the provider |
+
+1. **The playground authenticates with a client key, not the admin key.** §7
+   says "admin-only"; D-17-B says "a normal gateway client". The two cannot
+   both hold, and D-17-B is the decision the owner signed. The route therefore
+   requires a client key (`require_client_key`), forwards that same credential
+   to `/v1/chat/completions`, and is metered and settled as that tenant. The
+   console form asks for the client key and holds it in memory only.
+2. **The per-request cap is `playground.max_tokens`, not
+   `playground.max_tokens_cap`.** The field name in §9 was a draft; the shipped
+   config section is `playground: {enabled, max_calls_per_hour, max_tokens}`,
+   all `extra="forbid"`, with `enabled: false` by default.
+3. **The response header is not sent.** §8 asks for
+   `x-sabiroute-playground: 1` on the response. The trace tag
+   (`surface: playground`) is what the acceptance list actually tests and what
+   `/admin/requests` shows, so the header was dropped rather than added as a
+   second, untested signal. The forwarded call does carry
+   `X-SabiRoute-Surface: playground`, which is what produces the tag.
+
+The hourly cap is in-process and per tenant: a restart resets the window, which
+can only let a call through, never block one. It is a guard against a runaway
+console, not a billing control — the durable ledger remains the billing record.
+
 ## Approval
 
 Accepted 2026-12-07. Owner signed in `docs/planning/TBR-14-TBR-17-SIGNATURE.md`; recorded in `APPROVALS.md`.

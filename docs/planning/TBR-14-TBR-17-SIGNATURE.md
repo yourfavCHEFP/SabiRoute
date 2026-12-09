@@ -73,3 +73,20 @@ Owner: CHEF P  Date: 2026-12-07
 signature to TBR-14-TBR-17-SIGNATURE.md. I authorize this action ! Push what
 needs to pused, create the needed PR's and go start building !" — the
 acceptance is the owner's.*
+
+## Completion (2026-12-08)
+
+All four specs are built and their acceptance lists are covered by tests. The
+Tier A + Tier B completion is recorded in `APPROVALS.md` (2026-12-08) and in
+`artifacts/omniroute-reverse-engineering-2026-12-04.md` §10.3.
+
+- [x] **TBR-14** — console key lifecycle, `console.writes_enabled` off by default.
+- [x] **TBR-15** — A2A inbound and ACP outbound, both off by default.
+- [x] **TBR-16** — media caching, off by default, counts-only admin surface.
+- [x] **TBR-17** — radar and tool catalog (read-only), playground (client key,
+      metered, tagged, capped, off by default).
+
+Owner: CHEF P Date: 2026-12-08
+
+*Recording note 2026-12-08: transcribed from the owner's instruction to record
+the completion; the sign-off is the owner's.*

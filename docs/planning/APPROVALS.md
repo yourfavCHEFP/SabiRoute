@@ -313,3 +313,39 @@ Approved by: SabiRoute owner Date: 2026-12-08 Conditions: none.
 
 *Recording note 2026-12-08: transcribed from the owner's verbatim reply; the
 acceptance is the owner's. The agent recorded it and did not author it.*
+
+## Tier A + Tier B completion: **Signed off (2026-12-08, owner)**
+
+Basis: the owner's instruction to record the Tier A + Tier B completion once the
+TBR-17 playground passed, following the acceptance of TBR-14 to TBR-17 on
+2026-12-07. This is a completion record, not a new authorisation: it closes the
+two tiers and authorises nothing beyond them.
+
+- [x] **Tier A — 7 of 7 built.** A1 to A7, as recorded in
+      `artifacts/omniroute-reverse-engineering-2026-12-04.md` §8, with the two
+      deviations in §8.1 (A1 ships two combo fields; A7 is a command builder in
+      the console, not a button that fires).
+- [x] **Tier B — 10 of 10 accounted for.** Rows 1, 2, 3, 5, 7, 8 (media half)
+      and 10 are built; rows 4, 6 and 9 keep their recorded terminal states
+      (non-goal, different product, declined for v1); row 8's response half
+      remains declined.
+- [x] **TBR-14** console key lifecycle: built, `console.writes_enabled` off by
+      default, seven routes only, typed confirmation, secret shown once.
+- [x] **TBR-15** A2A and ACP: built, both off by default and 404 when off,
+      metered and settled like a chat request.
+- [x] **TBR-16** media caching: built, off by default, tenant-scoped,
+      in-memory, counts-only admin surface.
+- [x] **TBR-17** playground, radar and search-tools: built. Radar and tool
+      catalog are read-only and composed; the playground is a client-key,
+      metered, tagged, capped surface that is absent unless enabled.
+- [x] **Evidence:** full suite 2641 passed / 17 skipped (live Redis and
+      PostgreSQL controls only), `ruff` and `mypy` clean, every new surface off
+      by default with its route absent rather than refused.
+
+Approved by: SabiRoute owner Date: 2026-12-08 Conditions: none. No further
+owner gate for Tier A or Tier B; a new surface still needs its own spec and its
+own decision.
+
+*Recording note 2026-12-08: transcribed from the owner's instruction to record
+the completion; the sign-off is the owner's. The agent recorded it and did not
+author it.*
