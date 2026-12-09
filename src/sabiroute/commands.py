@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 from .policy import PolicyError
 from .setup_cli import SetupError, setup_dry_run, setup_write
@@ -28,6 +29,9 @@ def _usage() -> str:
         " sabiroute outcomes export\n"
         " sabiroute eval run --corpus <name> --route <id> [--route <id> ...]\n"
         " sabiroute eval report <run-id> [--json] [--compare <run-id>]\n"
+        " sabiroute queue status\n"
+        " sabiroute queue drain [--limit N] [--dry-run]\n"
+        " sabiroute queue purge --expired\n"
     )
 
 
@@ -61,6 +65,8 @@ def dispatch(argv: list[str]) -> int:
         return _outcomes(rest)
     if command == "eval":
         return _eval(rest)
+    if command == "queue":
+        return _queue(rest)
 
     print(_usage(), file=sys.stderr)
     return EXIT_USAGE
@@ -223,6 +229,82 @@ def _eval(args: list[str]) -> int:
     return EXIT_USAGE
 
 
+def _queue(args: list[str]) -> int:
+    """FS-013: the offline queue's operator verbs. Manual by default (D-6)."""
+    if not args:
+        print(_usage(), file=sys.stderr)
+        return EXIT_USAGE
+    action = args[0]
+
+    from .config.loader import load_config
+    from .queue.store import QueueError, QueueStore
+
+    settings = load_config().queue
+    store = QueueStore(settings.path)
+
+    if action == "status":
+        # Status stays readable with the flag off: entries already on disk are
+        # not deleted by a rollback (§8).
+        try:
+            status = store.status()
+        except QueueError as exc:
+            print(f"queue {exc.kind}: {exc.detail}", file=sys.stderr)
+            return EXIT_POLICY
+        print(f"state: {status['state']}")
+        print(f"path: {status['path']}")
+        for state, count in status["counts"].items():
+            print(f"  {state}: {count}")
+        print(f"duplicate_risk: {status['duplicate_risk']}")
+        return EXIT_OK
+
+    if not settings.enabled:
+        print("queue_disabled", file=sys.stderr)
+        return EXIT_POLICY
+
+    if action == "purge":
+        if "--expired" not in args:
+            print(_usage(), file=sys.stderr)
+            return EXIT_USAGE
+        try:
+            result = store.purge()
+        except QueueError as exc:
+            print(f"queue {exc.kind}: {exc.detail}", file=sys.stderr)
+            return EXIT_POLICY
+        print(f"marked_expired: {result['marked_expired']}")
+        print(f"deleted: {result['deleted']}")
+        return EXIT_OK
+
+    if action == "drain":
+        limit_text = _option(args, "--limit")
+        limit = int(limit_text) if limit_text is not None else None
+        dry_run = "--dry-run" in args
+        try:
+            drained: dict[str, Any] = store.drain(
+                _replay_entry,
+                limit=limit,
+                dry_run=dry_run,
+                max_attempts=settings.max_attempts,
+            )
+        except QueueError as exc:
+            print(f"queue {exc.kind}: {exc.detail}", file=sys.stderr)
+            return EXIT_POLICY
+        if drained["dry_run"]:
+            print(f"would_replay: {len(drained['would_replay'])}")
+            for entry in drained["would_replay"]:
+                print(f"  {entry['queue_id']} {entry['idempotency_key']}")
+            print(f"would_expire: {len(drained['would_expire'])}")
+            return EXIT_OK
+        print(f"replayed: {drained['replayed']}")
+        print(f"delivered: {len(drained['delivered'])}")
+        print(f"retained: {len(drained['retained'])}")
+        print(f"failed: {len(drained['failed'])}")
+        print(f"expired: {len(drained['expired'])}")
+        return EXIT_OK
+
+    print(_usage(), file=sys.stderr)
+    return EXIT_USAGE
+
+
 def _eval_settings() -> object:
     from .config.loader import load_config
 
@@ -307,3 +389,34 @@ def _eval_report(args: list[str]) -> int:
             print(f"invalid run id: {other}", file=sys.stderr)
             return EXIT_POLICY
     return EXIT_OK
+
+
+def _replay_entry(entry: object) -> bool:
+    """Replay one queued request through the gateway's own client.
+
+    Returns ``True`` when the provider accepted it. A provider that already
+    saw the idempotency key is a delivery, not a duplicate: the entry is
+    marked delivered without a second call.
+    """
+    import asyncio
+    import json
+
+    from .providers.litellm_client import LiteLLMClient, LiteLLMClientError
+    from .routing.router import RouteDecision
+
+    body = json.loads(getattr(entry, "body", "{}"))
+    model = body.get("model") or "default"
+    messages = body.get("messages") or []
+    client = LiteLLMClient()
+    try:
+        asyncio.run(
+            client.chat_completion(
+                RouteDecision(deployment=str(model), provider="litellm"),
+                messages,
+                temperature=body.get("temperature"),
+                max_tokens=body.get("max_tokens"),
+            )
+        )
+    except LiteLLMClientError:
+        return False
+    return True

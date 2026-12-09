@@ -575,6 +575,23 @@ class LocalFallbackConfig(BaseModel):
         return self
 
 
+class QueueSettings(BaseModel):
+    """FS-013 (phase 44): the durable offline queue. Off unless enabled.
+
+    ``enabled: false`` means no request is ever queued and the CLI verbs
+    refuse with ``queue_disabled``; entries already on disk stay readable.
+    """
+
+    enabled: bool = False
+    path: str = ".sabiroute/queue.db"
+    max_entries: int = Field(default=1000, ge=1)
+    max_body_bytes: int = Field(default=262144, ge=1)
+    ttl_hours: float = Field(default=24.0, ge=1, le=168)
+    max_attempts: int = Field(default=3, ge=1)
+    auto_drain: bool = False
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
 class SabiRouteConfig(BaseModel):
     """The full configuration shape used by SabiRoute."""
 
@@ -628,6 +645,8 @@ class SabiRouteConfig(BaseModel):
     # FS-012: the shadow-evaluation runner is off unless this section enables
     # it, and it still refuses to run without an explicit cost ceiling.
     shadow_eval: ShadowEvalSettings = Field(default_factory=ShadowEvalSettings)
+    # FS-013: the offline queue is off unless this section enables it.
+    queue: QueueSettings = Field(default_factory=QueueSettings)
     # FS-010 phase 41: local-model fallback. Off by default; while off the
     # request path is byte-identical to pre-feature behaviour.
     local_fallback: LocalFallbackConfig = Field(default_factory=LocalFallbackConfig)

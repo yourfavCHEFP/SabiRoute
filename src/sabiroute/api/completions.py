@@ -3204,6 +3204,34 @@ async def chat_completions(
             release_budget=not attempted,
             failure_category="deadline_exceeded",
         )
+    # FS-013 phase 44: the queue is the last resort, consulted only here --
+    # after every route and the local fallback have failed (D-1). A receipt
+    # replaces the error only when the entry was actually stored; every
+    # refusal leaves the original 502 untouched and names its reason (D-7).
+    receipt, queue_refusal = _queue_exhausted_request(
+        state=state,
+        request=request,
+        payload=payload,
+        identity=identity,
+        stream_requested=stream_requested,
+    )
+    if receipt is not None:
+        return await finish(
+            JSONResponse(
+                status_code=202,
+                content=receipt.body(),
+                headers={"x-sabiroute-queued": "true"},
+            ),
+            deployment=last_deployment,
+            tokens=(None, None, None),
+            actual_cost=Decimal("0"),
+            cost_fields=_cost_fields(
+                state, CostProvenance(cost_usd=Decimal("0"), cost_source=COST_SOURCE_LOCAL)
+            ),
+            release_budget=not attempted,
+            failure_category="queued",
+        )
+
     return await finish(
         _error_response(
             502,
@@ -3212,6 +3240,7 @@ async def chat_completions(
             policy=policy.name,
             attempts=attempted,
             failure_category=last_error_category or "upstream_error",
+            **({"queue_refusal": queue_refusal} if queue_refusal else {}),
         ),
         deployment=last_deployment,
         tokens=(None, None, None)
@@ -3443,3 +3472,37 @@ def _routing_attempt_event(
         else None,
         "actual_cost_usd": str(actual_cost_usd) if actual_cost_usd is not None else None,
     }
+
+
+def _queue_exhausted_request(
+    *,
+    state: GatewayState,
+    request: Request,
+    payload: Any,
+    identity: Any,
+    stream_requested: bool,
+) -> tuple[Any, str | None]:
+    """FS-013: offer an exhausted request to the offline queue.
+
+    Returns ``(receipt, None)`` when the entry was stored, ``(None, code)``
+    when it was refused, and ``(None, None)`` when the queue is off. Never
+    raises: a queue failure must not replace the caller's original error.
+    """
+    settings = getattr(state.config, "queue", None)
+    if settings is None or not getattr(settings, "enabled", False):
+        return None, None
+    try:
+        from ..queue.enqueue import maybe_queue
+
+        body = payload.model_dump(mode="json", exclude_none=True)
+        return maybe_queue(
+            settings=settings,
+            headers=request.headers,
+            body=body,
+            identity=str(getattr(identity, "project_id", "") or ""),
+            has_tool_calls=bool(getattr(payload, "tools", None)),
+            stream=stream_requested,
+        )
+    except Exception as exc:  # noqa: BLE001 - the original error must survive
+        logger.warning("offline_queue_unavailable error=%s", type(exc).__name__)
+        return None, "storage_unavailable"
