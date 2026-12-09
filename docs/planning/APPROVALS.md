@@ -349,3 +349,25 @@ own decision.
 *Recording note 2026-12-08: transcribed from the owner's instruction to record
 the completion; the sign-off is the owner's. The agent recorded it and did not
 author it.*
+
+## TBR-18 — Tier D, observed behaviour (§7 deep pass): **Proposed (awaiting owner)**
+
+Basis: the owner's instruction of 2026-12-08 — *"merge and spec Tier D"* —
+following the merge of PR #91. This entry records the **spec**, not an
+acceptance: the checkboxes below are the owner's to tick, and nothing in
+TBR-18 may be built until they are. (Recording an instruction to *spec* is not
+an acceptance of the spec; the two are kept apart deliberately.)
+
+- [ ] Accept spec `docs/planning/TBR-18_tier_d_observed_behaviour.md`.
+- [ ] D-18-A: Tier D built as four slices off the observed behaviour, rather
+      than a fifth tier of new surfaces.
+- [ ] D-18-B: no `Account Split` — windows filter the ledger; no second
+      account dimension.
+- [ ] D-18-C: the Provider view is read-only; pricing stays config-only.
+- [ ] D-18-D: the flag register is read-only and restart-scoped — reports
+      switches, does not flip them.
+- [ ] D-18-E: §7.2's prohibitions stand, including no key reveal.
+
+*Recording note 2026-12-08: transcribed from the owner's verbatim instruction
+("merge and spec Tier D"); the spec was drafted by the agent and the acceptance
+remains the owner's.*
