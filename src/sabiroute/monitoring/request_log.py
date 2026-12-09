@@ -122,8 +122,14 @@ class RequestLog:
         actual_cost_usd: Decimal | None,
         latency_ms: float,
         attempts: list[dict[str, Any]],
+        surface: str | None = None,
     ) -> None:
-        """Append one settled request. Never raises into the request path."""
+        """Append one settled request. Never raises into the request path.
+
+        ``surface`` names the console surface that originated the call
+        (TBR-17: ``playground``). It is a label on the trace, never an
+        authorization input, and it defaults to the protocol.
+        """
         try:
             attempts = [item for item in attempts if isinstance(item, dict)]
             detail = _explanation(attempts)
@@ -136,6 +142,7 @@ class RequestLog:
                     "requested_model": requested_model,
                     "deployment": deployment,
                     "status": int(status),
+                    "surface": surface or protocol,
                     "failure_category": failure_category,
                     "prompt_tokens": tokens[0],
                     "completion_tokens": tokens[1],

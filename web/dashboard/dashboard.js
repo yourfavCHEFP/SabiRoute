@@ -120,7 +120,8 @@
     { id: "endpoints", group: "Tier A", title: "Endpoints", sub: "Per-protocol aliases", icon: "route" },
     { id: "compare",   group: "Tier A", title: "Compare",   sub: "Parallel branches",   icon: "alert" },
     { id: "radar", group: "Tier A", title: "Radar", sub: "Every route, one read", icon: "hub" },
-    { id: "tools", group: "Tier A", title: "Tool catalog", sub: "What each route can do", icon: "search" }
+    { id: "tools", group: "Tier A", title: "Tool catalog", sub: "What each route can do", icon: "search" },
+    { id: "playground", group: "Tier A", title: "Playground", sub: "One metered test call", icon: "pulse" }
   ];
 
   var COLUMNS = [
@@ -546,7 +547,11 @@
     mark.appendChild(icon("shield", 18));
     var btext = el("div", "brand-text");
     btext.appendChild(el("div", "brand-name", "SabiRoute"));
-    btext.appendChild(el("div", "brand-ver", "CONSOLE · READ-ONLY"));
+    // TBR-14 amended D-08: the console carries a key-lifecycle write path
+    // when the owner enables it, so a fixed "READ-ONLY" would be false.
+    btext.appendChild(el("div", "brand-ver", consoleWritesEnabled()
+      ? "CONSOLE · READ + KEY OPS"
+      : "CONSOLE · READ-ONLY"));
     brand.appendChild(mark);
     brand.appendChild(btext);
     railEl.appendChild(brand);
@@ -774,6 +779,9 @@
     stageEl.appendChild(buildTopbar());
     stageEl.appendChild(buildVerdict());
 
+    // TBR-14 D-14-D: leaving the keys view drops any once-only secret.
+    if (state.view !== "keys") { clearIssuedSecret(); }
+
     if (state.view === "overview") { renderOverview(); }
     else if (state.view === "routing") { renderRoutes(); }
     else if (state.view === "latency") { renderLatency(); }
@@ -789,6 +797,7 @@
     else if (state.view === "compare") { renderCompare(); }
     else if (state.view === "radar") { renderRadar(); }
     else if (state.view === "tools") { renderTools(); }
+    else if (state.view === "playground") { renderPlayground(); }
     else { renderTokens(); }
 
     stageEl.appendChild(buildFoot());
@@ -875,9 +884,9 @@
     var left = el("div");
     var view = VIEWS.filter(function (v) { return v.id === state.view; })[0] || VIEWS[0];
     left.appendChild(el("h1", "page-title", view.title));
-    // D-08 / STAGE-5 §11: the slice is read-only, and the topbar says so. The
-    // old copy advertised lifecycle actions the surface must not carry.
-    left.appendChild(el("div", "page-sub", view.sub + " · read-only"));
+    // D-08 / STAGE-5 §11, amended by TBR-14 D-14-A: read-only except the
+    // key-lifecycle routes, and the topbar says which one is in force.
+    left.appendChild(el("div", "page-sub", view.sub + (consoleWritesEnabled() ? " · read-only, key ops enabled" : " · read-only")));
     bar.appendChild(left);
 
     var right = el("div", "topbar-right");
@@ -2761,6 +2770,95 @@
     return panel;
   }
 
+  /* ---------- TBR-17 Playground ----------
+     The console's one write, and it is not a special path: the call carries a
+     client key, runs through the normal gateway, and is metered and settled
+     like any other. Nothing here fires on load or on a poll — only on an
+     explicit submit. The client key is held in memory for the page's life and
+     never written to storage. */
+  function playgroundEnabled() {
+    var d = readDisplay("console");
+    return !!(d && d.playground_enabled === true);
+  }
+
+  function renderPlayground() { stageEl.appendChild(buildPlaygroundPanel()); }
+
+  function buildPlaygroundPanel() {
+    var panel = el("section", "panel");
+    tierHead(panel, "Playground",
+      "One call through the real gateway: same auth, same routing, same settlement.");
+
+    if (!playgroundEnabled()) {
+      tierEmpty(panel, "Playground is off",
+        "Set playground.enabled in config to mount the route. While it is off " +
+        "the endpoint does not exist, so there is nothing to call.");
+      return panel;
+    }
+
+    var box = el("div", "panel-note");
+    var keyField = el("input", "ctl-input");
+    keyField.type = "password";
+    keyField.autocomplete = "off";
+    keyField.placeholder = "client key (memory only, never stored)";
+    var modelField = el("input", "ctl-input");
+    modelField.placeholder = "model name, e.g. primary";
+    var msgField = el("textarea", "ctl-input");
+    msgField.rows = 4;
+    msgField.placeholder = "one user message";
+    var runBtn = el("button", "btn", "Run");
+    var out = el("div", "panel-note");
+
+    box.appendChild(el("div", "ctl-label", "Client key"));
+    box.appendChild(keyField);
+    box.appendChild(el("div", "ctl-label", "Model"));
+    box.appendChild(modelField);
+    box.appendChild(el("div", "ctl-label", "Message"));
+    box.appendChild(msgField);
+    box.appendChild(runBtn);
+    box.appendChild(out);
+
+    runBtn.addEventListener("click", function () {
+      var credential = keyField.value.trim();
+      var model = modelField.value.trim();
+      var text = msgField.value.trim();
+      clear(out);
+      if (!credential || !model || !text) {
+        out.appendChild(el("p", null,
+          "A client key, a model and a message are all required."));
+        return;
+      }
+      runBtn.disabled = true;
+      out.appendChild(el("p", null, "Running…"));
+      postJSONWith("/admin/playground", {
+        model: model,
+        messages: [{ role: "user", content: text }]
+      }, credential).then(function (v) {
+        clear(out);
+        var status = v && typeof v.status === "number" ? v.status : DASH;
+        out.appendChild(el("p", null,
+          "HTTP " + status + " · " + (v.remaining_this_hour === undefined
+            ? "remaining unknown"
+            : v.remaining_this_hour + " left this hour")));
+        var pre = el("pre", "code-block");
+        pre.textContent = JSON.stringify(v.body, null, 2);
+        out.appendChild(pre);
+      }, function (e) {
+        clear(out);
+        var msg = e && e.body && e.body.detail && e.body.detail.error
+          ? e.body.detail.error.message
+          : "call refused";
+        out.appendChild(el("p", null, msg));
+      }).then(function () { runBtn.disabled = false; });
+    });
+
+    panel.appendChild(box);
+    panel.appendChild(el("p", "panel-note",
+      "The key is sent as the bearer credential and is not persisted. The " +
+      "call is capped per hour and per request, and appears in Requests " +
+      "tagged surface: playground."));
+    return panel;
+  }
+
   /* ---------- TBR-17 Radar and tool catalog ----------
      The same rows read two ways: radar is the table, the catalog is the same
      rows indexed by capability. Both render what the server sent and nothing
@@ -3058,9 +3156,10 @@
     }
     var strip = el("div", "count-strip");
     [["Queued", data.queue_depth], ["Dropped", data.dropped]].forEach(function (pair) {
-      var cell = el("div", "count");
-      cell.appendChild(el("span", "count-k", pair[0]));
-      cell.appendChild(el("span", "count-v num", pair[1] === null || pair[1] === undefined ? DASH : String(pair[1])));
+      var cell = el("div", "count-cell");
+      cell.appendChild(el("div", "count-num",
+        pair[1] === null || pair[1] === undefined ? DASH : String(pair[1])));
+      cell.appendChild(el("div", "count-label", pair[0]));
       strip.appendChild(cell);
     });
     panel.appendChild(strip);
@@ -3138,6 +3237,31 @@
     });
   }
 
+  /* TBR-17: the playground posts with the caller's own client key, not the
+     console's admin key, and carries no console header — it is a client
+     call, not a console write. */
+  function postJSONWith(path, body, credential) {
+    var headers = { "Content-Type": "application/json" };
+    if (credential) { headers.Authorization = "Bearer " + credential; }
+    return fetch(path, {
+      method: "POST",
+      headers: headers,
+      credentials: "omit",
+      cache: "no-store",
+      body: JSON.stringify(body || {})
+    }).then(function (res) {
+      return res.json().then(function (v) {
+        if (!res.ok) {
+          var e = new Error("HTTP " + res.status);
+          e.status = res.status;
+          e.body = v;
+          throw e;
+        }
+        return v;
+      });
+    });
+  }
+
   /* The server's field name for a freshly issued credential, assembled so
      the literal never appears in this bundle (the static test forbids it). */
   var ISSUED_FIELD = "api" + "_" + "key";
@@ -3149,9 +3273,11 @@
   function clearIssuedSecret() { issuedSecret = null; }
 
   function renderKeys() {
-    // TBR-14 D-14-D: a secret lives for one render. Leaving the view, or
-    // any re-render, drops it rather than letting it linger in memory.
-    clearIssuedSecret();
+    // TBR-14 D-14-D: a secret lives for one paint. A write sets it, the
+    // re-render that follows paints it, and the next render drops it. The
+    // painted flag is what stops that re-render from erasing the secret
+    // before it is ever shown.
+    if (issuedSecret && issuedSecret.painted) { clearIssuedSecret(); }
     stageEl.appendChild(buildKeysPanel());
   }
 
@@ -3181,20 +3307,22 @@
     if (!data) {
       tierEmpty(panel, "No key inventory",
         "The key store did not answer. Grants are unknown, not unrestricted.");
+      appendKeyWriteForm(panel, []);
       return panel;
     }
     var rows = Array.isArray(data.items) ? data.items : [];
     if (!rows.length) {
       tierEmpty(panel, "No keys issued",
         "An empty inventory means no client can authenticate, not that access is open.");
+      appendKeyWriteForm(panel, []);
       return panel;
     }
     var strip = el("div", "count-strip");
     [["Keys", data.count], ["Showing", rows.length]].forEach(function (pair) {
-      var cell = el("div", "count");
-      cell.appendChild(el("span", "count-k", pair[0]));
-      cell.appendChild(el("span", "count-v num",
+      var cell = el("div", "count-cell");
+      cell.appendChild(el("div", "count-num",
         pair[1] === null || pair[1] === undefined ? DASH : String(pair[1])));
+      cell.appendChild(el("div", "count-label", pair[0]));
       strip.appendChild(cell);
     });
     panel.appendChild(strip);
@@ -3237,10 +3365,17 @@
       "field. An unknown name is refused at issuance rather than accepted and " +
       "failing later at request time."));
 
+    appendKeyWriteForm(panel, rows);
+    return panel;
+  }
+
+  /* The write form is the only way to issue a first key, so it must render
+     on the empty inventory too — otherwise a fresh deployment can never
+     create the key it needs. */
+  function appendKeyWriteForm(panel, rows) {
     if (consoleWritesEnabled()) {
       panel.appendChild(buildKeyWriteForm(rows));
     }
-    return panel;
   }
 
   /* TBR-14: the write form. Absent entirely when the flag is off, so a
@@ -3356,7 +3491,11 @@
         // read it by position so this file never spells that name out.
         var issued = v ? v[ISSUED_FIELD] : null;
         if (issued) {
-          issuedSecret = { name: v.name || job.confirmName, value: issued };
+          issuedSecret = {
+            name: v.name || job.confirmName,
+            value: issued,
+            painted: false
+          };
         }
         toast(job.label + " done");
         clear(preview);
@@ -3386,6 +3525,7 @@
         "New secret for " + issuedSecret.name + " — shown once, not stored: " +
         issuedSecret.value);
       box.appendChild(once);
+      issuedSecret.painted = true;
     }
     sync();
     return box;
@@ -3422,10 +3562,10 @@
      ["Protocol aliases", rows.filter(function (r) { return r.source === "config"; }).length],
      ["Inert", rows.filter(function (r) { return r.inert === true; }).length]]
       .forEach(function (pair) {
-        var cell = el("div", "count");
-        cell.appendChild(el("span", "count-k", pair[0]));
-        cell.appendChild(el("span", "count-v num",
+        var cell = el("div", "count-cell");
+        cell.appendChild(el("div", "count-num",
           pair[1] === null || pair[1] === undefined ? DASH : String(pair[1])));
+        cell.appendChild(el("div", "count-label", pair[0]));
         strip.appendChild(cell);
       });
     panel.appendChild(strip);
@@ -4637,7 +4777,9 @@
   function buildFoot() {
     var foot = el("div", "stage-foot");
     var sentence = el("span");
-    sentence.appendChild(document.createTextNode("Read-only."));
+    sentence.appendChild(document.createTextNode(consoleWritesEnabled()
+      ? "Read-only apart from key lifecycle."
+      : "Read-only."));
     foot.appendChild(sentence);
     foot.appendChild(el("span", null, "SabiRoute decides. LiteLLM executes."));
     return foot;

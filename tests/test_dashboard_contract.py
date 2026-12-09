@@ -161,23 +161,52 @@ def test_console_sends_no_mutating_request() -> None:
     # the allowance is asserted rather than assumed: a second mutating call
     # anywhere in the file fails here.
     for marker in MUTATING:
-        assert DASHBOARD_JS.count(marker) == (1 if marker == 'method: "POST"' else 0), marker
+        assert DASHBOARD_JS.count(marker) == (2 if marker == 'method: "POST"' else 0), marker
     assert 'method: "GET"' in DASHBOARD_JS
 
-    # The single POST lives in postJSON, and postJSON is called only from the
-    # key-write form's confirm handler.
-    post_at = DASHBOARD_JS.index('method: "POST"')
-    fn_start = DASHBOARD_JS.rindex("function postJSON", 0, post_at)
-    fn_end = DASHBOARD_JS.index("\n  }", post_at)
-    assert fn_start < post_at < fn_end
-    callers = [
-        m.start() for m in re.finditer(r"postJSON\(", DASHBOARD_JS)
-        if not (fn_start <= m.start() <= fn_end)
-    ]
-    assert len(callers) == 1, "postJSON must have exactly one caller"
-    assert "buildKeyWriteForm" in DASHBOARD_JS[
-        DASHBOARD_JS.rindex("function buildKeyWriteForm", 0, callers[0]):callers[0]
-    ]
+    # One POST lives in postJSON and is called only from the key-write form's
+    # confirm handler; the other lives in postJSONWith and is called only from
+    # the playground's explicit submit. Each is pinned to its own function.
+    def _one_caller(fn_name, call_pattern):
+        fn_start = DASHBOARD_JS.index("function " + fn_name + "(")
+        # The body ends at the first line that closes it at the function's
+        # own indentation; a nested "\n }" would swallow the call sites.
+        fn_end = DASHBOARD_JS.index("\n  }", fn_start)
+        callers = [
+            m.start() for m in re.finditer(call_pattern, DASHBOARD_JS)
+            if not (fn_start <= m.start() <= fn_end)
+        ]
+        assert len(callers) == 1, fn_name + " must have exactly one caller"
+        return callers[0]
+
+    def _enclosing_function(offset):
+        """Name of the innermost function whose body contains offset.
+
+        Bodies are matched by brace depth from the declaration, so a nested
+        helper (the key form's own sync()) does not hide its parent."""
+        best = None
+        for m in re.finditer(r"function (\w+)\(", DASHBOARD_JS):
+            if m.start() >= offset:
+                break
+            depth, i = 0, DASHBOARD_JS.index("{", m.end())
+            while i < len(DASHBOARD_JS):
+                if DASHBOARD_JS[i] == "{":
+                    depth += 1
+                elif DASHBOARD_JS[i] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                i += 1
+            if m.start() < offset < i:
+                best = m.group(1)
+        assert best, "call site is not inside a named function"
+        return best
+
+    key_call = _one_caller("postJSON", r"postJSON\(")
+    assert _enclosing_function(key_call) == "buildKeyWriteForm"
+
+    play_call = _one_caller("postJSONWith", r"postJSONWith\(")
+    assert _enclosing_function(play_call) == "buildPlaygroundPanel"
 
     # D-14-A: the only paths a write may target.
     # D-14-A: the only paths a write may target. The rotate and revoke paths

@@ -320,3 +320,43 @@ another engineering session: three rows shipped, seven were decided against, and
 one of those seven (caching) shipped its in-scope half. A future session that
 wants any of the seven to exist opens a new spec and a new decision — it does
 not reopen Tier B.
+
+### 10.3 Tier A + Tier B completion record (2026-12-08)
+
+This is the sign-off the earlier sections were building toward. **Every Tier A
+item and every Tier B row now has a built, tested surface on the branch, or a
+recorded owner decision not to build it.** Nothing in either tier is waiting on
+engineering.
+
+**Tier A — 7 of 7 built.** The 2026-12-04 record in §8 stands unchanged: A1
+through A7 are built, tested at the HTTP boundary and rendered in the console,
+with the two deviations in §8.1 (A1's two combo fields; A7 as a command builder
+rather than a button). No Tier A item was reopened or regressed since.
+
+**Tier B — 10 of 10 accounted for.** §10's 2026-12-05 closure, §10.1's
+reopening and §10.2's slice-2 record are the history. The four rows the owner
+reopened on 2026-12-07 (TBR-14 to TBR-17) are the last of it, and all four are
+now built:
+
+| Row | Spec | Built | Evidence |
+|---|---|---|---|
+| 3 API-key lifecycle console | TBR-14 | Console write half: seven key-lifecycle routes, `console.writes_enabled` off by default, typed confirmation, secret shown once, `actor: console` audit | `tests/test_tbr14_console_writes.py`, `tests/test_dashboard_contract.py` |
+| 5 MCP / a2a / acp | TBR-15 | A2A inbound and ACP outbound, both off by default and 404 when off, metered and settled like a chat request | `tests/test_tbr15_agent_protocols.py` |
+| 8 Caching (media half) | TBR-16 | Inline base64 media cache, tenant-scoped, content-addressed, in-memory LRU with a byte cap, counts-only admin surface | `tests/test_tbr16_media_cache.py` |
+| 10 Playground / radar / search-tools | TBR-17 | Radar and tool catalog (read-only, composed), playground (client-key, metered, tagged, capped, off by default) | `tests/test_tbr17_radar_search_tools.py` (14), `tests/test_tbr17_playground.py` (15) |
+
+Rows 4, 6, 7 and 9 keep their recorded terminal states from §10 and §10.1:
+batch jobs and the CLI-agent fleet are non-goals, free-tier rankings shipped as
+a read-only slice, and conversations remain declined for v1. Row 8's response
+half remains declined; only the media half was reopened and built.
+
+**What the sign-off rests on.** The full suite passes (2641 passed, 17 skipped
+for want of a live Redis or PostgreSQL), `ruff` and `mypy` are clean, and every
+new surface is off by default with its route absent rather than refused. The
+skips are the same live-service controls as before; nothing in this record
+depends on them.
+
+**What it does not mean.** It does not mean the product is finished, and it
+does not authorise anything §10.2's closing paragraph did not: a new surface
+still needs a new spec and a new owner decision. It means the two tiers the
+owner asked to be closed are closed, with the evidence named above.

@@ -70,13 +70,14 @@ def _admin_key(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_console_status_reports_the_flag_off_by_default() -> None:
     with _client(_state()) as client:
         body = client.get("/admin/console", headers=_admin()).json()
-    assert body == {"writes_enabled": False}
+    assert body["writes_enabled"] is False
+    assert body["playground_enabled"] is False
 
 
 def test_console_status_reports_the_flag_on() -> None:
     with _client(_state(writes=True)) as client:
         body = client.get("/admin/console", headers=_admin()).json()
-    assert body == {"writes_enabled": True}
+    assert body["writes_enabled"] is True
 
 
 def test_console_status_needs_an_admin_key() -> None:

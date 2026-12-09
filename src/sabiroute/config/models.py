@@ -393,6 +393,20 @@ class BatchWorkerSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class PlaygroundSettings(BaseModel):
+    """TBR-17: the admin playground, disabled by default (D-17-C).
+
+    The playground is a normal gateway client: it authenticates with a client
+    key, is metered and settled like any other call, and is tagged
+    ``surface: playground`` on the request trace. It is not a routing bypass.
+    """
+
+    enabled: bool = False
+    max_calls_per_hour: int = Field(default=60, ge=1, le=100_000)
+    max_tokens: int = Field(default=4096, ge=1, le=1_000_000)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
 class SabiRouteConfig(BaseModel):
     """The full configuration shape used by SabiRoute."""
 
@@ -439,6 +453,8 @@ class SabiRouteConfig(BaseModel):
     media_cache: MediaCacheSettings = Field(default_factory=MediaCacheSettings)
     # TBR-13: conversation storage is off unless this section enables it.
     conversations: ConversationSettings = Field(default_factory=ConversationSettings)
+    # TBR-17: the playground is off unless this section enables it (D-17-C).
+    playground: PlaygroundSettings = Field(default_factory=PlaygroundSettings)
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @classmethod

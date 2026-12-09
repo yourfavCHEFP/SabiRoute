@@ -568,6 +568,22 @@ def _recent_category(failure_category: str | None, status: int) -> str:
     return "ok" if status < 400 else "error"
 
 
+#: TBR-17: the only surface label a caller may attach to its own trace. The
+#: value is descriptive, never an authorization input, and anything else is
+#: dropped rather than echoed into the log.
+_SURFACE_HEADER = "x-sabiroute-surface"
+_KNOWN_SURFACES = frozenset({"playground"})
+
+
+def _surface_of(request: Request) -> str | None:
+    """The originating console surface, or None for an ordinary client call."""
+    raw = request.headers.get(_SURFACE_HEADER)
+    if raw is None:
+        return None
+    value = raw.strip().lower()
+    return value if value in _KNOWN_SURFACES else None
+
+
 def _error_category(exc: LiteLLMClientError) -> str:
     if exc.status_code is None:
         return "timeout" if exc.timed_out else "transport"
@@ -1204,6 +1220,7 @@ async def chat_completions(
                 actual_cost_usd=actual_cost,
                 latency_ms=(time.perf_counter() - request_started) * 1000.0,
                 attempts=_rd,
+                surface=_surface_of(request),
             )
             # FS-001 M5b: the same terminal point, ids and counts only. The
             # enabled exporter is off by default, and none of these fields is

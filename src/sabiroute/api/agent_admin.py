@@ -35,8 +35,15 @@ def console_status(request: Request) -> dict[str, Any]:
     The flag is the only thing here; the console learns nothing else.
     """
     gateway = getattr(request.app.state, "gateway", None)
-    console = getattr(getattr(gateway, "config", None), "console", None)
-    return {"writes_enabled": bool(getattr(console, "writes_enabled", False))}
+    config = getattr(gateway, "config", None)
+    console = getattr(config, "console", None)
+    playground = getattr(config, "playground", None)
+    return {
+        "writes_enabled": bool(getattr(console, "writes_enabled", False)),
+        # TBR-17: the playground is a separate switch, so the console can say
+        # "off" without probing a route that is not mounted.
+        "playground_enabled": bool(getattr(playground, "enabled", False)),
+    }
 
 
 __all__ = ["router"]

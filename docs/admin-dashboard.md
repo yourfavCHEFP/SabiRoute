@@ -1,8 +1,10 @@
 # SabiRoute Console (Phase 15)
 
-A single-page, **read-only** console over the five admin endpoints that already
-exist and are already authenticated. It is the page titled "SabiRoute Console"
-served for Phase 15.
+A single-page console over the admin endpoints that already exist and are
+already authenticated. It is the page titled "SabiRoute Console" served for
+Phase 15. It reads by default; the only writes it can send are the two the
+owner accepted — TBR-14's key lifecycle and TBR-17's playground — and each
+is absent unless its own config switch is on.
 
 | Region | Source endpoint | Renders |
 |---|---|---|
@@ -180,10 +182,44 @@ with no recorded success or failure is not promoted by being displayed. The
 tool section says `filter_unwired_first_slice` — TBR-03's decision function is
 proven, but no tool call is filtered in the gateway yet.
 
+## Playground view (TBR-17)
+
+The **Playground** view is the console's one write, and it is deliberately not
+a special path. It takes a client key, a model and one user message, and posts
+them to `POST /admin/playground`; the server forwards the call through the
+normal gateway — same auth, same routing, same budget meter, same settlement —
+and returns the status, the body and the calls left in the hour.
+
+- **A client key, not the admin key.** The form's credential is sent as the
+  bearer on that one request and is held in memory for the page's life. It is
+  never written to storage, and it is not the console's own admin key.
+- **No console header.** The call carries no `X-Sabiroute-Console`, so it is
+  recorded as a client call rather than a console write.
+- **Off by default.** `playground.enabled` is `false` unless config says
+  otherwise, and while it is off the route is not mounted at all: the view
+  says so and offers no form. `GET /admin/console` reports the switch as
+  `playground_enabled` so the view can say "off" without probing a 404.
+- **Capped twice.** `playground.max_calls_per_hour` (default 60) is a
+  per-tenant sliding hour, refused with `429` and `Retry-After` before any
+  provider attempt; `playground.max_tokens` (default 4096) caps the request
+  body before the provider sees it. Exceeding either is a refusal, never a
+  silent truncation.
+- **Tagged, not counted as production.** The forwarded call carries
+  `X-SabiRoute-Surface: playground`, and the request trace records
+  `surface: playground`, so the traffic is visible in Requests and separable
+  from ordinary routing traffic. An unknown surface value is dropped rather
+  than echoed into the log.
+
+Nothing here fires on load or on a poll. The only mutating request the console
+sends is the one the operator submits, and the static tests pin both POST
+helpers to their single callers.
+
 ## What it will not do
 
-- No `POST`, `PUT`, `PATCH`, or `DELETE`. Nothing in the UI mutates gateway
-  state; key management stays on the API.
+- No `POST`, `PUT`, `PATCH`, or `DELETE` beyond the two the owner has
+  accepted: the TBR-14 key-lifecycle writes (behind
+  `console.writes_enabled`) and the TBR-17 playground submit (behind
+  `playground.enabled`). Nothing else in the UI mutates gateway state.
 - No credentials in HTML, JavaScript, CSS, logs, or committed files.
 - No rendering by HTML-string injection — the page builds DOM nodes with
   `createElement` and writes text with `textContent`. There is no `innerHTML`,
