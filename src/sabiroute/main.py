@@ -409,6 +409,18 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     if a2a_settings is not None and a2a_settings.enabled:
         app.include_router(build_a2a_router(state, a2a_settings))
 
+    # TBR-17: the playground mounts only when the config enables it, so an
+    # unconfigured gateway has no playground route rather than a refused one.
+    from sabiroute.api.playground import build_router as build_playground_router
+
+    playground_settings = getattr(
+        getattr(getattr(app.state, "gateway", None), "config", None),
+        "playground",
+        None,
+    )
+    if playground_settings is not None and getattr(playground_settings, "enabled", False):
+        app.include_router(build_playground_router(state, playground_settings))
+
     from sabiroute.mcp.server import router as mcp_router
     from sabiroute.protocols.responses import responses_protocol_enabled
     from sabiroute.protocols.responses import router as responses_router

@@ -206,10 +206,18 @@ def test_dashboard_issues_no_mutating_requests():
     """
     js = read("dashboard.js")
     verbs = MUTATING_VERBS.findall(js)
-    assert verbs == ["POST"], (
-        "the console may send exactly one mutating verb (TBR-14 D-14-A); "
-        f"found {verbs}"
+    # TBR-17 adds a second POST, and it is not a console write: the
+    # playground posts the operator's own client key to /admin/playground
+    # through postJSONWith, which carries no console header. The count is
+    # pinned at two and each helper is pinned to its one caller below.
+    assert verbs == ["POST", "POST"], (
+        "the console may send exactly two mutating verbs (TBR-14 D-14-A, "
+        f"TBR-17 playground); found {verbs}"
     )
+    assert js.count("function postJSON(") == 1
+    assert js.count("function postJSONWith(") == 1
+    assert js.count("postJSON(") == 2, "postJSON must have exactly one caller"
+    assert js.count("postJSONWith(") == 2, "postJSONWith must have exactly one caller"
     assert "postLifecycle" not in js, "the lifecycle POST helper still exists"
     assert '"/admin/gateway/"' not in js, "the lifecycle endpoint is still called"
     assert "lifecycleButton" not in js, "the lifecycle button helper still exists"

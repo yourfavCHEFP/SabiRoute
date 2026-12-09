@@ -120,7 +120,8 @@
     { id: "endpoints", group: "Tier A", title: "Endpoints", sub: "Per-protocol aliases", icon: "route" },
     { id: "compare",   group: "Tier A", title: "Compare",   sub: "Parallel branches",   icon: "alert" },
     { id: "radar", group: "Tier A", title: "Radar", sub: "Every route, one read", icon: "hub" },
-    { id: "tools", group: "Tier A", title: "Tool catalog", sub: "What each route can do", icon: "search" }
+    { id: "tools", group: "Tier A", title: "Tool catalog", sub: "What each route can do", icon: "search" },
+    { id: "playground", group: "Tier A", title: "Playground", sub: "One metered test call", icon: "pulse" }
   ];
 
   var COLUMNS = [
@@ -796,6 +797,7 @@
     else if (state.view === "compare") { renderCompare(); }
     else if (state.view === "radar") { renderRadar(); }
     else if (state.view === "tools") { renderTools(); }
+    else if (state.view === "playground") { renderPlayground(); }
     else { renderTokens(); }
 
     stageEl.appendChild(buildFoot());
@@ -2768,6 +2770,95 @@
     return panel;
   }
 
+  /* ---------- TBR-17 Playground ----------
+     The console's one write, and it is not a special path: the call carries a
+     client key, runs through the normal gateway, and is metered and settled
+     like any other. Nothing here fires on load or on a poll — only on an
+     explicit submit. The client key is held in memory for the page's life and
+     never written to storage. */
+  function playgroundEnabled() {
+    var d = readDisplay("console");
+    return !!(d && d.playground_enabled === true);
+  }
+
+  function renderPlayground() { stageEl.appendChild(buildPlaygroundPanel()); }
+
+  function buildPlaygroundPanel() {
+    var panel = el("section", "panel");
+    tierHead(panel, "Playground",
+      "One call through the real gateway: same auth, same routing, same settlement.");
+
+    if (!playgroundEnabled()) {
+      tierEmpty(panel, "Playground is off",
+        "Set playground.enabled in config to mount the route. While it is off " +
+        "the endpoint does not exist, so there is nothing to call.");
+      return panel;
+    }
+
+    var box = el("div", "panel-note");
+    var keyField = el("input", "ctl-input");
+    keyField.type = "password";
+    keyField.autocomplete = "off";
+    keyField.placeholder = "client key (memory only, never stored)";
+    var modelField = el("input", "ctl-input");
+    modelField.placeholder = "model name, e.g. primary";
+    var msgField = el("textarea", "ctl-input");
+    msgField.rows = 4;
+    msgField.placeholder = "one user message";
+    var runBtn = el("button", "btn", "Run");
+    var out = el("div", "panel-note");
+
+    box.appendChild(el("div", "ctl-label", "Client key"));
+    box.appendChild(keyField);
+    box.appendChild(el("div", "ctl-label", "Model"));
+    box.appendChild(modelField);
+    box.appendChild(el("div", "ctl-label", "Message"));
+    box.appendChild(msgField);
+    box.appendChild(runBtn);
+    box.appendChild(out);
+
+    runBtn.addEventListener("click", function () {
+      var credential = keyField.value.trim();
+      var model = modelField.value.trim();
+      var text = msgField.value.trim();
+      clear(out);
+      if (!credential || !model || !text) {
+        out.appendChild(el("p", null,
+          "A client key, a model and a message are all required."));
+        return;
+      }
+      runBtn.disabled = true;
+      out.appendChild(el("p", null, "Running…"));
+      postJSONWith("/admin/playground", {
+        model: model,
+        messages: [{ role: "user", content: text }]
+      }, credential).then(function (v) {
+        clear(out);
+        var status = v && typeof v.status === "number" ? v.status : DASH;
+        out.appendChild(el("p", null,
+          "HTTP " + status + " · " + (v.remaining_this_hour === undefined
+            ? "remaining unknown"
+            : v.remaining_this_hour + " left this hour")));
+        var pre = el("pre", "code-block");
+        pre.textContent = JSON.stringify(v.body, null, 2);
+        out.appendChild(pre);
+      }, function (e) {
+        clear(out);
+        var msg = e && e.body && e.body.detail && e.body.detail.error
+          ? e.body.detail.error.message
+          : "call refused";
+        out.appendChild(el("p", null, msg));
+      }).then(function () { runBtn.disabled = false; });
+    });
+
+    panel.appendChild(box);
+    panel.appendChild(el("p", "panel-note",
+      "The key is sent as the bearer credential and is not persisted. The " +
+      "call is capped per hour and per request, and appears in Requests " +
+      "tagged surface: playground."));
+    return panel;
+  }
+
   /* ---------- TBR-17 Radar and tool catalog ----------
      The same rows read two ways: radar is the table, the catalog is the same
      rows indexed by capability. Both render what the server sent and nothing
@@ -3127,6 +3218,31 @@
     var key = readKey();
     if (key) { headers.Authorization = "Bearer " + key; }
     headers["X-Sabiroute-Console"] = "1";
+    return fetch(path, {
+      method: "POST",
+      headers: headers,
+      credentials: "omit",
+      cache: "no-store",
+      body: JSON.stringify(body || {})
+    }).then(function (res) {
+      return res.json().then(function (v) {
+        if (!res.ok) {
+          var e = new Error("HTTP " + res.status);
+          e.status = res.status;
+          e.body = v;
+          throw e;
+        }
+        return v;
+      });
+    });
+  }
+
+  /* TBR-17: the playground posts with the caller's own client key, not the
+     console's admin key, and carries no console header — it is a client
+     call, not a console write. */
+  function postJSONWith(path, body, credential) {
+    var headers = { "Content-Type": "application/json" };
+    if (credential) { headers.Authorization = "Bearer " + credential; }
     return fetch(path, {
       method: "POST",
       headers: headers,

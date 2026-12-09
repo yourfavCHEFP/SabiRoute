@@ -486,6 +486,9 @@ class StubLiteLLMClient:
         self.failures_remaining = dict(failures or {})
         self.failure_status = failure_status
         self.calls: list[str] = []
+        # TBR-17: the playground caps max_tokens before the provider sees the
+        # body, so the double records what it was actually handed.
+        self.last_max_tokens: int | None = None
 
     async def chat_completion(
         self,
@@ -493,6 +496,7 @@ class StubLiteLLMClient:
         messages: Any,
         **extra: Any,
     ) -> dict[str, Any]:
+        self.last_max_tokens = extra.get("max_tokens")
         self.calls.append(decision.deployment)
 
         remaining = self.failures_remaining.get(decision.deployment, 0)
