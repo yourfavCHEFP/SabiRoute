@@ -80,7 +80,14 @@ def write_run(report: dict[str, Any], root: Path | None = None) -> Path:
 
 
 def load_run(run_id: str, root: Path | None = None) -> dict[str, Any]:
-    """Read a stored run, or raise ``FileNotFoundError``."""
+    """Read a stored run, or raise ``FileNotFoundError``.
+
+    F43-2: a run_id is a single path component. Anything carrying a separator
+    or a ``..`` segment is refused here rather than silently resolving
+    outside the runs directory.
+    """
+    if not run_id or Path(run_id).name != run_id or run_id in {".", ".."}:
+        raise ValueError(f"invalid run_id: {run_id!r}")
     path = (root or RUNS_DIR) / run_id / "report.json"
     loaded: dict[str, Any] = json.loads(path.read_text())
     return loaded

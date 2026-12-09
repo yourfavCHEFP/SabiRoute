@@ -53,3 +53,6 @@ SabiRoute_review_*.zip
 
 # Monitor runtime output: written by tools/monitor/server.py, not source
 tools/monitor/*.log
+
+# FS-012 eval run artefacts (not source)
+.sabiroute/eval/runs/

@@ -555,3 +555,8 @@ def test_checked_in_smoke_corpus_loads_and_covers_every_kind() -> None:
     assert kinds == {"exact", "contains", "regex", "json_schema", "tool_call"}
     assert len(corpus.sha256) == 64
     assert corpus.files
+
+def test_load_run_refuses_traversal_run_id(tmp_path: Path) -> None:
+    for bad in ("../../etc", "../x", "/abs/path", "..", ""):
+        with pytest.raises(ValueError):
+            load_run(bad, root=tmp_path / "runs")
