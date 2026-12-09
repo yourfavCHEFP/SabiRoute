@@ -3208,29 +3208,37 @@ async def chat_completions(
     # after every route and the local fallback have failed (D-1). A receipt
     # replaces the error only when the entry was actually stored; every
     # refusal leaves the original 502 untouched and names its reason (D-7).
-    receipt, queue_refusal = _queue_exhausted_request(
-        state=state,
-        request=request,
-        payload=payload,
-        identity=identity,
-        stream_requested=stream_requested,
-    )
-    if receipt is not None:
-        return await finish(
-            JSONResponse(
-                status_code=202,
-                content=receipt.body(),
-                headers={"x-sabiroute-queued": "true"},
-            ),
-            deployment=last_deployment,
-            tokens=(None, None, None),
-            actual_cost=Decimal("0"),
-            cost_fields=_cost_fields(
-                state, CostProvenance(cost_usd=Decimal("0"), cost_source=COST_SOURCE_LOCAL)
-            ),
-            release_budget=not attempted,
-            failure_category="queued",
+    # F44-5: "every route failed" means at least one route was attempted.
+    # A request no route could even start (no capable or healthy deployment)
+    # is a configuration or health fact, not an outage to defer, so it is
+    # never queued and its 503 stands unchanged.
+    queue_refusal: str | None = None
+    if attempted:
+        receipt, queue_refusal = _queue_exhausted_request(
+            state=state,
+            request=request,
+            payload=payload,
+            identity=identity,
+            stream_requested=stream_requested,
+            extras=extras,
         )
+        if receipt is not None:
+            return await finish(
+                JSONResponse(
+                    status_code=202,
+                    content=receipt.body(),
+                    headers={"x-sabiroute-queued": "true"},
+                ),
+                deployment=last_deployment,
+                tokens=(None, None, None),
+                actual_cost=Decimal("0"),
+                cost_fields=_cost_fields(
+                    state,
+                    CostProvenance(cost_usd=Decimal("0"), cost_source=COST_SOURCE_LOCAL),
+                ),
+                release_budget=not attempted,
+                failure_category="queued",
+            )
 
     return await finish(
         _error_response(
@@ -3481,12 +3489,19 @@ def _queue_exhausted_request(
     payload: Any,
     identity: Any,
     stream_requested: bool,
+    extras: dict[str, Any],
 ) -> tuple[Any, str | None]:
     """FS-013: offer an exhausted request to the offline queue.
 
     Returns ``(receipt, None)`` when the entry was stored, ``(None, code)``
     when it was refused, and ``(None, None)`` when the queue is off. Never
     raises: a queue failure must not replace the caller's original error.
+
+    The stored body is the request as the provider would have received it:
+    the model, the messages, and every passthrough field (``tools``,
+    ``tool_choice``, ``response_format``, sampling parameters) that survived
+    the SabiRoute-owned pops. A replay that dropped those would not be the
+    request that was stored (F44-1).
     """
     settings = getattr(state.config, "queue", None)
     if settings is None or not getattr(settings, "enabled", False):
@@ -3495,14 +3510,30 @@ def _queue_exhausted_request(
         from ..queue.enqueue import maybe_queue
 
         body = payload.model_dump(mode="json", exclude_none=True)
+        body.update(extras)
         return maybe_queue(
             settings=settings,
             headers=request.headers,
             body=body,
-            identity=str(getattr(identity, "project_id", "") or ""),
+            identity=_queue_client_identity(identity),
             has_tool_calls=bool(getattr(payload, "tools", None)),
             stream=stream_requested,
         )
     except Exception as exc:  # noqa: BLE001 - the original error must survive
         logger.warning("offline_queue_unavailable error=%s", type(exc).__name__)
         return None, "storage_unavailable"
+
+
+def _queue_client_identity(identity: Any) -> str:
+    """A stable, non-empty client identity for the queue's scope hash (F44-6).
+
+    ``project_id`` is the natural scope, but it is optional on an API key. An
+    empty one would put every such client into a single scope, so the key id
+    is the fallback: it is per-credential, stable, and never empty on an
+    authenticated request.
+    """
+    for field in ("project_id", "key_id", "lineage_id"):
+        value = getattr(identity, field, None)
+        if value:
+            return str(value)
+    return "unscoped"

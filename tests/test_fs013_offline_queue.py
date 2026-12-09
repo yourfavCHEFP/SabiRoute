@@ -30,6 +30,7 @@ from sabiroute.queue.store import (
     EXPIRED,
     FAILED,
     PENDING,
+    REPLAYING,
     new_queue_id,
 )
 
@@ -602,3 +603,108 @@ def test_queue_config_defaults_are_off() -> None:
     assert config.queue.auto_drain is False
     assert config.queue.ttl_hours == 24
     assert config.queue.max_attempts == 3
+
+
+# --- F44-4: a crash mid-drain does not strand an entry ----------------------
+
+
+def test_stranded_replaying_entry_is_recovered(tmp_path: Path) -> None:
+    store = QueueStore(tmp_path / "queue.db")
+    entry = store.enqueue(
+        idempotency_key="k",
+        scope=client_scope("client-a"),
+        body=_body(),
+        ttl_hours=24,
+        now=NOW,
+    )
+    # Simulate a crash between the state write and the outcome write.
+    with store._connect() as connection:
+        connection.execute(
+            "UPDATE queue_entries SET state = ? WHERE queue_id = ?",
+            (REPLAYING, entry.queue_id),
+        )
+    assert store.entries()[0].state == REPLAYING
+
+    seen: list[str] = []
+
+    def executor(item: Any) -> bool:
+        seen.append(item.idempotency_key)
+        return True
+
+    result = store.drain(executor, now=NOW + timedelta(minutes=1))
+
+    assert result["recovered"] == [entry.queue_id]
+    assert seen == ["k"]
+    assert store.entries()[0].state == DELIVERED
+
+
+def test_dry_run_reports_a_stranded_entry_without_touching_it(
+    tmp_path: Path,
+) -> None:
+    store = QueueStore(tmp_path / "queue.db")
+    entry = store.enqueue(
+        idempotency_key="k",
+        scope=client_scope("client-a"),
+        body=_body(),
+        ttl_hours=24,
+        now=NOW,
+    )
+    with store._connect() as connection:
+        connection.execute(
+            "UPDATE queue_entries SET state = ? WHERE queue_id = ?",
+            (REPLAYING, entry.queue_id),
+        )
+
+    result = store.drain(lambda item: True, now=NOW, dry_run=True)
+
+    assert [item["queue_id"] for item in result["would_recover"]] == [
+        entry.queue_id
+    ]
+    assert store.entries()[0].state == REPLAYING
+
+
+# --- F44-1 and F44-2: the replay is the request that was stored -------------
+
+
+def test_replay_forwards_the_stored_body_and_the_idempotency_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sabiroute import commands
+    from sabiroute.providers import litellm_client
+
+    captured: dict[str, Any] = {}
+
+    class FakeClient:
+        async def chat_completion(
+            self, decision: Any, messages: Any, **extra: Any
+        ) -> dict[str, Any]:
+            captured["deployment"] = decision.deployment
+            captured["messages"] = messages
+            captured["extra"] = extra
+            return {"choices": []}
+
+    monkeypatch.setattr(litellm_client, "LiteLLMClient", FakeClient)
+
+    store = QueueStore(tmp_path / "queue.db")
+    store.enqueue(
+        idempotency_key="key-1",
+        scope=client_scope("client-a"),
+        body={
+            "model": "primary",
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{"type": "function", "function": {"name": "g"}}],
+            "response_format": {"type": "json_object"},
+            "top_p": 0.5,
+        },
+        ttl_hours=24,
+        now=NOW,
+    )
+
+    assert commands._replay_entry(store.entries()[0]) is True
+
+    assert captured["deployment"] == "primary"
+    assert captured["messages"] == [{"role": "user", "content": "hi"}]
+    assert captured["extra"]["tools"][0]["function"]["name"] == "g"
+    assert captured["extra"]["response_format"] == {"type": "json_object"}
+    assert captured["extra"]["top_p"] == 0.5
+    assert captured["extra"]["extra_headers"] == {"Idempotency-Key": "key-1"}

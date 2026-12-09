@@ -334,6 +334,19 @@ class QueueStore:
         ``False`` when the replay failed. It is never called on a dry run.
         """
         moment = now or datetime.now(UTC)
+        # F44-4: an entry left in ``replaying`` is a crash leftover — the
+        # process died between the state write and the outcome write. Replay
+        # is at-least-once, so returning it to ``pending`` is safe: the worst
+        # case is a duplicate replay, which is the risk ``queue status``
+        # already states. Without this, such an entry is never retried and
+        # only ``purge`` eventually expires it.
+        stranded = self.entries(state=REPLAYING)
+        if stranded and not dry_run:
+            with self._connect() as connection:
+                connection.executemany(
+                    "UPDATE queue_entries SET state = ? WHERE queue_id = ?",
+                    [(PENDING, entry.queue_id) for entry in stranded],
+                )
         pending = self.entries(state=PENDING)
         expired = [entry for entry in pending if entry.expires_at <= _iso(moment)]
         live = [entry for entry in pending if entry.expires_at > _iso(moment)]
@@ -355,6 +368,7 @@ class QueueStore:
                 "dry_run": True,
                 "would_replay": [entry.as_dict() for entry in selected],
                 "would_expire": [entry.as_dict() for entry in expired],
+                "would_recover": [entry.as_dict() for entry in stranded],
                 "replayed": 0,
             }
 
@@ -408,6 +422,7 @@ class QueueStore:
             "failed": failed,
             "retained": retained,
             "expired": [entry.queue_id for entry in expired],
+            "recovered": [entry.queue_id for entry in stranded],
         }
 
 

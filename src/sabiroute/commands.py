@@ -276,7 +276,19 @@ def _queue(args: list[str]) -> int:
 
     if action == "drain":
         limit_text = _option(args, "--limit")
-        limit = int(limit_text) if limit_text is not None else None
+        limit: int | None = None
+        if limit_text is not None:
+            try:
+                limit = int(limit_text)
+            except ValueError:
+                print(
+                    f"queue drain: --limit must be an integer, got {limit_text!r}",
+                    file=sys.stderr,
+                )
+                return EXIT_USAGE
+            if limit < 1:
+                print("queue drain: --limit must be at least 1", file=sys.stderr)
+                return EXIT_USAGE
         dry_run = "--dry-run" in args
         try:
             drained: dict[str, Any] = store.drain(
@@ -397,6 +409,13 @@ def _replay_entry(entry: object) -> bool:
     Returns ``True`` when the provider accepted it. A provider that already
     saw the idempotency key is a delivery, not a duplicate: the entry is
     marked delivered without a second call.
+
+    The replay is the request that was stored (F44-1): every field the
+    provider would have received — ``tools``, ``tool_choice``,
+    ``response_format``, sampling parameters — is forwarded, not just the
+    model and messages. The client's ``Idempotency-Key`` travels with it
+    (F44-2), so a provider that honours it deduplicates the replay; one that
+    does not is the duplicate risk ``queue status`` already states.
     """
     import asyncio
     import json
@@ -405,16 +424,25 @@ def _replay_entry(entry: object) -> bool:
     from .routing.router import RouteDecision
 
     body = json.loads(getattr(entry, "body", "{}"))
-    model = body.get("model") or "default"
-    messages = body.get("messages") or []
+    model = body.pop("model", None) or "default"
+    messages = body.pop("messages", None) or []
+    temperature = body.pop("temperature", None)
+    max_tokens = body.pop("max_tokens", None)
+    idempotency_key = getattr(entry, "idempotency_key", None)
     client = LiteLLMClient()
     try:
         asyncio.run(
             client.chat_completion(
                 RouteDecision(deployment=str(model), provider="litellm"),
                 messages,
-                temperature=body.get("temperature"),
-                max_tokens=body.get("max_tokens"),
+                temperature=temperature,
+                max_tokens=max_tokens,
+                extra_headers=(
+                    {"Idempotency-Key": str(idempotency_key)}
+                    if idempotency_key
+                    else None
+                ),
+                **body,
             )
         )
     except LiteLLMClientError:

@@ -75,6 +75,7 @@ class LiteLLMClient:
         *,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        extra_headers: Mapping[str, str] | None = None,
         **extra: Any,
     ) -> dict[str, Any]:
         """Execute one non-streaming chat completion through LiteLLM Proxy."""
@@ -92,6 +93,8 @@ class LiteLLMClient:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
+        if extra_headers:
+            headers.update(extra_headers)
 
         url = f"{self.base_url}/v1/chat/completions"
 
