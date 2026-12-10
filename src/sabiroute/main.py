@@ -151,6 +151,26 @@ def _harness_plane_enabled(state: GatewayState | None = None) -> bool:
         return False
 
 
+def _outcomes_enabled(state: GatewayState | None = None) -> bool:
+    """Whether outcome capture is switched on (FS-011 phase 42).
+
+    Same posture as ``_harness_plane_enabled``: the flag off means the surface
+    is absent, not merely idle, so a client gets the same 404 it would get on a
+    build without the feature. Injected state wins; without it the config file
+    is read, and a config that cannot be read leaves capture off.
+    """
+
+    config = getattr(state, "config", None)
+    if config is not None:
+        return bool(getattr(config.outcomes, "enabled", False))
+    try:
+        from sabiroute.config.loader import load_config
+
+        return bool(load_config().outcomes.enabled)
+    except Exception:  # noqa: BLE001 - absence is the safe answer here
+        return False
+
+
 def create_app(state: GatewayState | None = None) -> FastAPI:
     """Create the SabiRoute app.
 
@@ -382,8 +402,14 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     # FS-008 S2 (11): seat-scoped proposals. Seats propose; only admins accept.
     # Gated on the harness-plane flag: while it is off the seat surface must be
     # absent, not merely hidden (see test_harness_plane_adds_no_routes_or_commands).
+    # FS-011 (phase 42): outcome capture. Off by default; while it is off the
+    # routes are absent, so POST /v1/outcomes is the same 404 a build without
+    # the feature returns and nothing is ever stored.
+    from sabiroute.api.outcomes import router as outcomes_router
     from sabiroute.api.seat_memory import router as seat_memory_router
 
+    if _outcomes_enabled(state):
+        app.include_router(outcomes_router)
     if _harness_plane_enabled(state):
         app.include_router(seat_memory_router)
     # TBR-12 / TBR-13: read-only cache status and conversation metadata/delete.

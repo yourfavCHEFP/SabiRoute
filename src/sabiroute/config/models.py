@@ -404,6 +404,18 @@ class PlaygroundSettings(BaseModel):
     enabled: bool = False
     max_calls_per_hour: int = Field(default=60, ge=1, le=100_000)
     max_tokens: int = Field(default=4096, ge=1, le=1_000_000)
+class OutcomeSettings(BaseModel):
+    """FS-011 (phase 42): outcome capture. Off unless an operator enables it.
+
+    ``unknown`` is the default answer for a request with no record and is
+    never read as success, so enabling capture only adds an observation
+    surface -- it cannot change what a reader concludes about a request
+    that reported nothing.
+    """
+
+    enabled: bool = False
+    retention_days: int = Field(default=90, ge=7, le=365)
+    max_records_per_request: int = Field(default=8, ge=1, le=64)
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
@@ -455,6 +467,8 @@ class SabiRouteConfig(BaseModel):
     conversations: ConversationSettings = Field(default_factory=ConversationSettings)
     # TBR-17: the playground is off unless this section enables it (D-17-C).
     playground: PlaygroundSettings = Field(default_factory=PlaygroundSettings)
+    # FS-011 (phase 42): outcome capture is off unless this section enables it.
+    outcomes: OutcomeSettings = Field(default_factory=OutcomeSettings)
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @classmethod
