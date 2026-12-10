@@ -45,6 +45,7 @@ from ..security.keys import (
     rotate_api_key,
 )
 from ..security.tool_firewall import ENFORCEMENT_STATE
+from .feature_flags import flag_register
 from .freshness import (
     AGGREGATE_MAX_AGE_SECONDS,
     CAPABILITIES_MAX_AGE_SECONDS,
@@ -435,11 +436,88 @@ async def error_snapshot(request: Request, response: Response) -> dict[str, Any]
     return cast(dict[str, Any], _state(request).errors.counts())
 
 
-@router.get("/usage")
-async def usage_snapshot(request: Request, response: Response) -> dict[str, Any]:
-    declare_freshness(response, AGGREGATE_MAX_AGE_SECONDS)
-    return cast(dict[str, Any], _state(request).usage.totals())
+#: Windows ``/admin/usage`` accepts. ``all`` is the pre-window behaviour and
+#: the default, so a caller that sends nothing sees the same numbers it always
+#: did. The vocabulary is the one the deep pass observed on OmniRoute's
+#: utilization page (§7.1), minus ``Account Split`` — see D-18-B.
+_USAGE_WINDOWS: tuple[str, ...] = ("1h", "24h", "7d", "30d", "all")
 
+_USAGE_WINDOW_DEFINITIONS: dict[str, str] = {
+    "window": (
+        "A filter over the in-memory usage records, floored at the window's "
+        "start. 'all' is every record this process holds."
+    ),
+    "totals": (
+        "Model -> prompt plus completion tokens. A model absent from the map "
+        "had no record inside the window; it is absent, never zero."
+    ),
+    "scope": (
+        "Process-local and reset on restart, exactly like the records it "
+        "counts. The durable ledger is /admin/usage/daily."
+    ),
+}
+
+def _parse_usage_window(raw: str) -> datetime | None:
+    """Resolve a usage window to a UTC floor, or ``None`` for ``all``.
+
+    An unknown window is a 422 rather than a silent all-time read: a caller
+    that asked for ``1h`` and got every record would caption a chart with a
+    window it did not apply.
+    """
+    text = (raw or "").strip().lower()
+    if text == "all":
+        return None
+    delta = _SINCE_PRESETS.get(text)
+    if delta is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": {
+                    "message": (
+                        "window must be one of "
+                        f"{', '.join(_USAGE_WINDOWS)}."
+                    ),
+                    "type": "invalid_window",
+                }
+            },
+        )
+    return datetime.now(UTC) - delta
+
+@router.get("/usage")
+async def usage_snapshot(
+    request: Request,
+    response: Response,
+    window: str = Query(default="all", max_length=8),
+) -> dict[str, Any]:
+    """Per-model token totals, optionally floored at a named window.
+
+    The window is a filter over the same records the all-time read counts, so
+    the two can never disagree. The response states the window it applied, so
+    the console can caption honestly instead of assuming one.
+    """
+    declare_freshness(response, AGGREGATE_MAX_AGE_SECONDS)
+    floor = _parse_usage_window(window)
+    return {
+        "window": {
+            "name": window.strip().lower(),
+            "since": floor.isoformat() if floor is not None else None,
+        },
+        "totals": _state(request).usage.totals(since=floor),
+        "definitions": _USAGE_WINDOW_DEFINITIONS,
+    }
+
+
+@router.get("/feature-flags")
+async def feature_flags(request: Request, response: Response) -> dict[str, Any]:
+    """TBR-18 slice 3: the restart-scoped flag register, read-only.
+
+    Every row is derived from the config this process loaded, so the register
+    cannot drift from what is actually running. Nothing is persisted and
+    nothing is flipped: §7.2 forbids a console write into configuration, and a
+    register that could change something would be a different spec.
+    """
+    declare_freshness(response, AGGREGATE_MAX_AGE_SECONDS)
+    return flag_register(_state(request).config)
 
 @router.get("/usage/daily")
 async def usage_daily(
@@ -535,6 +613,7 @@ _SINCE_PRESETS: dict[str, timedelta] = {
     "1h": timedelta(hours=1),
     "24h": timedelta(days=1),
     "7d": timedelta(days=7),
+    "30d": timedelta(days=30),
 }
 
 
@@ -586,6 +665,7 @@ async def request_trace(
     since: str | None = Query(default=None, max_length=64),
     q: str | None = Query(default=None, max_length=200),
     pause: str | None = Query(default=None, max_length=64),
+    before: str | None = Query(default=None, max_length=64),
     limit: int = Query(default=50, ge=1, le=200),
 ) -> dict[str, Any]:
     """A2: newest-first routing traces with the explanation, never the content.
@@ -593,12 +673,15 @@ async def request_trace(
     Process-local: a restart empties it, exactly like ``/requests/recent``.
     ``level=warn`` means warn *and above*. ``pause`` freezes the view at a
     watermark so a live tail the operator is reading does not shift under them.
+    ``before`` is the paging cursor: strictly older than the instant given, so
+    "load more" appends the next page without re-reading the newest one.
     """
     floor = _parse_since(since)
     newest = max((entry["ts"] for entry in REQUEST_LOG.snapshot()), default=None)
     ceiling = _parse_pause(pause, newest=newest)
+    cursor = _parse_since(before)
     entries = REQUEST_LOG.query(
-        level=level, since=floor, until=ceiling, q=q, limit=limit
+        level=level, since=floor, until=ceiling, before=cursor, q=q, limit=limit
     )
     declare_freshness(response, RECENT_MAX_AGE_SECONDS)
     return {
@@ -607,6 +690,7 @@ async def request_trace(
         "q": q,
         "pause": ceiling.isoformat() if ceiling is not None else None,
         "paused": ceiling is not None,
+        "before": cursor.isoformat() if cursor is not None else None,
         "limit": limit,
         "capacity": REQUEST_LOG.capacity,
         "count": len(entries),
@@ -620,6 +704,10 @@ async def request_trace(
             "pause": (
                 "A watermark: entries after it are withheld so a paused view "
                 "does not shift. `pause=now` pins the newest entry the ring holds."
+            ),
+            "before": (
+                "A paging cursor: only entries strictly older than it are "
+                "returned, so `load more` appends a page without repeating one."
             ),
         },
     }

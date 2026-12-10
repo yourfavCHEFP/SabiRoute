@@ -932,6 +932,11 @@ async function main() {
       // TBR-17: two read-only joins over state the gateway already holds.
       { view: "radar", titles: ["Radar"] },
       { view: "tools", titles: ["Tool catalog"] },
+      // TBR-18 slice 2: the same radar rows read by provider, plus the
+      // per-gate concurrency table that must never be summed.
+      { view: "providers", titles: ["Providers", "Concurrency gates"] },
+      // TBR-18 slice 3: the restart-scoped register, grouped.
+      { view: "flags", titles: ["Feature flags"] },
     ];
     const tierA = [];
     for (const spec of TIER_A_VIEWS) {

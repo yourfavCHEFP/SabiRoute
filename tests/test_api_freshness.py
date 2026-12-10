@@ -44,6 +44,7 @@ CONSOLE_SOURCES = {
     "/admin/latency": AGGREGATE_MAX_AGE_SECONDS,
     "/admin/errors": COUNTER_MAX_AGE_SECONDS,
     "/admin/usage": AGGREGATE_MAX_AGE_SECONDS,
+    "/admin/feature-flags": AGGREGATE_MAX_AGE_SECONDS,
     "/admin/usage/daily": USAGE_MAX_AGE_SECONDS,
     "/admin/requests/recent": RECENT_MAX_AGE_SECONDS,
     "/admin/gateway/capabilities": CAPABILITIES_MAX_AGE_SECONDS,

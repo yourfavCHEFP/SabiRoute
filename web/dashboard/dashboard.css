@@ -866,6 +866,9 @@ td.unknown { color: var(--text-3); }
   border-radius: var(--r-sm);
   padding: 4px 7px;
   min-width: 8rem;
+  /* The 44px target floor applies to every control, not just the ones the
+     inventory happened to walk. A select is a target like any other. */
+  min-height: 44px;
 }
 .ctl-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 

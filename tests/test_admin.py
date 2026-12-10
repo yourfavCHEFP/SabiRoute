@@ -52,7 +52,7 @@ def test_admin_reflects_live_request_traffic(monkeypatch):
 
     assert "primary" in latency
     assert errors == {"server": 1}
-    assert usage["secondary"] == 5
+    assert usage["totals"]["secondary"] == 5
     route_attempts = key_usage["items"][0]["routing_decisions"]
     assert [item["outcome"] for item in route_attempts] == ["failure", "success"]
     assert all("scoring_policy_version" in item for item in route_attempts)

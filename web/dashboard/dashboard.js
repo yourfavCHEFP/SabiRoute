@@ -86,7 +86,10 @@
     // TBR-17. Two read-only joins: radar is every deployment's live state,
     // the catalog is the same rows indexed by capability.
     radar: "/admin/radar",
-    tools: "/admin/tool-catalog"
+    tools: "/admin/tool-catalog",
+    // TBR-18 slice 3. The restart-scoped flag register: what this process
+    // loaded, grouped, and never a control.
+    flags: "/admin/feature-flags"
   };
 
   // Sources whose last good payload is kept so a failed cycle can still show
@@ -94,7 +97,7 @@
   var RETAINED = {
     webhooks: true, keys: 1, endpoints: true,
     health: 1, latency: 1, errors: 1, usage: 1, recent: 1,
-    radar: 1, tools: 1,
+    radar: 1, tools: 1, flags: 1,
     // Tier A readings are worth keeping too: a failed poll must mark the last
     // chain health, the last spend, or the last trace stale rather than blank.
     chains: 1, traces: 1, pricing: 1, costs: 1,
@@ -120,6 +123,13 @@
     { id: "endpoints", group: "Tier A", title: "Endpoints", sub: "Per-protocol aliases", icon: "route" },
     { id: "compare",   group: "Tier A", title: "Compare",   sub: "Parallel branches",   icon: "alert" },
     { id: "radar", group: "Tier A", title: "Radar", sub: "Every route, one read", icon: "hub" },
+    // TBR-18 slice 2. The same radar rows read by provider instead of by
+    // deployment: what each provider offers, what it costs, and whether it
+    // has ever been observed. Read-only, composed, no new endpoint.
+    { id: "providers", group: "Tier A", title: "Providers", sub: "Grouped by provider", icon: "hub" },
+    // TBR-18 slice 3. What this process loaded, grouped, each switch marked
+    // Requires Restart. Read-only: the register reports, it never flips.
+    { id: "flags", group: "Tier A", title: "Flags", sub: "Restart-scoped switches", icon: "shield" },
     { id: "tools", group: "Tier A", title: "Tool catalog", sub: "What each route can do", icon: "search" },
     { id: "playground", group: "Tier A", title: "Playground", sub: "One metered test call", icon: "pulse" }
   ];
@@ -423,6 +433,18 @@
     p95Over: {},
     latencyMax: null,
     usagePrev: {},
+    // TBR-18 slice 1. The window the Tokens panel asked for. 'all' is the
+    // pre-window behaviour, so the first paint is what the page always showed.
+    usageWindow: "all",
+    // TBR-18 slice 4. Older trace pages the operator asked for, appended by
+    // Load More. Cleared whenever the filters change, because a page fetched
+    // under one filter is not a page of another.
+    traceOlder: [],
+    traceOlderCursor: "",
+    traceOlderDone: false,
+    // Auto-scroll on means the list follows the newest entry after a refresh.
+    // Off means the operator's scroll position is left alone.
+    traceAutoScroll: true,
     errPrev: {},
     errInitialised: false,
     // Node positions for the current render, filled by buildTopoSvg. The
@@ -667,7 +689,7 @@
       return state.failed.errors ? null : String(toCountRecords(readLive("errors")).length);
     }
     if (id === "tokens") {
-      return state.failed.usage ? null : String(toCountRecords(readLive("usage")).length);
+      return state.failed.usage ? null : String(toCountRecords(usageMap(readLive("usage"))).length);
     }
     return null;
   }
@@ -696,7 +718,21 @@
   function deployments() { return toRecords(readDisplay("health")); }
   function latencyRows() { return toRecords(readDisplay("latency")); }
   function errorRows() { return toCountRecords(readDisplay("errors")); }
-  function usageRows() { return toCountRecords(readDisplay("usage")); }
+  /* TBR-18 slice 1. /admin/usage now states the window it applied, so the
+     payload is an envelope. Unwrap it here rather than teaching toCountRecords
+     about one endpoint's shape. */
+  function usageMap(payload) {
+    if (isObj(payload) && isObj(payload.totals)) { return payload.totals; }
+    return payload;
+  }
+  function usageRows() { return toCountRecords(usageMap(readDisplay("usage"))); }
+  function usagePath() {
+    return "/admin/usage?window=" + encodeURIComponent(state.usageWindow || "all");
+  }
+  function usageReload() {
+    ENDPOINTS.usage = usagePath();
+    load();
+  }
 
   function meanOf(rows) {
     var sum = 0, seen = 0;
@@ -796,6 +832,8 @@
     else if (state.view === "endpoints") { renderEndpoints(); }
     else if (state.view === "compare") { renderCompare(); }
     else if (state.view === "radar") { renderRadar(); }
+    else if (state.view === "providers") { renderProviders(); }
+    else if (state.view === "flags") { renderFlags(); }
     else if (state.view === "tools") { renderTools(); }
     else if (state.view === "playground") { renderPlayground(); }
     else { renderTokens(); }
@@ -2628,15 +2666,43 @@
       tracesReload();
     });
     controls.appendChild(pauseBtn);
+
+    /* TBR-18 slice 4. Auto-scroll follows the newest entry after a refresh.
+       Turning it off leaves the operator's scroll position alone; it does not
+       stop the poll, and the note below says so. */
+    var auto = state.traceAutoScroll !== false;
+    var autoBtn = el("button", "btn quiet" + (auto ? "" : " is-stop"),
+      auto ? "Auto-scroll on" : "Auto-scroll off");
+    autoBtn.type = "button";
+    autoBtn.setAttribute("aria-pressed", auto ? "true" : "false");
+    autoBtn.addEventListener("click", function () {
+      state.traceAutoScroll = !auto;
+      renderStage();
+    });
+    controls.appendChild(autoBtn);
     panel.appendChild(controls);
 
     var payload = readDisplay("traces");
     var rows = itemsOf(payload);
     if (!rows.length) {
-      tierEmpty(panel, "No traces",
-        "A trace appears after the first request settles. Level and filters apply.");
+      // The empty state names the reason it can actually know. A failed read
+      // is not an empty ring, and a filter that matched nothing is not the
+      // same as a gateway that has served nothing.
+      if (!payload) {
+        tierEmpty(panel, "Traces unavailable",
+          "The trace read did not answer. This is unknown, not empty.");
+      } else if (state.traceLevel !== "all" || state.traceSince || state.traceQuery) {
+        tierEmpty(panel, "No traces match these filters",
+          "The ring answered and nothing matched. Widen the level, the window " +
+          "or the search to see more.");
+      } else {
+        tierEmpty(panel, "No traces",
+          "A trace appears after the first request settles. The ring is empty, " +
+          "not unreachable.");
+      }
       return panel;
     }
+    var allRows = rows.concat(state.traceOlder || []);
 
     var t = el("table", "data"), thead = el("thead"), htr = el("tr");
     var cols = ["Time", "Level", "Deployment", "Status", "Attempts", "Latency"];
@@ -2647,8 +2713,8 @@
     t.appendChild(thead);
 
     var tbody = el("tbody");
-    for (var i = 0; i < rows.length; i++) {
-      var r = rows[i], tr = el("tr");
+    for (var i = 0; i < allRows.length; i++) {
+      var r = allRows[i], tr = el("tr");
       tr.appendChild(el("td", null, pick(r, ["ts"]) ? when(pick(r, ["ts"])) : DASH));
       tr.appendChild(el("td", null, pick(r, ["level"]) || DASH));
       tr.appendChild(el("td", null, pick(r, ["deployment", "requested_model"]) || DASH));
@@ -2660,17 +2726,80 @@
     t.appendChild(tbody);
     panel.appendChild(t);
 
+    /* TBR-18 slice 4. Load More appends the next older page. It is absent
+       once a page came back empty, because a button that can only return
+       nothing is a button that lies about there being more. */
+    if (!state.traceOlderDone) {
+      var more = el("button", "btn quiet", "Load more");
+      more.type = "button";
+      more.addEventListener("click", tracesLoadMore);
+      var moreWrap = el("div", "trace-controls");
+      moreWrap.appendChild(more);
+      panel.appendChild(moreWrap);
+    } else {
+      panel.appendChild(el("div", "panel-note",
+        "No older entries are held. The ring is bounded; older traces are " +
+        "dropped as new ones arrive."));
+    }
+
     if (state.tracePause) {
       panel.appendChild(el("div", "panel-note",
         "Paused at " + when(state.tracePause) + ". New requests are still recorded; " +
         "they are withheld from this list until you resume."));
     }
+    if (state.traceAutoScroll === false) {
+      panel.appendChild(el("div", "panel-note",
+        "Auto-scroll is off: this list is not following new entries. The poll " +
+        "that feeds every other view is still running."));
+    }
     return panel;
   }
 
   function tracesReload() {
+    // A new filter is a new list: the pages fetched under the old one are not
+    // pages of this one, so they are dropped rather than appended to.
+    state.traceOlder = [];
+    state.traceOlderCursor = "";
+    state.traceOlderDone = false;
     ENDPOINTS.traces = tracePath();
     load();
+  }
+
+  /* TBR-18 slice 4. Load More asks for entries strictly older than the oldest
+     one on screen, so the newest page is never re-read and no row repeats. */
+  function tracesLoadMore() {
+    var payload = readDisplay("traces");
+    var rows = itemsOf(payload);
+    var oldest = null;
+    for (var i = 0; i < rows.length; i++) {
+      var ts = pick(rows[i], ["ts"]);
+      if (ts && (oldest === null || ts < oldest)) { oldest = ts; }
+    }
+    for (var j = 0; j < state.traceOlder.length; j++) {
+      var ots = pick(state.traceOlder[j], ["ts"]);
+      if (ots && (oldest === null || ots < oldest)) { oldest = ots; }
+    }
+    if (!oldest) { return; }
+    var parts = ["limit=50", "before=" + encodeURIComponent(oldest)];
+    if (state.traceLevel && state.traceLevel !== "all") {
+      parts.push("level=" + encodeURIComponent(state.traceLevel));
+    }
+    if (state.traceSince) { parts.push("since=" + encodeURIComponent(state.traceSince)); }
+    if (state.traceQuery) { parts.push("q=" + encodeURIComponent(state.traceQuery)); }
+    getJSON("/admin/requests?" + parts.join("&")).then(function (v) {
+      var page = itemsOf(v.value);
+      if (!page.length) {
+        state.traceOlderDone = true;
+      } else {
+        state.traceOlder = state.traceOlder.concat(page);
+        state.traceOlderCursor = oldest;
+      }
+      renderStage();
+    }, function () {
+      // A failed page is not an empty page: say so rather than stopping.
+      state.traceOlderDone = false;
+      renderStage();
+    });
   }
 
   /* ---------- A3 Spend ---------- */
@@ -2866,6 +2995,8 @@
      em dash, never a zero. */
   function renderRadar() { stageEl.appendChild(buildRadarPanel()); }
   function renderTools() { stageEl.appendChild(buildToolCatalogPanel()); }
+  function renderProviders() { stageEl.appendChild(buildProvidersPanel()); }
+  function renderFlags() { stageEl.appendChild(buildFlagsPanel()); }
 
   function radarRows(name) {
     var payload = readDisplay(name);
@@ -2938,6 +3069,170 @@
       { label: "In / out per 1M", value: pricePairCell },
       { label: "Capabilities", value: capabilityCell }
     ]);
+    return panel;
+  }
+
+  /* TBR-18 slice 2. The Provider view: the radar rows read by provider
+     instead of by deployment. Composed from the radar payload alone -- no
+     second endpoint, nothing stored. An unpriced provider is an em dash, an
+     unobserved one says "unknown", and the concurrency gates are listed one
+     per row because their counts overlap and must never be added. */
+  function providerGroups(rows) {
+    var order = [], byKey = {};
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var key = r.provider || "unattributed";
+      if (!byKey[key]) {
+        byKey[key] = {
+          provider: key,
+          deployments: 0, priced: 0, observed: 0, healthy: 0,
+          unobserved: 0, inputs: [], outputs: [], capabilities: {}
+        };
+        order.push(key);
+      }
+      var g = byKey[key];
+      g.deployments += 1;
+      if (r.priced) {
+        g.priced += 1;
+        if (r.input_per_million_tokens !== null && r.input_per_million_tokens !== undefined) {
+          g.inputs.push(num(r.input_per_million_tokens));
+        }
+        if (r.output_per_million_tokens !== null && r.output_per_million_tokens !== undefined) {
+          g.outputs.push(num(r.output_per_million_tokens));
+        }
+      }
+      if (r.observed) {
+        g.observed += 1;
+        if (r.healthy === true) { g.healthy += 1; }
+      } else {
+        g.unobserved += 1;
+      }
+      var caps = r.capabilities || {};
+      for (var c in caps) {
+        if (Object.prototype.hasOwnProperty.call(caps, c) && caps[c] === true) {
+          g.capabilities[c] = true;
+        }
+      }
+    }
+    order.sort();
+    return order.map(function (k) { return byKey[k]; });
+  }
+
+  function priceRangeCell(g) {
+    if (!g.priced) { return DASH; }
+    var lo = Math.min.apply(null, g.inputs), hi = Math.max.apply(null, g.inputs);
+    var olo = Math.min.apply(null, g.outputs), ohi = Math.max.apply(null, g.outputs);
+    var inPart = lo === hi ? fmt(lo) : fmt(lo) + "-" + fmt(hi);
+    var outPart = olo === ohi ? fmt(olo) : fmt(olo) + "-" + fmt(ohi);
+    return inPart + " / " + outPart;
+  }
+
+  function providerCapsCell(g) {
+    var names = Object.keys(g.capabilities).sort();
+    return names.length ? names.join(", ") : DASH;
+  }
+
+  function buildProvidersPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Providers",
+      "The radar rows read by provider: what each offers, what it costs, and " +
+      "whether it has ever been observed. Unobserved is not healthy; an " +
+      "unknown price is an em dash, never zero.",
+      "radar"
+    );
+    var rows = radarRows("radar");
+    if (!rows) {
+      tierEmpty(panel, "Providers unavailable",
+        "The radar read did not answer. This is unknown, not empty.");
+      return panel;
+    }
+    if (!rows.length) {
+      tierEmpty(panel, "No providers configured",
+        "The gateway has no deployments, so there is no provider to group.");
+      return panel;
+    }
+
+    var groups = providerGroups(rows);
+    radarTable(panel, groups, [
+      { label: "Provider", value: function (g) { return g.provider; } },
+      { label: "Deployments", value: function (g) { return fmt(g.deployments); } },
+      { label: "Priced", value: function (g) { return fmt(g.priced); } },
+      { label: "Observed", value: function (g) { return fmt(g.observed); } },
+      { label: "Healthy", value: function (g) { return fmt(g.healthy); } },
+      { label: "Unobserved", value: function (g) { return fmt(g.unobserved); } },
+      { label: "In / out per 1M", value: priceRangeCell },
+      { label: "Capabilities", value: providerCapsCell }
+    ]);
+
+    var payload = readDisplay("radar");
+    var gates = payload && Array.isArray(payload.concurrency) ? payload.concurrency : null;
+    var gatePanel = el("section", "panel");
+    tierHead(
+      gatePanel, "Concurrency gates",
+      "One row per bounded executor, each with its own limit. Counts overlap " +
+      "across gates; do not add them.",
+      null
+    );
+    if (!gates) {
+      tierEmpty(gatePanel, "Gates unavailable",
+        "The radar read did not report its executors. This is unknown, not zero.");
+    } else if (!gates.length) {
+      tierEmpty(gatePanel, "No bounded executors",
+        "This gateway reports no bounded executor, so there is no gate to show.");
+    } else {
+      radarTable(gatePanel, gates, [
+        { label: "Gate", value: function (g) { return pick(g, ["gate"]) || DASH; } },
+        { label: "Limit", value: function (g) { return fmt(pick(g, ["limit"])); } },
+        { label: "In use", value: function (g) { return fmt(pick(g, ["in_use"])); } }
+      ]);
+    }
+    panel.appendChild(gatePanel);
+    return panel;
+  }
+
+  /* TBR-18 slice 3. The flag register: what this process loaded, grouped the
+     way the deep pass observed, every switch marked Requires Restart. There is
+     no control here on purpose -- the console reads, and a switch changes by
+     editing config and restarting. */
+  function flagValueCell(f) {
+    if (f.value === true) { return "on"; }
+    if (f.value === false) { return "off"; }
+    return DASH;
+  }
+
+  function buildFlagsPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Feature flags",
+      "What this process loaded, grouped. Every switch requires a restart: " +
+      "the gateway resolves its config once at startup and never re-reads it " +
+      "mid-request. This page reports; it does not flip.",
+      "flags"
+    );
+    var payload = readDisplay("flags");
+    if (!payload || !Array.isArray(payload.groups)) {
+      tierEmpty(panel, "Flag register unavailable",
+        "The register read did not answer. This is unknown, not empty.");
+      return panel;
+    }
+    if (!payload.groups.length) {
+      tierEmpty(panel, "No switches configured",
+        "This gateway reports no boolean switch, so there is nothing to list.");
+      return panel;
+    }
+    for (var i = 0; i < payload.groups.length; i++) {
+      var g = payload.groups[i];
+      var sub = el("section", "panel");
+      tierHead(sub, g.group, "Requires restart.", null);
+      radarTable(sub, g.flags || [], [
+        { label: "Switch", value: function (f) { return pick(f, ["name"]) || DASH; } },
+        { label: "Value", value: flagValueCell },
+        { label: "Source", value: function (f) { return pick(f, ["source"]) || DASH; } },
+        { label: "Takes effect", value: function (f) { return f.requires_restart === true ? "after restart" : DASH; } }
+      ]);
+      panel.appendChild(sub);
+    }
     return panel;
   }
 
@@ -3773,15 +4068,38 @@
     return panel;
   }
 
+  /* The caption states the window the server actually applied. When the
+     payload has not arrived yet it says so rather than assuming "all". */
+  function usageSubtitle() {
+    var payload = readDisplay("usage");
+    var w = isObj(payload) && isObj(payload.window) ? payload.window : null;
+    if (!w) { return "Prompt plus completion. Window not yet reported by the server."; }
+    if (w.name === "all" || !w.name) {
+      return "Prompt plus completion, cumulative since process start.";
+    }
+    return "Prompt plus completion, since " + when(w.since) + " (window " + w.name + ").";
+  }
+
   function buildTokensPanel() {
     var panel = el("section", "panel");
     var head = el("div", "panel-head");
     var left = el("div");
     left.appendChild(el("h2", "panel-title", "Tokens by model"));
-    left.appendChild(el("div", "panel-sub", "Prompt plus completion, cumulative since process start."));
+    left.appendChild(el("div", "panel-sub", usageSubtitle()));
     head.appendChild(left);
     freshHead(panel, head, "usage");
     panel.appendChild(head);
+
+    /* TBR-18 slice 1. The window is a filter the server applies and states
+       back; the caption below reads the server's answer, not the request. */
+    var controls = el("div", "trace-controls");
+    controls.setAttribute("role", "group");
+    controls.setAttribute("aria-label", "Usage window");
+    traceControl(controls, "Window",
+      traceSelect([["all", "All held"], ["1h", "Last hour"], ["24h", "Last 24 hours"],
+        ["7d", "Last 7 days"], ["30d", "Last 30 days"]], state.usageWindow || "all",
+      function (v) { state.usageWindow = v; usageReload(); }));
+    panel.appendChild(controls);
 
     var rows = usageRows();
     if (!rows.length) {

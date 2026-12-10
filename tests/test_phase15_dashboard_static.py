@@ -222,7 +222,13 @@ def test_dashboard_issues_no_mutating_requests():
     assert '"/admin/gateway/"' not in js, "the lifecycle endpoint is still called"
     assert "lifecycleButton" not in js, "the lifecycle button helper still exists"
     assert "Shut down" not in js, "the shutdown control label remains"
-    assert "Restart" not in js, "the restart control label remains"
+    # TBR-18 slice 3 added a read-only flag register whose caption says
+    # "Requires Restart". That is a statement about the config, not a control,
+    # so the guard is narrowed to what it was always about: a restart *action*.
+    # A button labelled Restart, or a call to a restart route, still fails here.
+    assert '"Restart"' not in js, "a restart control label remains"
+    assert "/admin/gateway/restart" not in js, "a restart route is still called"
+    assert "restartButton" not in js, "a restart button helper still exists"
 
 
 def test_dashboard_sends_the_bearer_header():
@@ -674,7 +680,7 @@ def test_stale_keeps_the_reading_it_marks_stale():
     assert retained == {
         "health", "latency", "errors", "usage", "recent",
         "chains", "traces", "pricing", "costs", "cooldowns", "translate",
-        "transform", "keys", "radar", "tools",
+        "transform", "keys", "radar", "tools", "flags",
     }, f"retention moved: {sorted(retained)!r}"
     for refused in ("metrics", "daily", "caps"):
         assert refused not in retained, (
