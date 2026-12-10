@@ -180,6 +180,10 @@ class SeatCliDependencies:
     known_models: frozenset[str] | None = None
     runner: Callable[[Sequence[str], Mapping[str, str], Path], int] | None = None
     seat_messaging: Any = None
+    # FS-015 slice 2: the bounded catalog, loaded through
+    # catalog_from_config. None means "not wired" (existing test
+    # doubles); the registry verb then renders an honest empty section.
+    catalog: Any = None
     now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
 
 
@@ -573,6 +577,9 @@ def _build_dependencies(options: ConnectOptions, *, require_key: bool) -> SeatCl
 
     settings = config.harness_plane
     registry = registry_from_config(config)
+    from .harness.catalog import catalog_from_config
+
+    catalog = catalog_from_config(config)
     evidence = build_evidence_from_config(
         (deployment.model_name, deployment.capability_evidence) for deployment in config.model_list
     )
@@ -609,6 +616,7 @@ def _build_dependencies(options: ConnectOptions, *, require_key: bool) -> SeatCl
         gateway_url=options.gateway_url,
         known_models=frozenset(routes),
         seat_messaging=config.seat_messaging,
+        catalog=catalog,
     )
 
 

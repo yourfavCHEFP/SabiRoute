@@ -300,6 +300,106 @@ def load_catalog(
     return registry
 
 
+def derive_proxy_allowlist(
+    catalog: CatalogRegistry, *, policy_ref: str
+) -> tuple[str, ...]:
+    """Catalogued mcp-server ids feeding one ADR-003 policy block (FS-015 §2).
+
+    Sorted; skills never contribute. Empty tuple when nothing feeds the
+    ref — the caller keeps today's hand-written policy unchanged.
+    """
+
+    return tuple(
+        entry.id
+        for entry in sorted(catalog.entries.values(), key=lambda e: e.id)
+        if entry.kind == "mcp-server" and entry.policy_ref == policy_ref
+    )
+
+
+def render_catalog_section(catalog: CatalogRegistry) -> list[str]:
+    """Text lines for the `seat registry` catalog section (FS-015 §4).
+
+    Honest empty state: absence reads as "no catalog entries", never as
+    "all tools allowed". Quarantined entries are named with reasons.
+    """
+
+    lines = ["CATALOG"]
+    if not catalog.entries and not catalog.rejected:
+        lines.append("no catalog entries")
+        return lines
+    for entry in sorted(catalog.entries.values(), key=lambda e: e.id):
+        feeds = entry.policy_ref or "—"
+        lines.append(
+            f"{entry.id} {entry.kind} {entry.source} feeds={feeds}"
+        )
+    for rejected in catalog.rejected:
+        lines.append(
+            f"! quarantined {rejected.path} ({rejected.source}): "
+            + "; ".join(rejected.errors)
+        )
+    return lines
+
+
+def catalog_section_dict(catalog: CatalogRegistry) -> dict[str, Any]:
+    """Stable-key-order JSON for the catalog section (FS-015 §4 acceptance 9).
+
+    Entries carry refs only — no commands, env values, or secrets.
+    """
+
+    return {
+        "entries": [
+            entry.as_dict()
+            for entry in sorted(catalog.entries.values(), key=lambda e: e.id)
+        ],
+        "rejected": [
+            {
+                "path": rejected.path,
+                "sha256": rejected.sha256,
+                "errors": list(rejected.errors),
+                "source": rejected.source,
+            }
+            for rejected in catalog.rejected
+        ],
+    }
+
+
+def _known_policy_refs_from(config: Any) -> frozenset[str] | None:
+    """The live ADR-003 policy-block names a catalog entry may feed.
+
+    Sourced from tool_firewall.servers[].name plus the single
+    tool_firewall.policy block (named "default"). Returns None
+    when the config carries no firewall block at all, in which case
+    shape-only validation applies (slice-1 contract preserved).
+    """
+
+    firewall = None
+    if isinstance(config, Mapping):
+        firewall = config.get("tool_firewall")
+    else:
+        firewall = getattr(config, "tool_firewall", None)
+    if firewall is None:
+        return None
+    if isinstance(firewall, Mapping):
+        servers = firewall.get("servers") or ()
+        names = {
+            str(s.get("name"))
+            for s in servers
+            if isinstance(s, Mapping) and s.get("name")
+        }
+        if firewall.get("policy") is not None:
+            names.add("default")
+        return frozenset(names)
+    servers = getattr(firewall, "servers", None) or ()
+    names = {
+        str(s.name)
+        for s in servers
+        if getattr(s, "name", None)
+    }
+    if getattr(firewall, "policy", None) is not None:
+        names.add("default")
+    return frozenset(names)
+
+
 def catalog_from_config(config: Any) -> CatalogRegistry:
     """Build a catalog from ``harness_plane.catalog_paths`` (config or mapping)."""
     if config is None:
@@ -322,4 +422,6 @@ def catalog_from_config(config: Any) -> CatalogRegistry:
                 "HarnessPlaneSettings or a mapping"
             )
         paths = holder.catalog_paths or ()
-    return load_catalog(paths)
+    return load_catalog(
+        paths, known_policy_refs=_known_policy_refs_from(config)
+    )
