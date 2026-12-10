@@ -34,10 +34,13 @@ Prepared 30 November 2026. Existing phases **00 to 20 are unchanged**. This file
 | 42 | Outcome capture API | Feature | L-3 | #7 | 07, 13, 14, 18 | 35 | FS-011 (accepted) | 7 |
 | 43 | Shadow evaluation (synthetic harness only) | Feature | L-4 | #11 | 14, 17 | 23 | FS-012 (accepted) | 10 |
 | 44 | Durable offline queue | Feature | L-5 | #12 (part b) | 17, 18, 20 | 41 | FS-013 (accepted) | 12 |
-| 45 | SabiCrew: seat messaging and queues (or integrate OpenRig) | Feature | L-6 | SabiCrew messaging | 17, 20 | 37 | ADR-004 (proposed) | n/e |
-| 46 | SabiCrew: seat TUI or dashboard | Feature | L-7 | SabiCrew dashboard | 15 | 36 | FS-014 (proposed) | n/e |
-| 47 | SabiCrew: sandboxed execution platforms | Feature | L-8 | SabiCrew sandboxes | 17, 20 | 36 | ADR-005 (proposed) | n/e |
-| 48 | SabiCrew: remote hosts for seats | Feature | L-9 | SabiCrew remote | 17, 20 | 36 | ADR-006 (proposed) | n/e |
+| 45 | SabiCrew: seat messaging and queues (or integrate OpenRig) | Feature | L-6 | SabiCrew messaging | 17, 20 | 37 | ADR-004 (proposed; build plan) | n/e |
+| 46 | SabiCrew: seat TUI or dashboard | Feature | L-7 | SabiCrew dashboard | 15 | 36 | FS-014 (proposed; build plan) | n/e |
+| 47 | SabiCrew: sandboxed execution platforms | Feature | L-8 | SabiCrew sandboxes | 17, 20 | 36 | ADR-005 (proposed; build plan) | n/e |
+| 48 | SabiCrew: remote hosts for seats | Feature | L-9 | SabiCrew remote | 17, 20 | 36 | ADR-006 (proposed; build plan) | n/e |
+
+Phases 45-48 have a shared build plan: `docs/planning/PHASES-45-48-BUILD-PLAN.md`
+(order 47 → 48 → 46 → 45, slices, gates, definition of done).
 
 Feature IDs: `#1` to `#12` are from `SCOPE_v1.md`; `A1` to `A3` are additions there; "SabiCrew" features are the R and L-6 to L-9 items in `harness-plane/HARNESS_PLANE_SCOPE.md`. Feature #12 (offline mode) was split into local-model fallback (41) and durable queue (44).
 

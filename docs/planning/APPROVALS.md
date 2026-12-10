@@ -452,3 +452,62 @@ Approved by: SabiRoute owner Date: 2026-12-09 Conditions: none.
 
 *Recording note 2026-12-09: transcribed from the owner's verbatim reply; the
 acceptance is the owner's. The agent recorded it and did not author it.*
+
+## ADR-004 (seat messaging, phase 45): **Accepted (2026-12-10, owner)**
+
+Basis: drafted 2026-12-09; build slice added 2026-12-10 in
+`docs/planning/PHASES-45-48-BUILD-PLAN.md`. This entry records the **spec**, not
+an acceptance: the checkboxes are the owner's to tick, and nothing in phase 45
+may be built until they are.
+
+- [x] Accept ADR-004 `docs/planning/harness-plane/ADR-004_seat_messaging_and_queues.md`.
+- [x] D-45-A: integrate OpenRig's transport; build only the envelope.
+- [x] D-45-B: `FileTransport` is the reference transport when OpenRig is absent.
+- [x] D-45-C: at-most-once is stated in the envelope, never claimed as more.
+- [x] D-45-D: message bodies are data, never executed.
+- [x] D-45-E: no cross-machine messaging in this phase.
+- [x] Phase 45 (L-6) is authorised to build.
+
+## FS-014 (seat dashboard, phase 46): **Accepted (2026-12-10, owner)**
+
+Basis: drafted 2026-12-09; build slice added 2026-12-10 in
+`docs/planning/PHASES-45-48-BUILD-PLAN.md`. This entry records the **spec**, not
+an acceptance.
+
+- [x] Accept FS-014 `docs/planning/harness-plane/FS-014_seat_dashboard.md`.
+- [x] D-46-A: extend the existing web dashboard; no TUI.
+- [x] D-46-B: the dashboard is read-only; no mutating route exists.
+- [x] D-46-C: `unknown` is rendered as `unknown`, never as `stopped` or `$0.00`.
+- [x] D-46-D: the dashboard reads files and the ledger, never the supervisor process.
+- [x] D-46-E: a failed refresh marks data `Stale`; it never blanks a panel.
+- [x] Phase 46 (L-7) is authorised to build.
+
+## ADR-005 (sandboxed execution, phase 47): **Accepted (2026-12-10, owner)**
+
+Basis: drafted 2026-12-09; build slice added 2026-12-10 in
+`docs/planning/PHASES-45-48-BUILD-PLAN.md`. This entry records the **spec**, not
+an acceptance.
+
+- [x] Accept ADR-005 `docs/planning/harness-plane/ADR-005_sandboxed_execution_platforms.md`.
+- [x] D-47-A: declare-and-refuse; do not build a sandbox.
+- [x] D-47-B: `isolation` is required in the manifest, default `none`, stated explicitly.
+- [x] D-47-C: a seat is refused only when its declaration exceeds the evidence.
+- [x] D-47-D: the probe reports evidence, never a verdict.
+- [x] D-47-E: `process` is labelled "cooperative, not enforced" wherever rendered.
+- [x] Phase 47 (L-8) is authorised to build.
+
+## ADR-006 (remote hosts, phase 48): **Accepted (2026-12-10, owner)**
+
+Basis: drafted 2026-12-09; build slice added 2026-12-10 in
+`docs/planning/PHASES-45-48-BUILD-PLAN.md`. This entry records the **spec**, not
+an acceptance.
+
+- [x] Accept ADR-006 `docs/planning/harness-plane/ADR-006_remote_hosts_for_seats.md`.
+- [x] D-48-A: defer remote seats; record the constraint and the precondition.
+- [x] D-48-B: no `--host` flag exists on any seat verb; the CLI refuses at parse time.
+- [x] D-48-C: the two-installations workaround is documented.
+- [x] Phase 48 (L-9) is authorised to build (refusal and docs only).
+
+Approved by: SabiRoute owner Date: 2026-12-10 Conditions: none. Build order 47 → 48 → 46 → 45; owner-overturnable defaults in PHASES-45-48-BUILD-PLAN.md accepted.
+
+*Recording note 2026-12-10: transcribed from the owner's verbatim instruction ("I ACCEPT , start building immediately, and send the result to factory for validation !"); the acceptance is the owner's. The agent recorded it and did not author it.*

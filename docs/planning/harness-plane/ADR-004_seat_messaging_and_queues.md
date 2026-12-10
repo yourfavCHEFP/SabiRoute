@@ -1,6 +1,6 @@
 # ADR-004: Seat messaging and queues — build or integrate OpenRig
 
-- **Status:** Proposed — awaiting owner decision
+- **Status:** Accepted (2026-12-10, owner)
 - **Date:** 2026-12-09
 - **Phase:** 45 (L-6)
 - **Depends on:** phase 37 (R-4 team spec, merged), phase 38 (R-5 OpenRig interop,
@@ -142,6 +142,25 @@ OpenRig transport integration risk.
 | Q3 | Should a message be able to carry a tool call? | No — bodies are data, never executed |
 | Q4 | Cross-machine messaging in this phase? | No — that is ADR-006 |
 
+## Build slice
+
+Four slices, phase 45. Estimated 6-9 days (this ADR's estimate; the phase map
+carries `n/e`). See `docs/planning/PHASES-45-48-BUILD-PLAN.md` for the order.
+
+| Slice | Build | Tests |
+|---|---|---|
+| 45.1 | `harness/messaging.py`: `MessageEnvelope`, `MessageReceipt`, `Transport` protocol, `FileTransport` | envelope round-trip; duplicate `correlation_id` delivered once; body size cap |
+| 45.2 | Addressing (`seat id`, `role:<name>` broadcast resolved at send time) and attribution | unknown seat refused and named; broadcast resolves current seats; attribution per-seat |
+| 45.3 | Journal linkage (`journal_ref` on the seat event) and `OpenRigTransport`, fail-closed | `undo` explains the change via `journal_ref`; OpenRig absent → stated refusal, no silent drop |
+| 45.4 | CLI `seat send <to> --body <file>` and `seat inbox <seat> [--limit]`; config `seat_messaging` | flag off → `seat_messaging_disabled`; forged `from_seat` ignored |
+
+**Transport note (owner-overturnable):** OpenRig is not guaranteed to be
+installed. The spec therefore defines a `Transport` protocol and ships
+`FileTransport` as the reference implementation — a durable local mailbox, not a
+broker, daemon or port. `OpenRigTransport` is the adapter used when
+`seat_messaging.transport: openrig`. A configured transport that is unavailable
+fails closed with a stated reason.
+
 ## Approval
 
-Not yet accepted. Awaiting the owner's decision in `docs/planning/APPROVALS.md`.
+Accepted (2026-12-10, owner). See APPROVALS.md.

@@ -1,6 +1,6 @@
 # ADR-006: Remote hosts for seats
 
-- **Status:** Proposed — awaiting owner decision
+- **Status:** Accepted (2026-12-10, owner)
 - **Date:** 2026-12-09
 - **Phase:** 48 (L-9)
 - **Depends on:** phase 36 (R-3 seat supervisor, merged), ADR-005 (isolation)
@@ -120,6 +120,18 @@ approved, dominated by the resumable-undo redesign.
 | Q3 | Should a `--host` flag exist as a stub? | No — a stub invites the assumption it works |
 | Q4 | What unblocks this? | The four preconditions in §Decision 2, in order |
 
+## Build slice
+
+One slice, phase 48. Estimated 0.5-1 day (this ADR's estimate; the phase map
+carries `n/e`). See `docs/planning/PHASES-45-48-BUILD-PLAN.md` for the order.
+
+| Slice | Build | Tests |
+|---|---|---|
+| 48.1 | CLI refusal for `--host` on every seat verb; docs record the constraint, the precondition and the two-installations workaround | `--host` refused with `remote_seats_unsupported`; no `--host` flag exists on any verb |
+
+No transport, no agent, no coordinator. The phase's product is a stated refusal
+and a written precondition.
+
 ## Approval
 
-Not yet accepted. Awaiting the owner's decision in `docs/planning/APPROVALS.md`.
+Accepted (2026-12-10, owner). See APPROVALS.md.
