@@ -151,3 +151,22 @@ vocabulary and honesty rules (1), read-only assertion and tests (1.5).
 ## Approval
 
 Accepted (2026-12-10, owner). See APPROVALS.md.
+
+## Amendment (2026-12-10, Factory review-r2 REVISE fixes)
+
+- **Row fields (F46-2):** each seat row carries `role`, `uptime_s` (from
+  `started_at`, naive timestamps treated as UTC) and `last_activity` (newest
+  journal `ts`, naive treated as UTC) alongside the ADR-005 isolation fields
+  (F46-1): `isolation_detected` from `isolation.probe()` and
+  `isolation_label` via `isolation_label()`, so `process` renders as
+  "process (cooperative, not enforced)".
+- **Freshness (F46-3/F46-4):** `_freshness` normalises naive `as_of` to UTC;
+  the budget panel ages by the telemetry ledger file's mtime, so an old
+  ledger renders `Stale` with its age. A malformed state file renders the
+  list panel `unknown` (200), never `stopped`.
+- **Mutating attempts (F46-6):** the router's route class logs a warning for
+  any non-GET/HEAD/OPTIONS attempt; the method refusal itself stays FastAPI's
+  405.
+- **Frontend slice 46.3 (F46-5):** built as `web/dashboard/seats-panel.js`,
+  a read-only panel consuming `GET /dashboard/seats`; it renders `unknown`
+  honestly (never `stopped`, never a fake `$0.00`).

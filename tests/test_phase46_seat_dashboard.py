@@ -144,3 +144,66 @@ def test_requires_admin(tmp_path: Path) -> None:
     client = _app(tmp_path, enabled=True)
     resp = client.get("/dashboard/seats")
     assert resp.status_code in (401, 403)
+
+
+def test_dashboard_detected_isolation_and_label(tmp_path: Path, admin_key: str) -> None:
+    _seed_state(tmp_path)
+    client = _app(tmp_path, enabled=True)
+    body = client.get("/dashboard/seats", headers=_headers(admin_key)).json()
+    row = body["seats"][0]
+    assert row["isolation_detected"] == "process"
+    label = row["isolation_label"]
+    assert "cooperative, not enforced" in label or label.startswith("none")
+    assert "role" in row and "uptime_s" in row and "last_activity" in row
+
+
+def test_naive_journal_ts_does_not_crash(tmp_path: Path, admin_key: str) -> None:
+    _seed_state(tmp_path)
+    (tmp_path / "journals" / "seat-1.jsonl").write_text(
+        json.dumps({"seq": 1, "ts": "2026-12-10T10:01:00", "kind": "write"}) + "\n",
+        encoding="utf-8",
+    )
+    client = _app(tmp_path, enabled=True)
+    assert client.get("/dashboard/seats/dev", headers=_headers(admin_key)).status_code == 200
+
+
+def test_mutating_method_405(tmp_path: Path, admin_key: str) -> None:
+    client = _app(tmp_path, enabled=True)
+    assert client.post("/dashboard/seats", headers=_headers(admin_key)).status_code == 405
+
+
+def test_budget_stale_from_ledger_age(tmp_path: Path, admin_key: str) -> None:
+    _seed_state(tmp_path)
+    client = _app(tmp_path, enabled=True)
+    body = client.get("/dashboard/seats/dev/budget", headers=_headers(admin_key)).json()
+    # No ledger file -> as_of is now, so the panel is current, not Stale.
+    assert body["stale"] is False
+    # An old ledger file ages the panel: as_of is its mtime, so it is Stale.
+    import os
+    import time
+
+    ledger = tmp_path / "telemetry" / "telemetry-samples.jsonl"
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    ledger.write_text("{}\n", encoding="utf-8")
+    old = time.time() - 3600
+    os.utime(ledger, (old, old))
+    body = client.get("/dashboard/seats/dev/budget", headers=_headers(admin_key)).json()
+    assert body["stale"] is True
+    assert body["state_label"] == "Stale"
+    assert body["age_s"] > 60
+
+
+def test_malformed_state_renders_unknown_never_stopped(
+    tmp_path: Path, admin_key: str
+) -> None:
+    """FS-014 test 3: unreadable state is `unknown`, never `stopped`."""
+    sup = tmp_path / "supervisor"
+    sup.mkdir(parents=True, exist_ok=True)
+    (sup / "supervisor.json").write_text("{not json", encoding="utf-8")
+    client = _app(tmp_path, enabled=True)
+    resp = client.get("/dashboard/seats", headers=_headers(admin_key))
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["state"] == "unknown"
+    assert body["state"] != "stopped"
+    assert body["seats"] == []
