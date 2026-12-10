@@ -160,10 +160,14 @@ def test_dashboard_detected_isolation_and_label(tmp_path: Path, admin_key: str) 
     # R3: the detected level carries its own honest label.
     detected_label = row["isolation_detected_label"]
     detected = row["isolation_detected"]
-    if detected == "none":
+    # isolation_label() annotates only `process`; stronger evidenced
+    # levels (container/vm on CI runners) pass through with the level.
+    if detected == "process":
+        assert "cooperative, not enforced" in detected_label
+    elif detected == "none":
         assert detected_label.startswith("none")
     else:
-        assert "cooperative, not enforced" in detected_label
+        assert detected_label == detected
     assert "role" in row and "uptime_s" in row and "last_activity" in row
 
 
