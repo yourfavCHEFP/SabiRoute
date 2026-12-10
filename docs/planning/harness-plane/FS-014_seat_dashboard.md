@@ -1,6 +1,6 @@
 # FS-014: Seat dashboard (TUI or web)
 
-- **Status:** Proposed — awaiting owner acceptance
+- **Status:** Accepted (2026-12-10, owner)
 - **Date:** 2026-12-09
 - **Phase:** 46 (L-7)
 - **Depends on:** phase 36 (R-3 seat supervisor, merged), phase 15 (dashboard, merged)
@@ -150,4 +150,4 @@ vocabulary and honesty rules (1), read-only assertion and tests (1.5).
 
 ## Approval
 
-Not yet accepted. Awaiting the owner's signature in `docs/planning/APPROVALS.md`.
+Accepted (2026-12-10, owner). See APPROVALS.md.

@@ -1,6 +1,6 @@
 # ADR-006: Remote hosts for seats
 
-- **Status:** Proposed — awaiting owner decision
+- **Status:** Accepted (2026-12-10, owner)
 - **Date:** 2026-12-09
 - **Phase:** 48 (L-9)
 - **Depends on:** phase 36 (R-3 seat supervisor, merged), ADR-005 (isolation)
@@ -134,4 +134,4 @@ and a written precondition.
 
 ## Approval
 
-Not yet accepted. Awaiting the owner's decision in `docs/planning/APPROVALS.md`.
+Accepted (2026-12-10, owner). See APPROVALS.md.

@@ -1,6 +1,6 @@
 # Phases 45-48: build plan
 
-- **Status:** Proposed — awaiting owner acceptance
+- **Status:** Accepted (2026-12-10, owner)
 - **Date:** 2026-12-10
 - **Scope:** phases 45 (L-6), 46 (L-7), 47 (L-8), 48 (L-9)
 - **Specs:** ADR-004 (45), FS-014 (46), ADR-005 (47), ADR-006 (48)
@@ -150,4 +150,4 @@ unavailable fails closed with a stated reason.
 
 ## Approval
 
-Not yet accepted. Awaiting the owner's signature in `docs/planning/APPROVALS.md`.
+Accepted (2026-12-10, owner): "I ACCEPT , start building immediately, and send the result to factory for validation !" Build order 47 → 48 → 46 → 45.

@@ -1,6 +1,6 @@
 # ADR-004: Seat messaging and queues — build or integrate OpenRig
 
-- **Status:** Proposed — awaiting owner decision
+- **Status:** Accepted (2026-12-10, owner)
 - **Date:** 2026-12-09
 - **Phase:** 45 (L-6)
 - **Depends on:** phase 37 (R-4 team spec, merged), phase 38 (R-5 OpenRig interop,
@@ -163,4 +163,4 @@ fails closed with a stated reason.
 
 ## Approval
 
-Not yet accepted. Awaiting the owner's decision in `docs/planning/APPROVALS.md`.
+Accepted (2026-12-10, owner). See APPROVALS.md.

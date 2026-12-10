@@ -1,6 +1,6 @@
 # ADR-005: Sandboxed execution platforms for seats
 
-- **Status:** Proposed — awaiting owner decision
+- **Status:** Accepted (2026-12-10, owner)
 - **Date:** 2026-12-09
 - **Phase:** 47 (L-8)
 - **Depends on:** phase 36 (R-3 seat supervisor, merged)
@@ -156,4 +156,4 @@ evidence lines it found and never summarises them into a verdict.
 
 ## Approval
 
-Not yet accepted. Awaiting the owner's decision in `docs/planning/APPROVALS.md`.
+Accepted (2026-12-10, owner). See APPROVALS.md.
