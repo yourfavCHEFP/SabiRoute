@@ -1,0 +1,31 @@
+# FS-012 smoke corpus, part 3: the two structured assertion kinds.
+source: synthetic
+cases:
+  - id: json-schema-weather-001
+    prompt: |
+      Return JSON with keys "city" (string) and "temp_c" (number) for Lagos.
+    assert:
+      kind: json_schema
+      schema:
+        type: object
+        required: [city, temp_c]
+        properties:
+          city:
+            type: string
+          temp_c:
+            type: number
+        additionalProperties: false
+    tags: [structured, short]
+    max_cost_usd: 0.01
+
+  - id: tool-call-lookup-001
+    prompt: |
+      Use the lookup_order tool to find order A-1001. Call the tool; do not answer
+      in prose.
+    assert:
+      kind: tool_call
+      name: lookup_order
+      arguments:
+        order_id: A-1001
+    tags: [tools, short]
+    max_cost_usd: 0.01

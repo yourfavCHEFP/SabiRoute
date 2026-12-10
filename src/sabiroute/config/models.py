@@ -404,6 +404,7 @@ class PlaygroundSettings(BaseModel):
     enabled: bool = False
     max_calls_per_hour: int = Field(default=60, ge=1, le=100_000)
     max_tokens: int = Field(default=4096, ge=1, le=1_000_000)
+
 class OutcomeSettings(BaseModel):
     """FS-011 (phase 42): outcome capture. Off unless an operator enables it.
 
@@ -416,6 +417,21 @@ class OutcomeSettings(BaseModel):
     enabled: bool = False
     retention_days: int = Field(default=90, ge=7, le=365)
     max_records_per_request: int = Field(default=8, ge=1, le=64)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ShadowEvalSettings(BaseModel):
+    """FS-012 (phase 43): synthetic shadow evaluation. Off unless enabled.
+
+    ``max_cost_usd`` defaults to 0, which is not "unlimited" -- it is "no
+    spend authorised", and the runner refuses to start on it. There is no
+    default budget because a default budget is a default bill.
+    """
+
+    enabled: bool = False
+    max_cost_usd: float = Field(default=0.0, ge=0)
+    max_requests: int = Field(default=200, ge=1)
+    timeout_s: float = Field(default=120.0, gt=0)
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
@@ -469,6 +485,9 @@ class SabiRouteConfig(BaseModel):
     playground: PlaygroundSettings = Field(default_factory=PlaygroundSettings)
     # FS-011 (phase 42): outcome capture is off unless this section enables it.
     outcomes: OutcomeSettings = Field(default_factory=OutcomeSettings)
+    # FS-012: the shadow-evaluation runner is off unless this section enables
+    # it, and it still refuses to run without an explicit cost ceiling.
+    shadow_eval: ShadowEvalSettings = Field(default_factory=ShadowEvalSettings)
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @classmethod
