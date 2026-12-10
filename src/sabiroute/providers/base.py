@@ -53,6 +53,18 @@ class ProviderDeployment:
     #: provider tokens**, threaded from ``DeploymentConfig``. ``None`` means
     #: undeclared: the memory context recheck skips and logs, never guesses.
     context_window: int | None = None
+    #: FS-010 phase 41: ``"local"`` marks a provider on this machine. A local
+    #: deployment is excluded from normal route selection and reachable only
+    #: through ``local_fallback.providers``. ``None`` means an ordinary provider.
+    kind: str | None = None
+    #: FS-010: ``"local"`` means the call carries no provider cost. It is not a
+    #: free cloud call and must not be summed into cloud spend (spec §7).
+    cost_basis: str | None = None
+
+    @property
+    def is_local(self) -> bool:
+        """True when this deployment is a local-model fallback target."""
+        return self.kind == "local"
 
     def as_litellm_params(self) -> dict[str, Any]:
         """

@@ -36,12 +36,18 @@ COST_SOURCE_ACTUAL_CONFIG_PRICE = "actual_config_price"
 COST_SOURCE_PROVIDER_REPORTED = "provider_reported"
 #: Explicitly not known. Any null cost carries this label.
 COST_SOURCE_UNKNOWN = "unknown"
+#: FS-010 phase 41: the call ran on a local model, so it carries no provider
+#: cost. This is a real zero, not an unknown, and it is deliberately its own
+#: source: summing it into cloud spend would understate what the cloud cost,
+#: and calling it a free cloud call would overstate local capacity (spec §7).
+COST_SOURCE_LOCAL = "local"
 
 COST_SOURCES: tuple[str, ...] = (
     COST_SOURCE_ESTIMATED_CONFIG,
     COST_SOURCE_ACTUAL_CONFIG_PRICE,
     COST_SOURCE_PROVIDER_REPORTED,
     COST_SOURCE_UNKNOWN,
+    COST_SOURCE_LOCAL,
 )
 
 #: Why an actual cost could not be computed. Recorded for operators rather than
@@ -240,6 +246,7 @@ __all__ = [
     "COST_SOURCES",
     "COST_SOURCE_ACTUAL_CONFIG_PRICE",
     "COST_SOURCE_ESTIMATED_CONFIG",
+    "COST_SOURCE_LOCAL",
     "COST_SOURCE_PROVIDER_REPORTED",
     "COST_SOURCE_UNKNOWN",
     "CostProvenance",

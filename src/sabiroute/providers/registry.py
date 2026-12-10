@@ -172,6 +172,12 @@ def registry_from_config(config: SabiRouteConfig) -> ProviderRegistry:
                 input_cost_per_million_tokens=model_entry.input_cost_per_million_tokens,
                 output_cost_per_million_tokens=model_entry.output_cost_per_million_tokens,
                 context_window=model_entry.context_window,
+                # FS-010: read defensively. ``build_registry_from_config``
+                # accepts any mapping-compatible entry, and a caller that
+                # predates the local-provider kind simply has no attribute —
+                # that is an ordinary cloud deployment, not an error.
+                kind=getattr(model_entry, "kind", None),
+                cost_basis=getattr(model_entry, "cost_basis", None),
                 capabilities=DeploymentCapabilities(
                     supported=frozenset(
                         capability
