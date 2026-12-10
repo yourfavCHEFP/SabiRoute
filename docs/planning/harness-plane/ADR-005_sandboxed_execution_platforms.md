@@ -139,6 +139,21 @@ tests (1.5).
 | Q3 | Should a bare-host seat be refused by default? | No — refused only when the manifest asks for more than the host provides |
 | Q4 | Is container detection trustworthy enough to gate on? | It gates only when the declaration exceeds `process`; the evidence is always shown |
 
+## Build slice
+
+Three slices, phase 47. Estimated 4-6 days (this ADR's estimate; the phase map
+carries `n/e`). See `docs/planning/PHASES-45-48-BUILD-PLAN.md` for the order.
+
+| Slice | Build | Tests |
+|---|---|---|
+| 47.1 | `harness/isolation.py`: `IsolationLevel`, `IsolationEvidence`, `probe()`, `check()` | probe on bare host; probe inside container; `check` matrix |
+| 47.2 | Manifest field `isolation` (required, default `none`), validation, supervisor launch gate | invalid value refused; `container` on bare host refused; `container` in container launches |
+| 47.3 | `seat ps` and dashboard render declared + detected, with the "cooperative, not enforced" label | CLI row; dashboard row |
+
+**Probe detail:** reads `/.dockerenv`, `/proc/1/cgroup`, `/proc/cpuinfo`
+(`hypervisor` flag) and, when present, `systemd-detect-virt`. It reports the
+evidence lines it found and never summarises them into a verdict.
+
 ## Approval
 
 Not yet accepted. Awaiting the owner's decision in `docs/planning/APPROVALS.md`.
