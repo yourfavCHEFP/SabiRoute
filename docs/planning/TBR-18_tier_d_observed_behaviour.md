@@ -1,7 +1,8 @@
 # TBR-18: Tier D — observed behaviour (§7 deep pass)
 
-- **Status:** **Proposed.** Nothing here may be built until the owner ticks
-  the boxes below. Tier D is the section 7 record in
+- **Status:** **Accepted (2026-12-10, owner).** The owner accepted this spec
+  and D-18-A to D-18-E on 2026-12-10; the four slices may be built in order.
+  Tier D is the section 7 record in
   `artifacts/omniroute-reverse-engineering-2026-12-04.md`: what the twelve
   OmniRoute pages actually render, observed in the owner's tab — as opposed to
   Tier A, which was written from route names.
@@ -160,7 +161,7 @@ prohibitions are restated here so this spec cannot be read as relaxing them.
 
 ## Approval
 
-- [ ] Accept spec `docs/planning/TBR-18_tier_d_observed_behaviour.md`.
-- [ ] D-18-A … D-18-E as above.
+- [x] Accept spec `docs/planning/TBR-18_tier_d_observed_behaviour.md`.
+- [x] D-18-A … D-18-E as above.
 
-Owner: ____________________ Date: __________
+Owner: CHEF P Date: 2026-12-10 Conditions: none.

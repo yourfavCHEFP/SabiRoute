@@ -350,27 +350,34 @@ own decision.
 the completion; the sign-off is the owner's. The agent recorded it and did not
 author it.*
 
-## TBR-18 — Tier D, observed behaviour (§7 deep pass): **Proposed (awaiting owner)**
+## TBR-18 — Tier D, observed behaviour (§7 deep pass): **Signed off (2026-12-10, owner)**
 
-Basis: the owner's instruction of 2026-12-08 — *"merge and spec Tier D"* —
-following the merge of PR #91. This entry records the **spec**, not an
-acceptance: the checkboxes below are the owner's to tick, and nothing in
-TBR-18 may be built until they are. (Recording an instruction to *spec* is not
-an acceptance of the spec; the two are kept apart deliberately.)
+Basis: the owner's instruction of 2026-12-10 — *"I APPROVED all these specs,
+go append my signature, so we can start building immediately"* — after the
+spec was amended to disposition all twelve §7.1 pages and all six §7.3
+implications. The spec was first drafted on 2026-12-08 from the owner's
+instruction to *spec* Tier D; that instruction was not an acceptance, and the
+two were kept apart until this one.
 
-- [ ] Accept spec `docs/planning/TBR-18_tier_d_observed_behaviour.md`.
-- [ ] D-18-A: Tier D built as four slices off the observed behaviour, rather
+- [x] Accept spec `docs/planning/TBR-18_tier_d_observed_behaviour.md`.
+- [x] D-18-A: Tier D built as four slices off the observed behaviour, rather
       than a fifth tier of new surfaces.
-- [ ] D-18-B: no `Account Split` — windows filter the ledger; no second
+- [x] D-18-B: no `Account Split` — windows filter the ledger; no second
       account dimension.
-- [ ] D-18-C: the Provider view is read-only; pricing stays config-only.
-- [ ] D-18-D: the flag register is read-only and restart-scoped — reports
+- [x] D-18-C: the Provider view is read-only; pricing stays config-only.
+- [x] D-18-D: the flag register is read-only and restart-scoped — reports
       switches, does not flip them.
-- [ ] D-18-E: §7.2's prohibitions stand, including no key reveal.
+- [x] D-18-E: §7.2's prohibitions stand, including no key reveal.
 
-*Recording note 2026-12-08: transcribed from the owner's verbatim instruction
-("merge and spec Tier D"); the spec was drafted by the agent and the acceptance
-remains the owner's.*
+Approved by: CHEF P Date: 2026-12-10 Conditions: none. Authorises the four
+TBR-18 slices in order (1 usage windows, 2 Provider view, 3 flag register,
+4 console logs controls and empty states) and nothing beyond them.
+
+*Recording note 2026-12-10: transcribed from the owner's verbatim instruction
+("I APPROVED all these specs, go append my signature, so we can start building
+immediately"). The acceptance is the owner's; the agent recorded it and did not
+author it. The spec was drafted by the agent. This entry covers TBR-18 only —
+TBR-10 remains Proposed and is not authorised by it.*
 
 ## FS-010 (local-model fallback, phase 41): **Accepted (2026-12-09, owner)**
 Basis: the owner's verbatim reply, in-session, after all eight drafts for phases
