@@ -796,10 +796,23 @@ def _registry(
         records_dir = Path(__file__).resolve().parent / "harness" / RECORDS_DIR_NAME
 
     index = build_index(cli.deps.registry.entries.values(), records_dir=records_dir)
+    # FS-015 §4: the same verb gains a catalog section. Flag-off already
+    # refused above (dispatch gate), so no catalog loads while disabled.
+    from .harness.catalog import (
+        CatalogRegistry,
+        catalog_section_dict,
+        render_catalog_section,
+    )
+
+    catalog = getattr(cli.deps, "catalog", None) or CatalogRegistry()
     if as_json:
-        _emit(cli.stdout, index.as_dict(), as_json=True)
+        payload = index.as_dict()
+        payload["catalog"] = catalog_section_dict(catalog)
+        _emit(cli.stdout, payload, as_json=True)
     else:
         cli.stdout(render_index(index))
+        for line in render_catalog_section(catalog):
+            cli.stdout(line)
     return EXIT_OK
 
 
