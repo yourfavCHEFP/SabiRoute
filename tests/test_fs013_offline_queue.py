@@ -563,6 +563,17 @@ def test_cli_drain_dry_run(
         "sabiroute.config.loader.load_config",
         lambda: type("C", (), {"queue": _settings()})(),
     )
+
+    class _FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> _FrozenDatetime:
+            return cls.fromtimestamp(NOW.timestamp(), tz=UTC)
+
+    # The CLI takes no ``now`` argument, so freeze the store's clock at NOW:
+    # otherwise the 24h TTL expires against wall-clock time and the entry is
+    # reported as ``would_expire`` instead of ``would_replay``.
+    monkeypatch.setattr("sabiroute.queue.store.datetime", _FrozenDatetime)
+
     store = QueueStore(".sabiroute/queue.db")
     store.enqueue(
         idempotency_key="k",
