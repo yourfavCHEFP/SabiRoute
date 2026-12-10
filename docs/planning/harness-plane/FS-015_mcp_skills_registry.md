@@ -1,6 +1,6 @@
 # FS-015: MCP / skills registry (bounded catalog)
 
-- **Status:** Proposed (2026-12-10) — **not accepted; no build authorised.** Acceptance requires an owner entry in `docs/planning/APPROVALS.md` (CLAUDE.md §12).
+- **Status:** Accepted (2026-12-10, owner). Build authorised in §9 slice order, one PR per slice, each off-by-default. Acceptance recorded in `docs/planning/APPROVALS.md`.
 - **Date:** 2026-12-10
 - **Phase:** 49 (P-3, unparked for specification only)
 - **Depends on:** FS-007 (manifest format, shipped), FS-009 (registry + conformance badges, phase 39, shipped), ADR-003 (tool-call firewall + controlled MCP proxy, phase 40, shipped), TBR-08 (MCP server surface, shipped), phases 45–48 (seat messaging/isolation, shipped)
@@ -144,4 +144,4 @@ One slice per PR; each slice off-by-default (`catalog_paths` empty = today's beh
 
 ## Approval
 
-**Proposed 2026-12-10. Not accepted.** To accept, the owner appends an FS-015 entry to `docs/planning/APPROVALS.md` recording acceptance of this spec and the D-49-* values. Until then: no code, no config keys, no schema changes.
+**Accepted 2026-12-10 (owner).** Recorded in `docs/planning/APPROVALS.md` (FS-015 entry, D-49-A..E and Phase 49 authorisation checked).
