@@ -800,19 +800,32 @@ def _registry(
     # refused above (dispatch gate), so no catalog loads while disabled.
     from .harness.catalog import (
         CatalogRegistry,
+        build_catalog_badges,
         catalog_section_dict,
         render_catalog_section,
     )
 
     catalog = getattr(cli.deps, "catalog", None) or CatalogRegistry()
+    # FS-015 §3: catalog badges reuse the FS-009 records dir, derived
+    # by the same machinery (content-addressed, never round up).
+    catalog_badges, record_problems = build_catalog_badges(
+        catalog, records_dir=records_dir
+    )
     if as_json:
         payload = index.as_dict()
-        payload["catalog"] = catalog_section_dict(catalog)
+        payload["catalog"] = catalog_section_dict(catalog, catalog_badges)
+        if record_problems:
+            payload["catalog_problems"] = [
+                {"path": problem.path, "reason": problem.reason}
+                for problem in record_problems
+            ]
         _emit(cli.stdout, payload, as_json=True)
     else:
         cli.stdout(render_index(index))
-        for line in render_catalog_section(catalog):
+        for line in render_catalog_section(catalog, catalog_badges):
             cli.stdout(line)
+        for problem in record_problems:
+            cli.stdout(f"! unreadable record {problem.path}: {problem.reason}")
     return EXIT_OK
 
 

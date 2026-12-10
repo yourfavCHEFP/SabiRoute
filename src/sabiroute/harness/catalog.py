@@ -18,6 +18,7 @@ from typing import Any
 
 import yaml
 
+from .badges import Badge, derive_badge, load_records
 from .errors import ManifestLoadError, ManifestValidationError
 from .model import MANIFEST_ID
 
@@ -316,11 +317,45 @@ def derive_proxy_allowlist(
     )
 
 
-def render_catalog_section(catalog: CatalogRegistry) -> list[str]:
+def build_catalog_badges(
+    catalog: CatalogRegistry, *, records_dir: Path
+) -> tuple[dict[str, Badge], list[Any]]:
+    """Derive one FS-009 badge per catalog entry (FS-015 §3).
+
+    Reuses :func: unchanged:
+    content-addressed by the entry sha256, records keyed by entry id.
+    Catalog entries carry no version pin and no tested claim, so
+    verified requires a completed record whose digest matches the
+    current entry bytes; a hand-edited claim in YAML earns nothing.
+    User entries are always local; no record is untested.
+    Returns (badges_by_id, record_problems).
+    """
+
+    by_id, problems = load_records(records_dir)
+    badges: dict[str, Badge] = {}
+    for entry in catalog.entries.values():
+        badges[entry.id] = derive_badge(
+            manifest_id=entry.id,
+            name=entry.name,
+            manifest_sha256=entry.sha256,
+            pinned_version=None,
+            claimed_tested=False,
+            source=entry.source,
+            records=by_id.get(entry.id, ()),
+        )
+    return badges, problems
+
+
+def render_catalog_section(
+    catalog: CatalogRegistry,
+    badges: dict[str, Badge] | None = None,
+) -> list[str]:
     """Text lines for the `seat registry` catalog section (FS-015 §4).
 
     Honest empty state: absence reads as "no catalog entries", never as
     "all tools allowed". Quarantined entries are named with reasons.
+    When badges is given each entry line gains badge=<level>
+    (FS-015 §3); without it lines render as in slice 2.
     """
 
     lines = ["CATALOG"]
@@ -329,8 +364,11 @@ def render_catalog_section(catalog: CatalogRegistry) -> list[str]:
         return lines
     for entry in sorted(catalog.entries.values(), key=lambda e: e.id):
         feeds = entry.policy_ref or "—"
+        badge_suffix = ""
+        if badges is not None and entry.id in badges:
+            badge_suffix = f" badge={badges[entry.id].badge}"
         lines.append(
-            f"{entry.id} {entry.kind} {entry.source} feeds={feeds}"
+            f"{entry.id} {entry.kind} {entry.source} feeds={feeds}{badge_suffix}"
         )
     for rejected in catalog.rejected:
         lines.append(
@@ -340,15 +378,26 @@ def render_catalog_section(catalog: CatalogRegistry) -> list[str]:
     return lines
 
 
-def catalog_section_dict(catalog: CatalogRegistry) -> dict[str, Any]:
+def catalog_section_dict(
+    catalog: CatalogRegistry,
+    badges: dict[str, Badge] | None = None,
+) -> dict[str, Any]:
     """Stable-key-order JSON for the catalog section (FS-015 §4 acceptance 9).
 
     Entries carry refs only — no commands, env values, or secrets.
+    When badges is given each entry dict gains a badge key with
+    the derived FS-009 badge (FS-015 §3).
     """
+
+    def _entry_dict(entry: CatalogEntry) -> dict[str, Any]:
+        rendered: dict[str, Any] = dict(entry.as_dict())
+        if badges is not None and entry.id in badges:
+            rendered["badge"] = badges[entry.id].as_dict()
+        return rendered
 
     return {
         "entries": [
-            entry.as_dict()
+            _entry_dict(entry)
             for entry in sorted(catalog.entries.values(), key=lambda e: e.id)
         ],
         "rejected": [
