@@ -174,4 +174,4 @@ Accepted (2026-12-10, owner). See APPROVALS.md.
 
 ## Amendment 2 (2026-12-10, r2 spot-check 05-review-r2.md)
 
-L1 residual accepted-by-design: sender attribution (`SABIROUTE_SEAT_NAME` stamp + `sender_impersonation` guard) applies to supervisor-up seats only. `seat connect` seats are `SeatRecord`s with no supervisor row, so they cannot be senders/recipients via `seat send`/`inbox` until/unless connect registers supervisor rows — a separate decision, not a one-line stamp. The PR #107 stamp was reverted (it referenced a non-existent `SeatRecord.name` and crashed `seat connect --exec`; F107-1).
+L1 residual accepted-by-design: sender attribution (`SABIROUTE_SEAT_NAME` stamp + `sender_impersonation` guard) applies to supervisor-up seats only. `seat connect` seats are `SeatRecord`s with no supervisor row, so they cannot be senders/recipients via `seat send`/`inbox` until/unless connect registers supervisor rows — a separate decision, not a one-line stamp. The PR #107 stamp was wrong (non-existent `SeatRecord.name`; crashed `seat connect --exec`, F107-1); PR #109 corrected it to `context.name` (`SeatContext.name`), retained here.
