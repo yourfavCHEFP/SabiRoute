@@ -376,8 +376,10 @@ TBR-18 slices in order (1 usage windows, 2 Provider view, 3 flag register,
 *Recording note 2026-12-10: transcribed from the owner's verbatim instruction
 ("I APPROVED all these specs, go append my signature, so we can start building
 immediately"). The acceptance is the owner's; the agent recorded it and did not
-author it. The spec was drafted by the agent. This entry covers TBR-18 only —
-TBR-10 remains Proposed and is not authorised by it.*
+author it. The spec was drafted by the agent. This entry covers TBR-18 only.
+TBR-10 was accepted separately on 2026-12-06 (see `TBR-10-SIGNATURE.md`); it is
+not authorised by this entry, and an earlier draft of this note saying it
+"remains Proposed" was stale and has been corrected.*
 
 ## FS-010 (local-model fallback, phase 41): **Accepted (2026-12-09, owner)**
 Basis: the owner's verbatim reply, in-session, after all eight drafts for phases

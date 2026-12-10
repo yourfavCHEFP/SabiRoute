@@ -360,3 +360,60 @@ depends on them.
 does not authorise anything §10.2's closing paragraph did not: a new surface
 still needs a new spec and a new owner decision. It means the two tiers the
 owner asked to be closed are closed, with the evidence named above.
+
+## 11. Tier D completion record (2026-12-10)
+
+Tier D is §7 of this document: the twelve pages observed in the deep pass
+(§7.1), the six implications drawn from them (§7.3), and the mechanisms
+deliberately not copied (§7.2). The spec is `docs/planning/TBR-18_tier_d_observed_behaviour.md`,
+accepted by the owner 2026-12-10; `docs/planning/APPROVALS.md` carries the
+signed entry. As with Tiers A and B, "complete" means every item has a
+terminal state — built, or declined by recorded owner decision — not that
+every observed OmniRoute feature was copied.
+
+**The twelve §7.1 pages — 12 of 12 dispositioned.** Built earlier and recorded
+in §8/§10.3: combos, translator, chaos (A7), health, webhooks (FS-002), model
+aliases (FS-001). Split or declined by record: cooldowns (bulk lift forbidden;
+duration stays config), models (catalogue built as tool-catalog; Type/
+Subtype/Visibility filters and bulk assign/test declined), settings/routing
+(combo defaults declined per §8.1; CLI fingerprint matching declined;
+system-block transform forbidden). Sliced by TBR-18: pricing/providers
+(Slice 2, read-only), feature-flags (Slice 3), logs/console console half
+(Slice 4).
+
+**The six §7.3 implications — 6 of 6 dispositioned.** Combo cascade view,
+`/admin/requests` parameters, per-provider pricing read, unsummed concurrency
+gates, `compatibility_percent`, and per-branch chaos carried the Tier A
+record; TBR-18 Slices 2 and 4 closed the console halves.
+
+**The four TBR-18 slices — built.**
+
+| Slice | Built | Evidence |
+|---|---|---|
+| 1 Usage windows | `GET /admin/usage?window=1h\|24h\|7d\|30d\|all`, 422 on unknown window, filter over the same ledger; no account split | `tests/test_tbr18_usage_windows.py` (16), `monitoring/usage.py`, `api/admin.py` |
+| 2 Provider view | Read-only console view composed from radar+pricing; per-gate concurrency rows, never summed; no `/admin/providers` endpoint, no pricing edit surface | `tests/test_tbr18_provider_view.py` (7), `api/radar_admin.py` |
+| 3 Feature flags | `GET /admin/feature-flags`, grouped restart-scoped register, read-only; no switchable flags | `tests/test_tbr18_feature_flags.py` (8), `api/feature_flags.py` |
+| 4 Console logs controls | Load More (`before` cursor, strictly older), Pause, Auto-scroll toggle with honest note, three-way empty states (unavailable / no match / empty ring) | `tests/test_tbr18_logs_paging.py` (6), `monitoring/request_log.py`, `web/dashboard/dashboard.js` |
+
+**Deliberately not built, by record:** account split, pricing edit surface,
+context-window and discounted-price columns (no cost basis in SabiRoute's
+price model), switchable flags, key reveal, bulk cooldown lift, system-block
+transform, CLI fingerprint matching, zero-config auto-routing, LKGP cache,
+12-mode compression menu (§7.2 prohibitions stand).
+
+**Deviations recorded in the spec, not hidden:** usage response envelope
+(`?window=all` value-identical, not byte-identical); radar concurrency field
+added for Slice 2; exclusive `before` paging cursor added beside inclusive
+`until`; restart-action wording guard narrowed to actions only.
+
+**What the sign-off rests on.** Full suite, `ruff`, and `mypy` clean on the
+rebased head; live a11y census (18/18) against a real uvicorn server in
+headless Chromium, including the new Providers and Flags views. Numbers are
+restated at the commit that carries this record (docs are not re-counted
+here). The §7.2 prohibitions and the off-by-default discipline are unchanged.
+
+**What it does not mean.** It does not authorise any new slice. Tier C
+remains do-not-build (§4), and the Phase 13 ML gate remains closed
+(`training_authorized` false). It means Tier D's twelve pages, six
+implications, and seven prohibitions all carry terminal states, with the
+evidence named above.
