@@ -384,7 +384,7 @@ This is a proposal, not a plan of record. Its approval block is unsigned, every 
 | 45 | SabiCrew: seat messaging and queues, or integrate OpenRig | Complete (2026-12-10) | SabiCrew; spans 17, 20. FileTransport reference; OpenRig fail-closed |
 | 46 | SabiCrew: seat TUI or dashboard | Complete (2026-12-10) | SabiCrew; spans 15. Read-only web dashboard extension |
 | 47 | SabiCrew: sandboxed execution platforms | Complete (2026-12-10) | SabiCrew; spans 17, 20. Declare-and-refuse isolation |
-| 48 | SabiCrew: remote hosts for seats | Complete (2026-12-10) | SabiCrew; spans 17, 20. Seats are local-only: `--host` is refused `remote_seats_unsupported`; workaround is running the supervisor on the host where the seat should live (same machine) |
+| 48 | SabiCrew: remote hosts for seats | Complete (2026-12-10) | SabiCrew; spans 17, 20. Seats are local-only: `--host` is refused `remote_seats_unsupported`; workaround is running SabiRoute on that host as a separate installation |
 
 The ordering above assumes proposed decision **D-07** (SabiCrew Harness Connect before memory). If D-07 is rejected, phases 29–35 are reassigned and all other numbers hold. Eight further candidates are parked without a number at all (automatic model onboarding, semantic caching for agent traffic, an MCP/skills registry, traffic distillation, hedged requests, tenant RBAC/SSO, a unified batch scheduler, and credits or payment rails); a parked item gets a number only after an owner decision, a written spec, and a threat review.
 

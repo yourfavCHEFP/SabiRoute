@@ -377,6 +377,14 @@ class Journal:
             if "after_sha256" in r and int(r["seq"]) not in undone
         ]
 
+    def message_refs(self) -> list[dict[str, Any]]:
+        """Message linkage records (ADR-004): ``message_received`` rows carry
+        ``journal_ref`` = correlation_id, so undo/journal readers can explain
+        a message-linked change. These are never undo targets themselves."""
+        return [
+            r for r in self.records() if r.get("kind") == "message_received"
+        ]
+
     def undo_last(self, home: Path) -> dict[str, Any]:
         """Reverse the most recent un-undone write under ``home``.
 
@@ -415,7 +423,13 @@ class Journal:
                 "restored_sha256": before,
             }
         )
-        return {"entry": entry, "record": record, "outcome": outcome}
+        return {
+            "entry": entry,
+            "record": record,
+            "outcome": outcome,
+            # ADR-004: undo explains message-linked changes via journal_ref.
+            "message_refs": self.message_refs(),
+        }
 
 
 def render_manifest(manifest: Any, context: SeatContext, journal: Journal) -> RenderResult:
