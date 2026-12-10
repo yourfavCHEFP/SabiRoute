@@ -115,11 +115,16 @@ def _freshness(request: Request, *, as_of: datetime) -> dict[str, Any]:
     }
 
 
-def _row_view(row: dict[str, Any], state_dir: Path | None = None) -> dict[str, Any]:
+def _row_view(
+    row: dict[str, Any],
+    state_dir: Path | None = None,
+    *,
+    detected: str | None = None,
+) -> dict[str, Any]:
     from ..harness.isolation import isolation_label, probe
 
     declared = str(row.get("isolation_declared") or "none")
-    detected = probe().level
+    detected = detected if detected is not None else probe().level
     uptime_s: float | None = None
     last_activity: str | None = None
     started_raw = row.get("started_at")
@@ -228,12 +233,18 @@ def list_seats(request: Request, response: Response) -> dict[str, Any]:
     """Every seat row, or the honest empty/unknown panel."""
 
     declare_freshness(response, HEALTH_MAX_AGE_SECONDS)
+    from ..harness.isolation import probe
 
     state_dir = dashboard_state_dir(request)
     rows, error = _read_state_file(state_dir)
     if rows is None:
         return _unknown_panel(request, error=error or "state unreadable")
-    seats = [_row_view(row, state_dir) for row in rows.values() if isinstance(row, dict)]
+    detected = probe().level
+    seats = [
+        _row_view(row, state_dir, detected=detected)
+        for row in rows.values()
+        if isinstance(row, dict)
+    ]
     seats.sort(key=lambda s: str(s.get("name") or ""))
     as_of = datetime.now(UTC)
     # Age the panel by the state file's mtime when it exists.

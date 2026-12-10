@@ -249,3 +249,47 @@ def test_undo_explains_change_via_journal_ref(tmp_path: Path) -> None:
     fresh = journal_for(h, row_q)
     undo_records = [r for r in fresh.records() if "undo_of" in r]
     assert undo_records and undo_records[-1].get("journal_ref") == "cid-undo-1"
+
+
+def test_inbox_consume_never_skips_under_limit(tmp_path: Path) -> None:
+    """R1: consume with limit returns oldest-unread first and advances
+    past exactly what it returned — no silent skips, no redelivery."""
+    t = FileTransport(tmp_path / "box")
+    for i in range(5):
+        t.send(build_envelope(from_seat="a", to_seat="b", body=f"m{i}"))
+    first = [m.body for m in t.inbox("b", consume=True, limit=2)]
+    second = [m.body for m in t.inbox("b", consume=True, limit=2)]
+    third = [m.body for m in t.inbox("b", consume=True, limit=2)]
+    assert first == ["m0", "m1"]
+    assert second == ["m2", "m3"]
+    assert third == ["m4"]
+    assert t.inbox("b", consume=True, limit=2) == []
+
+
+def test_inbox_consume_concurrent_readers_do_not_redeliver(tmp_path: Path) -> None:
+    """R1: two consumers racing on the cursor file each get disjoint
+    messages (flock-guarded read+advance)."""
+    import threading
+
+    box = tmp_path / "box"
+    writer = FileTransport(box)
+    for i in range(10):
+        writer.send(build_envelope(from_seat="a", to_seat="b", body=f"m{i}"))
+    seen: list[str] = []
+    lock = threading.Lock()
+
+    def drain() -> None:
+        t = FileTransport(box)
+        while True:
+            batch = t.inbox("b", consume=True, limit=3)
+            if not batch:
+                return
+            with lock:
+                seen.extend(m.body for m in batch)
+
+    threads = [threading.Thread(target=drain) for _ in range(2)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert sorted(seen) == [f"m{i}" for i in range(10)]
