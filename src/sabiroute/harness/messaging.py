@@ -255,7 +255,9 @@ class OpenRigTransport:
             "delivered. Configure seat_messaging.transport: file.",
         )
 
-    def inbox(self, seat_id: str, limit: int = 50) -> list[MessageEnvelope]:
+    def inbox(
+        self, seat_id: str, *, consume: bool = False, limit: int = 50
+    ) -> list[MessageEnvelope]:
         if not self.available():
             raise MessagingRefused(
                 "openrig_unavailable",

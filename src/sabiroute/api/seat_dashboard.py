@@ -24,35 +24,35 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.routing import APIRoute
 
 from ..security.auth import require_admin_key
 from .freshness import HEALTH_MAX_AGE_SECONDS, declare_freshness
 
 
-class _SeatRoute(APIRoute):
-    """Log mutating attempts on the read-only dashboard (FS-014 §405)."""
+class SeatDashboard405LogMiddleware:
+    """ASGI middleware: log mutating attempts on /dashboard/seats (405s are
+    raised by Starlette before any route handler runs — R2)."""
 
-    def get_route_handler(self) -> Any:
-        original = super().get_route_handler()
+    def __init__(self, app: Any) -> None:
+        self.app = app
 
-        async def custom(request: Request) -> Any:
-            if request.method not in ("GET", "HEAD", "OPTIONS"):
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        path = str(scope.get("path", ""))
+        if scope.get("type") == "http" and path.startswith("/dashboard/seats"):
+            method = str(scope.get("method", "GET"))
+            if method not in ("GET", "HEAD", "OPTIONS"):
                 logger.warning(
- "seat_dashboard mutating attempt %s %s", request.method, request.url.path
- )
-            return await original(request)
+                    "seat_dashboard mutating attempt %s %s", method, scope.get("path")
+                )
+        await self.app(scope, receive, send)
 
-        return custom
 
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/dashboard/seats", tags=["seat-dashboard"],
     dependencies=[Depends(require_admin_key)],
-    route_class=_SeatRoute,
 )
-
-logger = logging.getLogger(__name__)
 
 
 STATE_VOCABULARY = ("running", "starting", "stopped", "failed", "quarantined", "unknown")
@@ -156,6 +156,7 @@ def _row_view(
         "isolation_declared": declared,
         "isolation_detected": detected,
         "isolation_label": isolation_label(declared),
+        "isolation_detected_label": isolation_label(detected),
         "role": row.get("role"),
         "uptime_s": uptime_s,
         "last_activity": last_activity,
