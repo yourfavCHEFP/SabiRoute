@@ -65,6 +65,8 @@ def test_flag_off_all_seat_ops_refuse(tmp_path: Path) -> None:
         str(tmp_path / "sabicrew.yaml"),
     ],
         "undo": ["undo", str(tmp_path / "x.json")],
+        "send": ["send", "dev", "--to", "qa", "--body", "hi"],
+        "inbox": ["inbox", "qa"],
         "prune-journal": ["prune-journal"],
         "unquarantine": [
             "unquarantine",

@@ -81,6 +81,9 @@ CONNECT_MODEL_METHODS: tuple[str, ...] = ("env", "flag", "config_file", "none")
 READY_KINDS: tuple[str, ...] = ("process", "stdout_regex", "none")
 GUIDANCE_MODES: tuple[str, ...] = ("none", "managed_block")
 VERIFICATION_STATUSES: tuple[str, ...] = ("tested", "untested")
+# ADR-005 (phase 47): declared isolation levels, weakest first.
+ISOLATION_LEVELS: tuple[str, ...] = ("none", "process", "container", "vm")
+DEFAULT_ISOLATION = "none"
 
 # Every top-level field the format defines. Anything else is an error, so a
 # typo or a smuggled behaviour fails loudly instead of being ignored.
@@ -103,6 +106,7 @@ TOP_LEVEL_FIELDS: frozenset[str] = frozenset(
         "resume",
         "on_budget_exhausted",
         "limits",
+        "isolation",
     }
 )
 
@@ -253,6 +257,8 @@ class HarnessManifest:
     resume: Mapping[str, Any] | None = None
     on_budget_exhausted: str | None = None
     limits: tuple[str, ...] = ()
+    #: ADR-005: declared isolation, default ``none`` stated explicitly.
+    isolation: str = DEFAULT_ISOLATION
     source_path: str | None = None
     sha256: str | None = None
 
@@ -351,6 +357,7 @@ class HarnessManifest:
             resume=document.get("resume"),
             on_budget_exhausted=document.get("on_budget_exhausted"),
             limits=tuple(document.get("limits") or ()),
+            isolation=str(document.get("isolation") or DEFAULT_ISOLATION),
             source_path=source_path,
             sha256=sha256,
         )

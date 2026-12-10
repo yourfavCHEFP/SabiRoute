@@ -1,0 +1,146 @@
+"""Phase 46 (FS-014): read-only seat dashboard routes, flag-off absence."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import InMemoryApiKeyStore, StubLiteLLMClient, make_config
+from fastapi.testclient import TestClient
+
+from sabiroute.config.models import HarnessPlaneSettings, SeatDashboardSettings
+from sabiroute.gateway import build_gateway_state
+from sabiroute.main import create_app
+
+
+@pytest.fixture()
+def admin_key(monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setenv("SABIROUTE_ADMIN_KEY", "test-admin-key-46")
+    return "test-admin-key-46"
+
+
+def _app(tmp_path: Path, *, enabled: bool) -> TestClient:
+    config = make_config().model_copy(
+        update={
+            "harness_plane": HarnessPlaneSettings(enabled=True),
+            "seat_dashboard": SeatDashboardSettings(enabled=enabled),
+        }
+    )
+    app = create_app(
+        state=build_gateway_state(
+            config=config,
+            client=StubLiteLLMClient(),
+            key_store=InMemoryApiKeyStore(),
+        )
+    )
+    app.state.seat_state_dir = tmp_path
+    return TestClient(app)
+
+
+def _headers(key: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {key}"}
+
+
+def _seed_state(tmp_path: Path) -> None:
+    sup = tmp_path / "supervisor"
+    sup.mkdir(parents=True, exist_ok=True)
+    (sup / "supervisor.json").write_text(
+        json.dumps(
+            {
+                "rows": {
+                    "dev": {
+                        "name": "dev",
+                        "status": "up",
+                        "manifest_id": "opencode",
+                        "virtual_model": "sabiroute-coding",
+                        "permission_profile": "ask",
+                        "pid": 4242,
+                        "seat_id": "seat-1",
+                        "seat_home": "/tmp/home",
+                        "started_at": "2026-12-10T10:00:00+00:00",
+                        "restart_count": 0,
+                        "isolation_declared": "none",
+                        "budget_usd": "5.00",
+                    }
+                },
+                "events": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    journals = tmp_path / "journals"
+    journals.mkdir(exist_ok=True)
+    (journals / "seat-1.jsonl").write_text(
+        json.dumps({"seq": 1, "ts": "2026-12-10T10:01:00+00:00", "kind": "write"}) + "\n",
+        encoding="utf-8",
+    )
+
+
+def test_flag_off_routes_absent(tmp_path: Path, admin_key: str) -> None:
+    client = _app(tmp_path, enabled=False)
+    resp = client.get("/dashboard/seats", headers=_headers(admin_key))
+    assert resp.status_code == 404
+
+
+def test_empty_team_panel(tmp_path: Path, admin_key: str) -> None:
+    client = _app(tmp_path, enabled=True)
+    resp = client.get("/dashboard/seats", headers=_headers(admin_key))
+    assert resp.status_code == 200
+    body: dict[str, Any] = resp.json()
+    assert body["state"] == "known"
+    assert body["seats"] == []
+    assert body["empty_reason"] == "No seats running"
+    assert "as_of" in body and "stale" in body
+
+
+def test_seat_list_detail_journal_budget(tmp_path: Path, admin_key: str) -> None:
+    _seed_state(tmp_path)
+    client = _app(tmp_path, enabled=True)
+    headers = _headers(admin_key)
+
+    listed = client.get("/dashboard/seats", headers=headers)
+    assert listed.status_code == 200
+    seats = listed.json()["seats"]
+    assert len(seats) == 1 and seats[0]["name"] == "dev"
+    assert seats[0]["state"] == "running"
+
+    detail = client.get("/dashboard/seats/dev", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["journal_count"] == 1
+
+    journal = client.get("/dashboard/seats/dev/journal", headers=headers)
+    assert journal.status_code == 200
+    assert len(journal.json()["entries"]) == 1
+
+    budget = client.get("/dashboard/seats/dev/budget", headers=headers)
+    assert budget.status_code == 200
+    body = budget.json()
+    # No ledger rows: spend is known-zero-count or unknown, never a fake $0.00 label.
+    assert body["ledger"]["state"] in ("known", "unknown")
+
+
+def test_unknown_seat_404(tmp_path: Path, admin_key: str) -> None:
+    client = _app(tmp_path, enabled=True)
+    resp = client.get("/dashboard/seats/nope", headers=_headers(admin_key))
+    assert resp.status_code == 404
+
+
+def test_no_mutating_routes(tmp_path: Path, admin_key: str) -> None:
+    _seed_state(tmp_path)
+    client = _app(tmp_path, enabled=True)
+    headers = _headers(admin_key)
+    for method in ("post", "put", "patch", "delete"):
+        kwargs = {} if method == "delete" else {"json": {}}
+        resp = getattr(client, method)("/dashboard/seats", headers=headers, **kwargs)
+        assert resp.status_code in (404, 405), method
+
+
+def test_requires_admin(tmp_path: Path) -> None:
+    import os
+
+    os.environ["SABIROUTE_ADMIN_KEY"] = "test-admin-key-46"
+    client = _app(tmp_path, enabled=True)
+    resp = client.get("/dashboard/seats")
+    assert resp.status_code in (401, 403)

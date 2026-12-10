@@ -61,6 +61,8 @@ SUPERVISOR_VERBS = frozenset(
         "undo",
         "prune-journal",
         "unquarantine",
+        "send",
+        "inbox",
     }
 )
 
@@ -68,7 +70,7 @@ SUPERVISOR_VERBS = frozenset(
 # ``export`` and ``import`` are file-and-store work with no process to start,
 # so they stay available when the supervisor is down.
 DEGRADED_SAFE_VERBS = frozenset(
-    {"ps", "logs", "undo", "export", "import", "registry"}
+    {"ps", "logs", "undo", "export", "import", "registry", "inbox", "send"}
 )
 
 
@@ -80,6 +82,7 @@ class SupervisorCliDependencies:
     tmux_available: bool | None = None
     stdout: Callable[[str], None] = print
     attach_terminal: Callable[[str], int] | None = None
+    daemon: Any = None  # injectable SupervisorDaemon for tests
 
 
 def _bridge(relay_path: str) -> int:
@@ -173,6 +176,15 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
     positional = [item for item in rest if not item.startswith("--")]
 
     try:
+        # ADR-006 (phase 48): seats are local. --host is refused at parse time,
+        # before the flag check or any daemon work, on every seat verb.
+        if any(item == "--host" or item.startswith("--host=") for item in rest):
+            raise SupervisorRefused(
+                "remote_seats_unsupported",
+                "seats run on this machine only; there is no --host flag. "
+                "Run SabiRoute on the other machine as a separate installation "
+                "(two installations are two teams; see ADR-006).",
+            )
         if not cli.deps.settings.enabled:
             return _flag_off_refusal(cli.stdout)
         daemon = _default_daemon(cli)
@@ -229,6 +241,10 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
                 },
                 as_json=as_json,
             )
+        elif verb == "send":
+            code = _send(daemon, rest, positional, cli, as_json=as_json)
+        elif verb == "inbox":
+            code = _inbox(daemon, rest, positional, cli, as_json=as_json)
         elif verb == "unquarantine":
             sha = _option(rest, "--sha256")
             reason = _option(rest, "--reason")
@@ -265,7 +281,152 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
         return EXIT_INTERNAL
 
 
+
+def _messaging_settings(cli: SupervisorCliDependencies) -> Any:
+    """ADR-004 gate: messaging settings, or the typed disabled refusal."""
+
+    settings = getattr(cli.deps, "seat_messaging", None)
+    if settings is None or not getattr(settings, "enabled", False):
+        raise SupervisorRefused(
+            "seat_messaging_disabled",
+            "seat_messaging.enabled is false; enable it in config to send "
+            "or read seat messages",
+        )
+    return settings
+
+
+def _transport(daemon: SupervisorDaemon, cli: SupervisorCliDependencies) -> Any:
+    from .harness.messaging import FileTransport, OpenRigTransport
+
+    settings = _messaging_settings(cli)
+    root = daemon.options.state_dir / "mailbox"
+    if getattr(settings, "transport", "file") == "openrig":
+        return OpenRigTransport(root, max_body_bytes=int(settings.max_body_bytes))
+    return FileTransport(root, max_body_bytes=int(settings.max_body_bytes))
+
+
+def _send(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    positional: list[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """``seat send <name> --to <seat-or-role:NAME> --body <text>``.
+
+    The sender is the named seat row (provenance); ``from_seat`` in the
+    body is ignored. Budget attribution is always the sender. When the
+    sender has a journal, the latest entry ref is linked as
+    ``journal_ref``; a journal-linked send leaves a
+    ``message_sent`` record in the sender journal.
+    """
+
+    from .harness.messaging import MessagingRefused, build_envelope, resolve_recipients
+
+    if not positional:
+        raise SupervisorRefused("usage", "seat send requires a sender seat name")
+    to_target = _option(rest, "--to")
+    body = _option(rest, "--body")
+    if not to_target or body is None:
+        raise SupervisorRefused("usage", "seat send requires --to and --body")
+    sender = daemon.store.get_row(positional[0])
+    if sender is None:
+        raise SupervisorRefused(
+            "unknown_recipient", f"sender seat {positional[0]!r} is unknown"
+        )
+    rows = daemon.store.list_rows(daemon.options.project)
+    known = {row.name: row.seat_id for row in rows}
+    known.update({row.seat_id: row.seat_id for row in rows})
+    role_members: dict[str, list[str]] = {}
+    for row in rows:
+        if row.role:
+            role_members.setdefault(row.role, []).append(row.seat_id)
+    try:
+        recipients = resolve_recipients(to_target, known_seats=known, role_members=role_members)
+    except MessagingRefused as exc:
+        raise SupervisorRefused(exc.code, exc.message) from exc
+    transport = _transport(daemon, cli)
+    journal_ref: str | None = None
+    journal = Journal(daemon._journal_dir / f"{sender.seat_id}.jsonl")
+    try:
+        records = journal.records()
+    except Exception:  # noqa: BLE001 - a broken journal just means no linkage
+        records = ()
+    if records:
+        last = records[-1]
+        journal_ref = f"{sender.seat_id}.jsonl#{last.get('seq')}"
+    receipts: list[dict[str, Any]] = []
+    for seat_id in recipients:
+        envelope = build_envelope(
+            from_seat=sender.seat_id,
+            to_seat=seat_id,
+            body=body,
+            journal_ref=journal_ref,
+            sent_at=daemon.options.clock(),
+        )
+        try:
+            receipt = transport.send(envelope)
+        except MessagingRefused as exc:
+            raise SupervisorRefused(exc.code, exc.message) from exc
+        receipts.append(receipt.as_dict())
+    if journal_ref is not None:
+        try:
+            journal.record(
+                {
+                    "kind": "message_sent",
+                    "seat": sender.seat_id,
+                    "recipients": recipients,
+                    "correlation_ids": [r["correlation_id"] for r in receipts],
+                }
+            )
+        except Exception:  # noqa: BLE001 - linkage is best-effort, delivery already done
+            pass
+    _emit(cli.stdout, {"from_seat": sender.seat_id, "receipts": receipts}, as_json=as_json)
+    return EXIT_OK
+
+
+def _inbox(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    positional: list[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """``seat inbox <name> [--limit N]`` — read one seat's mailbox."""
+
+    from .harness.messaging import MessagingRefused
+
+    if not positional:
+        raise SupervisorRefused("usage", "seat inbox requires a seat name")
+    row = daemon.store.get_row(positional[0])
+    if row is None:
+        raise SupervisorRefused(
+            "unknown_recipient", f"seat {positional[0]!r} is unknown"
+        )
+    limit_raw = _option(rest, "--limit")
+    try:
+        limit = int(limit_raw) if limit_raw else 50
+    except ValueError as exc:
+        raise SupervisorRefused("usage", "--limit must be an integer") from exc
+    limit = max(1, min(limit, 500))
+    try:
+        messages = _transport(daemon, cli).inbox(row.seat_id, limit=limit)
+    except MessagingRefused as exc:
+        raise SupervisorRefused(exc.code, exc.message) from exc
+    _emit(
+        cli.stdout,
+        {"seat": row.name, "seat_id": row.seat_id, "messages": [m.as_dict() for m in messages]},
+        as_json=as_json,
+    )
+    return EXIT_OK
+
+
 def _default_daemon(cli: SupervisorCliDependencies) -> SupervisorDaemon:
+    injected = getattr(cli, "daemon", None)
+    if injected is not None:
+        return injected  # type: ignore[no-any-return]
     from .harness.supervisor import DaemonOptions, PtySpawner
     from .harness.telemetry import InMemoryTelemetryStore
 

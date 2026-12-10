@@ -66,6 +66,8 @@ EXIT_REFUSED = 2
 EXIT_USAGE = 64
 
 SEAT_USAGE = """Usage: sabiroute seat connect <harness> --model <virtual-model> [OPTIONS]
+       sabiroute seat send <name> --to <seat|role:NAME> --body <text>
+       sabiroute seat inbox <name> [--limit N]
 
 Create an isolated seat for a harness. The default is a dry run: it prints the
 files, environment variable names and launch command without writing a seat or
@@ -177,6 +179,7 @@ class SeatCliDependencies:
     gateway_url: str
     known_models: frozenset[str] | None = None
     runner: Callable[[Sequence[str], Mapping[str, str], Path], int] | None = None
+    seat_messaging: Any = None
     now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
 
 
@@ -605,6 +608,7 @@ def _build_dependencies(options: ConnectOptions, *, require_key: bool) -> SeatCl
         project_dir=options.project_dir,
         gateway_url=options.gateway_url,
         known_models=frozenset(routes),
+        seat_messaging=config.seat_messaging,
     )
 
 
@@ -842,6 +846,17 @@ def run(argv: Sequence[str] | None = None, *, deps: SeatCliDependencies | None =
         if args in (["-h"], ["--help"]):
             print(SEAT_USAGE)
             return EXIT_OK
+        # ADR-006 (phase 48): --host is refused before any dependency
+        # build, on connect and every supervisor verb alike.
+        if any(item == "--host" or item.startswith("--host=") for item in args):
+            print(
+                "remote_seats_unsupported: seats run on this machine only; "
+                "there is no --host flag. Run SabiRoute on the other machine "
+                "as a separate installation (two installations are two "
+                "teams; see ADR-006).",
+                file=sys.stderr,
+            )
+            return EXIT_REFUSED
         # FS-008 S1 (§2): supervisor verbs dispatch before connect parsing.
         from .seat_supervisor_cli import (
             SUPERVISOR_VERBS,

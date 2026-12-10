@@ -171,6 +171,31 @@ def _outcomes_enabled(state: GatewayState | None = None) -> bool:
         return False
 
 
+def _seat_dashboard_enabled(state: GatewayState | None = None) -> bool:
+    """Whether the FS-014 seat dashboard is switched on (phase 46).
+
+    Same posture as ``_harness_plane_enabled``: flag off means the routes
+    are absent, so the phase-15 dashboard is byte-identical to before.
+    Both the harness plane and the seat-dashboard flag must be on.
+    """
+
+    config = getattr(state, "config", None)
+    if config is not None:
+        return bool(
+            config.harness_plane.enabled
+            and getattr(config.seat_dashboard, "enabled", False)
+        )
+    try:
+        from sabiroute.config.loader import load_config
+
+        loaded = load_config()
+        return bool(
+            loaded.harness_plane.enabled and loaded.seat_dashboard.enabled
+        )
+    except Exception:  # noqa: BLE001 - absence is the safe answer here
+        return False
+
+
 def create_app(state: GatewayState | None = None) -> FastAPI:
     """Create the SabiRoute app.
 
@@ -412,6 +437,13 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
         app.include_router(outcomes_router)
     if _harness_plane_enabled(state):
         app.include_router(seat_memory_router)
+    # FS-014 (phase 46): read-only seat dashboard over files + ledger.
+    # Flag off means the routes are absent entirely (404), exactly the
+    # phase-15 dashboard.
+    if _seat_dashboard_enabled(state):
+        from sabiroute.api.seat_dashboard import router as seat_dashboard_router
+
+        app.include_router(seat_dashboard_router)
     # TBR-12 / TBR-13: read-only cache status and conversation metadata/delete.
     app.include_router(cache_admin_router)
     app.include_router(conversations_admin_router)

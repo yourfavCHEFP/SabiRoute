@@ -152,6 +152,10 @@ class SupervisorSeatRow:
     budget_usd: str | None = None
     rate_limit: str | None = None
     restart_policy: str = "none"
+    #: ADR-005: isolation declared by the manifest at launch.
+    isolation_declared: str = "none"
+    #: ADR-004 role tag used for role:<name> broadcast resolution.
+    role: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {}
@@ -959,6 +963,8 @@ class DaemonOptions:
     scheduler: Callable[[float, Callable[[], None]], Any] | None = None
     canaries: Sequence[str] = ()
     tmux_runner: Callable[[Sequence[str]], Any] | None = None
+    #: ADR-005: host isolation evidence source; defaults to the live probe.
+    isolation_probe: Callable[[], Any] | None = None
 
 
 class SupervisorDaemon:
@@ -1139,6 +1145,28 @@ class SupervisorDaemon:
             raise SupervisorRefused(
                 "model_unknown", f"virtual model {virtual_model!r} is unknown"
             )
+        # ADR-005 launch gate: refuse only when the declaration exceeds the
+        # evidence this host provides. Runs before any key or process exists.
+        from .isolation import IsolationLevel
+        from .isolation import check as isolation_check
+        from .isolation import probe as isolation_probe
+
+        declared_isolation = getattr(manifest, "isolation", "none") or "none"
+        evidence = (
+            self.options.isolation_probe()
+            if self.options.isolation_probe is not None
+            else isolation_probe()
+        )
+        decision = isolation_check(
+            cast(IsolationLevel, declared_isolation), evidence
+        )
+        if not decision.allowed:
+            raise SupervisorRefused(
+                "isolation_exceeded",
+                f"seat {name!r}: declared isolation {declared_isolation!r} "
+                f"exceeds detected {evidence.level!r}; "
+                f"evidence: {'; '.join(evidence.evidence)}",
+            )
         profile = resolve_permission(
             manifest,
             requested_mode=requested_mode,
@@ -1233,6 +1261,7 @@ class SupervisorDaemon:
             budget_usd=budget_usd,
             rate_limit=rate_limit,
             restart_policy=restart_policy,
+            isolation_declared=declared_isolation,
         )
         self.handles[name] = handle
         self.store.save_row(row)
@@ -1541,7 +1570,24 @@ class SupervisorDaemon:
             return False
         return True
 
+    def _isolation_evidence(self) -> Any:
+        """ADR-005: current host isolation evidence, or None if probing fails."""
+
+        try:
+            from .isolation import probe as isolation_probe
+
+            return (
+                self.options.isolation_probe()
+                if self.options.isolation_probe is not None
+                else isolation_probe()
+            )
+        except Exception:  # noqa: BLE001 - ps must not fail on the probe
+            return None
+
     def ps(self) -> list[dict[str, Any]]:
+        from .isolation import isolation_label
+
+        evidence = self._isolation_evidence()
         out: list[dict[str, Any]] = []
         for row in self.store.list_rows(self.options.project):
             state = row.ready_state
@@ -1563,6 +1609,16 @@ class SupervisorDaemon:
                     "no_restart_reason": row.no_restart_reason,
                     "exit_code": row.exit_code,
                     "status": row.status,
+                    # ADR-005: declared + detected, with the honest label.
+                    "isolation_declared": isolation_label(
+                        getattr(row, "isolation_declared", "none") or "none"
+                    ),
+                    "isolation_detected": isolation_label(evidence.level)
+                    if evidence is not None
+                    else "unknown",
+                    "isolation_evidence": list(evidence.evidence)
+                    if evidence is not None
+                    else [],
                 }
             )
         return out

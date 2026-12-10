@@ -592,6 +592,40 @@ class QueueSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class SeatDashboardSettings(BaseModel):
+    """FS-014 (phase 46): read-only seat dashboard. Off by default.
+
+    ``enabled: false`` means the seat routes are absent and the phase-15
+    dashboard is exactly what it shipped before this section existed.
+    """
+
+    enabled: bool = False
+    refresh_s: int = Field(default=5, ge=2, le=60)
+    journal_limit: int = Field(default=50, ge=1, le=500)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class SeatMessagingSettings(BaseModel):
+    """ADR-004 (phase 45): seat messaging. Off by default.
+
+    ``enabled: false`` means the send/inbox verbs refuse with
+    ``seat_messaging_disabled``. ``transport`` is ``file`` (the reference
+    durable mailbox) or ``openrig`` (fail-closed when unavailable).
+    """
+
+    enabled: bool = False
+    transport: str = "file"
+    max_body_bytes: int = Field(default=65536, ge=1, le=1_048_576)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    @field_validator("transport")
+    @classmethod
+    def _validate_transport(cls, value: str) -> str:
+        if value not in ("file", "openrig"):
+            raise ValueError("transport must be 'file' or 'openrig'")
+        return value
+
+
 class SabiRouteConfig(BaseModel):
     """The full configuration shape used by SabiRoute."""
 
@@ -613,6 +647,8 @@ class SabiRouteConfig(BaseModel):
     # FS-007 H0: manifests only. No route, key or seat code reads this yet;
     # see the harness package docstring for the H0 claim boundary.
     harness_plane: HarnessPlaneSettings = Field(default_factory=HarnessPlaneSettings)
+    seat_dashboard: SeatDashboardSettings = Field(default_factory=SeatDashboardSettings)
+    seat_messaging: SeatMessagingSettings = Field(default_factory=SeatMessagingSettings)
     # TBR-07: keyed by the authenticated project id. Absent means no project
     # has an allowlist, so every tool call is denied on the response path.
     tool_policy: dict[str, ToolProjectPolicy] = Field(default_factory=dict)
