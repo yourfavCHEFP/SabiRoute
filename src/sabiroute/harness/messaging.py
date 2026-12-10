@@ -180,9 +180,9 @@ class FileTransport:
     def inbox(
         self, seat_id: str, *, consume: bool = False, limit: int = 50
     ) -> list[MessageEnvelope]:
-        """Newest ``limit`` messages. ``consume=True`` advances the seat's
-        read cursor so later calls return only newer messages (the cursor
-        is a byte offset, never rewriting/deleting the durable log)."""
+        """Oldest unread ``limit`` messages. ``consume=True`` advances the
+        seat's read cursor (a message count into the durable log, which is
+        never rewritten or deleted) past exactly the messages returned."""
         if limit <= 0:
             return []
         envelope_all = self._all(seat_id)
@@ -195,12 +195,8 @@ class FileTransport:
         except (OSError, ValueError):
             cursor = 0
         fresh = envelope_all[cursor:]
-        out = fresh[-limit:]
-        new_cursor = len(envelope_all) if fresh else cursor
-        # Cursor only advances past what this call returned or skipped by limit:
-        # with a limit, unseen remainder stays unread.
-        shown = len(out)
-        new_cursor = cursor + shown
+        out = fresh[:limit]
+        new_cursor = cursor + len(out)
         cursor_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         cursor_path.write_text(str(new_cursor), encoding="utf-8")
         try:
@@ -243,7 +239,9 @@ class OpenRigTransport:
             "delivered. Configure seat_messaging.transport: file.",
         )
 
-    def inbox(self, seat_id: str, limit: int = 50) -> list[MessageEnvelope]:
+    def inbox(
+        self, seat_id: str, *, consume: bool = False, limit: int = 50
+    ) -> list[MessageEnvelope]:
         if not self.available():
             raise MessagingRefused(
                 "openrig_unavailable",

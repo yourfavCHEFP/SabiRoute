@@ -216,3 +216,13 @@ def test_sender_impersonation_refused(tmp_path: Path, monkeypatch: pytest.Monkey
         daemon=h.daemon,
     )
     assert run_supervisor_verb(["send", "dev", "--to", "qa", "--body", "x"], cli) == 2
+
+
+def test_inbox_consume_backlog_beyond_limit(tmp_path: Path) -> None:
+    t = FileTransport(tmp_path / "box")
+    for i in range(10):
+        t.send(build_envelope(from_seat="a", to_seat="b", body=f"m{i}"))
+    seen: list[str] = []
+    for _ in range(4):
+        seen += [m.body for m in t.inbox("b", consume=True, limit=3)]
+    assert seen == [f"m{i}" for i in range(10)]

@@ -444,6 +444,9 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
         from sabiroute.api.seat_dashboard import router as seat_dashboard_router
 
         app.include_router(seat_dashboard_router)
+    from sabiroute.api.seat_dashboard import SeatDashboard405LogMiddleware
+
+    app.add_middleware(SeatDashboard405LogMiddleware)
     # TBR-12 / TBR-13: read-only cache status and conversation metadata/delete.
     app.include_router(cache_admin_router)
     app.include_router(conversations_admin_router)
