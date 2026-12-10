@@ -89,7 +89,8 @@
     tools: "/admin/tool-catalog",
     // TBR-18 slice 3. The restart-scoped flag register: what this process
     // loaded, grouped, and never a control.
-    flags: "/admin/feature-flags"
+    flags: "/admin/feature-flags",
+ seats: "/dashboard/seats"
   };
 
   // Sources whose last good payload is kept so a failed cycle can still show
@@ -97,7 +98,7 @@
   var RETAINED = {
     webhooks: true, keys: 1, endpoints: true,
     health: 1, latency: 1, errors: 1, usage: 1, recent: 1,
-    radar: 1, tools: 1, flags: 1,
+    radar: 1, tools: 1, flags: 1, seats: 1,
     // Tier A readings are worth keeping too: a failed poll must mark the last
     // chain health, the last spend, or the last trace stale rather than blank.
     chains: 1, traces: 1, pricing: 1, costs: 1,
@@ -131,7 +132,8 @@
     // Requires Restart. Read-only: the register reports, it never flips.
     { id: "flags", group: "Tier A", title: "Flags", sub: "Restart-scoped switches", icon: "shield" },
     { id: "tools", group: "Tier A", title: "Tool catalog", sub: "What each route can do", icon: "search" },
-    { id: "playground", group: "Tier A", title: "Playground", sub: "One metered test call", icon: "pulse" }
+    { id: "playground", group: "Tier A", title: "Playground", sub: "One metered test call", icon: "pulse" },
+ { id: "seats", group: "Tier A", title: "Seats", sub: "Local seat state", icon: "hub" }
   ];
 
   var COLUMNS = [
@@ -601,6 +603,7 @@
       for (var i = 0; i < VIEWS.length; i++) {
         var v = VIEWS[i];
         if (v.group !== gname) { continue; }
+        if (v.id === "seats" && !seatDashboardEnabled()) { continue; }
         var a = el("a", "nav-item" + (state.view === v.id ? " is-active" : ""));
         a.setAttribute("data-a11y-key", "nav:" + v.id);
         a.href = "#" + v.id;
@@ -836,6 +839,7 @@
     else if (state.view === "flags") { renderFlags(); }
     else if (state.view === "tools") { renderTools(); }
     else if (state.view === "playground") { renderPlayground(); }
+    else if (state.view === "seats") { renderSeats(); }
     else { renderTokens(); }
 
     stageEl.appendChild(buildFoot());
@@ -3201,6 +3205,82 @@
     return DASH;
   }
 
+
+  /* ---------- FS-014 (phase 46.3) Seats ----------
+     Read-only: this page observes local seats and never sends a write.
+     The nav row and the hash route exist only while the console payload
+     says the seat dashboard is on; with the switch off the routes are not
+     mounted, the loader skips the fetch once it knows, and the dashboard
+     is exactly what it was before. An answered panel with no seats says
+     so plainly; `unknown` renders as unknown, never as stopped, and a
+     payload that carries its own stale mark is labelled with its age. */
+  function seatDashboardEnabled() {
+    var d = state.data ? state.data.console : null;
+    return !!(d && d.seat_dashboard_enabled === true);
+  }
+
+  function renderSeats() { stageEl.appendChild(buildSeatsPanel()); }
+
+  function seatCell(value) {
+    return (value === null || value === undefined || value === "") ? DASH : String(value);
+  }
+
+  function seatStaleNote(payload) {
+    if (payload.stale === true) {
+      var age = typeof payload.age_s === "number" ? String(payload.age_s) + "s old. " : "";
+      return "Stale: " + age + "Showing the last reading, not a current one.";
+    }
+    return null;
+  }
+
+  function buildSeatsPanel() {
+    var panel = el("section", "panel");
+    tierHead(
+      panel, "Seats",
+      "Local seats as the supervisor last reported them. This page reads " +
+      "files and the ledger only; it never starts, stops or restarts a seat.",
+      "seats"
+    );
+    if (!seatDashboardEnabled()) {
+      tierEmpty(panel, "Seat dashboard is off",
+        "Enable seat_dashboard.enabled in config to mount the seat routes. " +
+        "While it is off the endpoints do not exist, so there is nothing to show.");
+      return panel;
+    }
+    var payload = readDisplay("seats");
+    if (!payload || !Array.isArray(payload.seats)) {
+      tierEmpty(panel, "Seats unavailable",
+        "The seat read did not answer. This is unknown, not empty.");
+      return panel;
+    }
+    var note = seatStaleNote(payload);
+    if (note) {
+      var staleBox = el("div", "panel-note", note);
+      panel.appendChild(staleBox);
+    }
+    if (payload.state === "unknown") {
+      tierEmpty(panel, "Seat state unknown",
+        "Seat state could not be read: " + seatCell(payload.error) +
+        ". This is unknown, not an empty team.");
+      return panel;
+    }
+    if (!payload.seats.length) {
+      tierEmpty(panel, seatCell(payload.empty_reason || "No seats running"),
+        "The supervisor state file answered and lists no seats.");
+      return panel;
+    }
+    radarTable(panel, payload.seats, [
+      { label: "Seat", value: function (r) { return seatCell(pick(r, ["name"])); } },
+      { label: "State", value: function (r) { return seatCell(pick(r, ["state", "status"])); } },
+      { label: "Model", value: function (r) { return seatCell(pick(r, ["virtual_model"])); } },
+      { label: "Profile", value: function (r) { return seatCell(pick(r, ["permission_profile"])); } },
+      { label: "Isolation", value: function (r) { return seatCell(pick(r, ["isolation_declared"])); } },
+      { label: "Restarts", value: function (r) { return seatCell(pick(r, ["restart_count"])); } },
+      { label: "Budget USD", value: function (r) { return seatCell(pick(r, ["budget_usd"])); } }
+    ]);
+    return panel;
+  }
+
   function buildFlagsPanel() {
     var panel = el("section", "panel");
     tierHead(
@@ -5148,6 +5228,7 @@
     loadInFlight = true;
     var names = Object.keys(ENDPOINTS), jobs = [];
     for (var i = 0; i < names.length; i++) {
+      if (names[i] === "seats" && state.data && state.data.console && state.data.console.seat_dashboard_enabled !== true) { continue; }
       (function (name) {
         jobs.push(getJSON(ENDPOINTS[name]).then(
           function (v) { return { name: name, ok: true, value: v.value, snap: v.snap }; },
@@ -5222,7 +5303,7 @@
   function routeFromHash() {
     var id = (window.location.hash || "").replace(/^#/, "");
     for (var i = 0; i < VIEWS.length; i++) {
-      if (VIEWS[i].id === id) { state.view = id; return; }
+      if (VIEWS[i].id === id && !(id === "seats" && !seatDashboardEnabled())) { state.view = id; return; }
     }
     state.view = "overview";
   }

@@ -188,7 +188,7 @@ def _seat_dashboard_enabled(state: GatewayState | None = None) -> bool:
     try:
         from sabiroute.config.loader import load_config
 
-        loaded = load_config()
+        loaded = load_config(os.environ.get("SABIROUTE_CONFIG_PATH") or None)
         return bool(
             loaded.harness_plane.enabled and loaded.seat_dashboard.enabled
         )

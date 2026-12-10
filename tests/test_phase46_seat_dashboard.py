@@ -93,6 +93,7 @@ def test_empty_team_panel(tmp_path: Path, admin_key: str) -> None:
     assert body["seats"] == []
     assert body["empty_reason"] == "No seats running"
     assert "as_of" in body and "stale" in body
+    assert resp.headers.get("X-Snapshot-Max-Age") == "30"
 
 
 def test_seat_list_detail_journal_budget(tmp_path: Path, admin_key: str) -> None:
