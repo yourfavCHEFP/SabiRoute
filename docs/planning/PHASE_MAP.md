@@ -60,7 +60,7 @@ Deferred by agreement; not core to the approved plan. A parked item gets a phase
 |---|---|---|---|
 | P-1 | Automatic model onboarding / capability metadata | 55 | Needs verified probes; the capability registry (phase 23) comes first |
 | P-2 | Semantic caching for agent traffic | 50 | False-hit and isolation risk |
-| P-3 | MCP / skills registry | 49 | No bounded workflow yet |
+| P-3 | MCP / skills registry | 49 | Spec FS-015 Proposed 2026-12-10; awaits owner acceptance (no build authorised) |
 | P-4 | Traffic distillation | 49 | Compute, data governance and evaluation constraints |
 | P-5 | Hedged / speculative requests | 48 | Cost and side-effect risk |
 | P-6 | Tenant RBAC, SSO, compliance pack | 44 | Not needed for D-01 |
