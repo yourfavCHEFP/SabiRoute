@@ -521,24 +521,26 @@ Approved by: SabiRoute owner Date: 2026-12-10 Conditions: none. Build order 47 �
 
 *Recording note 2026-12-10: transcribed from the owner's verbatim instruction ("I ACCEPT , start building immediately, and send the result to factory for validation !"); the acceptance is the owner's. The agent recorded it and did not author it.*
 
-## FS-015 (MCP / skills registry, bounded catalog): **Proposed (2026-12-10) — awaiting owner**
+## FS-015 (MCP / skills registry, bounded catalog): **Accepted (2026-12-10, owner)**
 
-Basis: none. This entry records a proposal, not an acceptance. Authored by the
-agent at the owner's direction to spec Phase 49 (parked item P-3) for
-acceptance; the owner has not yet accepted anything in this entry.
+Basis: drafted 2026-12-10. This entry records the owner's acceptance of the
+spec as written, given via the wrap-up acceptance prompt and confirmed by the
+instruction to continue building non-stop.
 
-- [ ] Accept spec `docs/planning/harness-plane/FS-015_mcp_skills_registry.md`
-      (Proposed, 2026-12-10, 10 sections, threat review §6).
-- [ ] D-49-A: catalog is files-on-disk only; no hosting, distribution, fetch,
-      ranking, or execution.
-- [ ] D-49-B: operator surface is a new section of the existing `seat registry`
-      verb; no new verb, no dashboard panel.
-- [ ] D-49-C: new config key `harness_plane.catalog_paths`, default `[]`.
-- [ ] D-49-D: catalog derives the ADR-003 proxy policy; ADR-003 unchanged.
-- [ ] D-49-E: badges reuse FS-009 derivation, content-addressed, never round up.
-- [ ] Phase 49 (P-3) is authorised to build.
+- [x] Accept spec `docs/planning/harness-plane/FS-015_mcp_skills_registry.md`
+ (Proposed, 2026-12-10, 10 sections, threat review §6).
+- [x] D-49-A: catalog is files-on-disk only; no hosting, distribution, fetch,
+ ranking, or execution.
+- [x] D-49-B: operator surface is a new section of the existing `seat registry`
+ verb; no new verb, no dashboard panel.
+- [x] D-49-C: new config key `harness_plane.catalog_paths`, default `[]`.
+- [x] D-49-D: catalog derives the ADR-003 proxy policy; ADR-003 unchanged.
+- [x] D-49-E: badges reuse FS-009 derivation, content-addressed, never round up.
+- [x] Phase 49 (P-3) is authorised to build.
 
-*Recording note 2026-12-10: the agent added this Proposed entry without owner
-acceptance. Flipping any box above requires the owner's own signature; until
-then this spec authorises no code, no config keys, and no schema changes
-(CLAUDE.md §12).*
+Approved by: SabiRoute owner Date: 2026-12-10 Conditions: none. Build in
+FS-015 §9 slice order, one PR per slice, each off-by-default.
+
+*Recording note 2026-12-10: transcribed from the owner's verbatim instruction
+to accept FS-015 as written and continue building non-stop; the acceptance is
+the owner's. The agent recorded it and did not author it.*

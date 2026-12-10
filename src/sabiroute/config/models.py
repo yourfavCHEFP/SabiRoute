@@ -312,6 +312,9 @@ class HarnessPlaneSettings(BaseModel):
 
     enabled: bool = False
     registry_paths: list[str] = Field(default_factory=list)
+    # FS-015 D-49-C: catalog sources, mirroring registry_paths. Default
+    # empty = no user catalog entries (slice-1 loader only; inert).
+    catalog_paths: list[str] = Field(default_factory=list)
     # ADR-002 D-12 / Q1: ephemeral seat keys, 12 hours by default. Recorded
     # here as data in H0; issuing and expiring a key is H2 work.
     seat_key_ttl_seconds: int = Field(default=43200, gt=0)
@@ -326,12 +329,12 @@ class HarnessPlaneSettings(BaseModel):
     team_budget_cap_usd: str | None = None
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    @field_validator("registry_paths")
+    @field_validator("registry_paths", "catalog_paths")
     @classmethod
     def _validate_registry_paths(cls, value: list[str]) -> list[str]:
         for entry in value:
             if not isinstance(entry, str) or not entry.strip():
-                raise ValueError("registry_paths entries must be non-empty strings")
+                raise ValueError("harness_plane path entries must be non-empty strings")
         return value
 
 
