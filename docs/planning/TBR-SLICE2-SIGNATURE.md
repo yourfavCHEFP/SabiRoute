@@ -41,11 +41,16 @@ implementation in the order TBR-06 → TBR-07 → TBR-08 → TBR-09 → TBR-10 �
 
 ## TBR-10 — ADR-001 in-memory activation
 
-- [ ] Accept spec `docs/planning/TBR-10_memory_storage_slice2.md`
-- [ ] D-10-A: all capabilities default off (recommended)
-- [ ] D-10-B: first active scope `assign` only (recommended)
-- [ ] D-10-C: no persistence in this slice (recommended)
-- [ ] D-10-D: admin routes return counts, never text (recommended)
+- [x] Accept spec `docs/planning/TBR-10_memory_storage_slice2.md`
+- [x] D-10-A: all capabilities default off (recommended)
+- [x] D-10-B: first active scope `assign` only (recommended)
+- [x] D-10-C: no persistence in this slice (recommended)
+- [x] D-10-D: admin routes return counts, never text (recommended)
+
+*Signed on the dedicated page `docs/planning/TBR-10-SIGNATURE.md` on
+2026-12-06, not here. These boxes were left unchecked on this page and are
+ticked now only to stop the two pages disagreeing; the acceptance is the
+2026-12-06 one.*
 
 ## TBR-11 — Fleet boundary confirmation
 
@@ -65,6 +70,10 @@ Owner: CHEF P Date: 2026-12-06
 
 *Agent transcription note 2026-12-06:* the owner checked the fast-path box but
 left every TBR-10 box unchecked. The specific per-spec boxes govern: TBR-06,
-TBR-07, TBR-08, TBR-09 and TBR-11 are accepted; **TBR-10 remains Proposed** and
-no memory storage, injection or admin route may be built from it. The owner's
+TBR-07, TBR-08, TBR-09 and TBR-11 are accepted on this page. The owner's
 verbatim instruction to proceed was "'yeah, start building on them instantly !".
+
+*Reconciliation note 2026-12-10:* TBR-10 was accepted the same day on its own
+page, `docs/planning/TBR-10-SIGNATURE.md` (owner "APPROVED", 2026-12-06), and
+`TBR-10_memory_storage_slice2.md` has read Accepted since. The boxes above are
+ticked to match that page; this note changes no authorisation.*
