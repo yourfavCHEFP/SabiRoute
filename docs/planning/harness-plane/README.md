@@ -16,6 +16,12 @@ Everything here is **Proposed** until you sign `APPROVALS_ADDENDUM.md`. If a doc
 | `HARNESS_MANIFEST_SPEC_v1.md` | Normative manifest format |
 | `FS-007_harness_connect.md` | Buildable spec for R-1, R-2, R-2b |
 | `FS-008_seat_supervisor_and_team_spec.md` | Outline for R-3 to R-5 (supervisor, team spec, OpenRig interop) |
+| `FS-009_registry_and_conformance_badges.md` | Spec for R-6 (registry, conformance badges) — phase 39 |
+| `ADR-003_tool_call_firewall.md` | Controlled MCP proxy — phase 40 |
+| `ADR-004_seat_messaging_and_queues.md` | L-6: integrate OpenRig transport, build only the envelope — phase 45, **Proposed** |
+| `FS-014_seat_dashboard.md` | L-7: extend the read-only web dashboard, no TUI — phase 46, **Proposed** |
+| `ADR-005_sandboxed_execution_platforms.md` | L-8: declare isolation and refuse, do not build a sandbox — phase 47, **Proposed** |
+| `ADR-006_remote_hosts_for_seats.md` | L-9: defer remote seats, record the preconditions — phase 48, **Proposed** |
 | `reference/OPENRIG_TEARDOWN.md` | Evidence-based teardown of OpenRig |
 | `reference/HARNESS_COMPAT_MATRIX.md` | How each harness connects to a gateway, with verification status |
 | `manifests/examples/` | Three illustrative manifests (all `untested`) |

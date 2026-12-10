@@ -371,3 +371,84 @@ an acceptance of the spec; the two are kept apart deliberately.)
 *Recording note 2026-12-08: transcribed from the owner's verbatim instruction
 ("merge and spec Tier D"); the spec was drafted by the agent and the acceptance
 remains the owner's.*
+
+## FS-010 (local-model fallback, phase 41): **Accepted (2026-12-09, owner)**
+Basis: the owner's verbatim reply, in-session, after all eight drafts for phases
+41-48 were presented: "append ACCEPTED to 41 → 44 and 42 ∥ 43 . commit the drafts
+and write the four acceptance entries and append ACCEPTED to all ! I approve this
+!!!"
+
+- [x] Accept spec `docs/planning/FS-010_local_model_fallback.md` (status Accepted).
+- [x] D-1: the fallback is consulted only on total exhaustion, never speculatively.
+- [x] D-2: a fallback response is marked in the header, the body and the decision
+      record; there is no silent fallback.
+- [x] D-3: capability mismatch refuses by default; degraded mode is opt-in.
+- [x] D-4: context overflow refuses rather than truncates.
+- [x] D-5: `kind: local` providers are loopback-only, keyless, and excluded from
+      normal routing.
+- [x] D-6: the original cloud error is always the error the caller sees.
+- [x] D-7: local calls are `cost_basis: local`, never free cloud calls.
+- [x] Phase 41 (L-2) is authorised to build.
+
+Approved by: SabiRoute owner Date: 2026-12-09 Conditions: none.
+
+*Recording note 2026-12-09: transcribed from the owner's verbatim reply; the
+acceptance is the owner's. The agent recorded it and did not author it.*
+
+## FS-011 (outcome capture API, phase 42): **Accepted (2026-12-09, owner)**
+Basis: the same owner reply, which approved phase 42 to build in parallel with
+phase 43 ("41 → 44 and 42 ∥ 43").
+
+- [x] Accept spec `docs/planning/FS-011_outcome_capture_api.md` (status Accepted).
+- [x] D-1: `unknown` is the default outcome and is never counted as success.
+- [x] D-2: content fields are refused, not stripped.
+- [x] D-3: records are append-only; corrections supersede, never overwrite.
+- [x] D-4: an outcome requires an existing decision record.
+- [x] D-5: retention reuses phase 34's lifecycle machinery; no second scheduler.
+- [x] D-6: aggregates are computed at read time, never stored.
+- [x] Phase 42 (L-3) is authorised to build, in parallel with phase 43.
+
+Approved by: SabiRoute owner Date: 2026-12-09 Conditions: none.
+
+*Recording note 2026-12-09: transcribed from the owner's verbatim reply; the
+acceptance is the owner's. The agent recorded it and did not author it.*
+
+## FS-012 (shadow evaluation, synthetic harness only, phase 43): **Accepted (2026-12-09, owner)**
+Basis: the same owner reply, which approved phase 43 to build in parallel with
+phase 42 ("41 → 44 and 42 ∥ 43").
+
+- [x] Accept spec `docs/planning/FS-012_shadow_evaluation.md` (status Accepted).
+- [x] D-1: synthetic corpora only; captured traffic is refused by construction.
+- [x] D-2: assertions are deterministic; there is no LLM grader.
+- [x] D-3: a run requires an explicit cost ceiling; there is no default spend.
+- [x] D-4: `unknown` is excluded from the pass-rate denominator, and the
+      denominator is reported alongside the rate.
+- [x] D-5: a truncated run is never presented as complete.
+- [x] D-6: reports never rank routes; they report numbers and stop.
+- [x] Phase 43 (L-4) is authorised to build, in parallel with phase 42.
+
+Approved by: SabiRoute owner Date: 2026-12-09 Conditions: none.
+
+*Recording note 2026-12-09: transcribed from the owner's verbatim reply; the
+acceptance is the owner's. The agent recorded it and did not author it.*
+
+## FS-013 (durable offline queue, phase 44): **Accepted (2026-12-09, owner)**
+Basis: the same owner reply ("append ACCEPTED to 41 → 44"). Phase 44 depends on
+phase 41, so it builds after 41 rather than beside it.
+
+- [x] Accept spec `docs/planning/FS-013_durable_offline_queue.md` (status Accepted).
+- [x] D-1: the queue is a last resort, consulted only after every route and the
+      local fallback have been tried.
+- [x] D-2: an `Idempotency-Key` is mandatory; without one the request is not queued.
+- [x] D-3: streaming requests are never queued.
+- [x] D-4: tool-call requests are queued only with an explicit client opt-in.
+- [x] D-5: bodies are stored redacted, never raw.
+- [x] D-6: replay is manual by default; auto-drain is opt-in.
+- [x] D-7: the queue never converts a failure into a success.
+- [x] D-8: failed entries are retained until purged, never silently dropped.
+- [x] Phase 44 (L-5) is authorised to build, after phase 41.
+
+Approved by: SabiRoute owner Date: 2026-12-09 Conditions: none.
+
+*Recording note 2026-12-09: transcribed from the owner's verbatim reply; the
+acceptance is the owner's. The agent recorded it and did not author it.*

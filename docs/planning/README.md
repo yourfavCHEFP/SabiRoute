@@ -90,10 +90,10 @@ Call the conductor anytime: `/sabi-build status`, `/sabi-build next` (or paste `
 | B-2 | Memory lifecycle controls (feature 8) — phase 34 | FS-006 | B-1 | Yes (accepted 2026-12-07) | feat/phase34-memory-lifecycle | In review — report `reports/PHASE34-2026-12-07.md` |
 | B-3 | Opt-in cross-client memory MVP (feature 6) — phase 35 | FS-006 | B-2 | Yes (accepted 2026-12-07) | | Authorised after B-2; build plan `reports/PLAN-35-40-2026-12-07.md` — factory rig executes |
 | L-1 | Tool-call firewall via controlled MCP proxy (feature 10) | later ADR | B-3 | No | | Deferred |
-| L-2 | Local-model fallback (split from feature 12) | later FS | A-3 | No | | Deferred |
-| L-3 | Outcome capture API (feature 7) | later FS | B-3 | No | | Deferred |
-| L-4 | Shadow evaluation, synthetic harness only (feature 11) | later FS | A-1 | No | | Deferred |
-| L-5 | Durable offline queue (feature 12) | later FS | L-2 | No | | Deferred |
+| L-2 | Local-model fallback (split from feature 12) | FS-010 (accepted) | A-3 | No | | Accepted — authorised to build |
+| L-3 | Outcome capture API (feature 7) | FS-011 (accepted) | B-3 | No | | Accepted — authorised to build |
+| L-4 | Shadow evaluation, synthetic harness only (feature 11) | FS-012 (accepted) | A-1 | No | | Accepted — authorised to build |
+| L-5 | Durable offline queue (feature 12) | FS-013 (accepted) | L-2 | No | | Accepted — authorised to build |
 
 ## Keeping these documents honest
 Change a status line only through `APPROVALS.md`. When reality disagrees with a document, fix the document in its own commit and note why. Do not renumber existing roadmap phases.
