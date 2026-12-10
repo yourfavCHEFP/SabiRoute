@@ -124,10 +124,12 @@ def test_registry_json_stable_keys_no_secrets(tmp_path: Path) -> None:
     # regardless of construction order; key SET is the stable contract.
     assert set(payload) == {"badges", "catalog", "problems"}
     entry = payload["catalog"]["entries"][0]
+    # Slice 3 adds the derived FS-009 "badge" key per entry (FS-015 §3).
     assert set(entry) == {
         "id", "kind", "name", "maintainer", "homepage",
-        "server", "skill", "sha256", "source",
+        "server", "skill", "sha256", "source", "badge",
     }
+    assert entry["badge"]["badge"] == "local"  # user-path entry
     assert "env" not in out and "command" not in json.dumps(entry)
 
 
