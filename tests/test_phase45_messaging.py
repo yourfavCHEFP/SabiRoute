@@ -225,6 +225,34 @@ def test_sender_impersonation_refused(tmp_path: Path, monkeypatch: pytest.Monkey
     assert run_supervisor_verb(["send", "dev", "--to", "qa", "--body", "x"], cli) == 2
 
 
+def test_unstamped_send_is_caller_asserted(
+ tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+ """r2 residual (06-review-r2.md): with SABIROUTE_SEAT_NAME unset, the
+ impersonation guard is skipped by design (ADR-004 Amendment 1:
+ unstamped operator CLI invocation is caller-asserted and local-only).
+ Pin that here so a future hardening that refuses unstamped sends
+ fails loudly instead of silently changing the documented contract;
+ the claimed sender must still be a known supervisor row."""
+ monkeypatch.delenv("SABIROUTE_SEAT_NAME", raising=False)
+ h = make_harness(tmp_path)
+ row_dev = up_default(h, name="dev")
+ row_qa = up_default(h, name="qa")
+ cli = _cli(
+ tmp_path,
+ messaging=SeatMessagingSettings(enabled=True, transport="file"),
+ daemon=h.daemon,
+ )
+ code = run_supervisor_verb(
+ ["send", "dev", "--to", "qa", "--body", "unstamped probe", "--json"], cli
+ )
+ assert code in (0, 3) # 3 = degraded-but-succeeded (no socket in tests)
+ box = h.daemon.options.state_dir / "mailbox"
+ inbox = FileTransport(box).inbox(row_qa.seat_id)
+ assert [m.body for m in inbox] == ["unstamped probe"]
+ assert [(m.from_seat, m.to_seat) for m in inbox] == [(row_dev.seat_id, row_qa.seat_id)]
+
+
 def test_undo_explains_change_via_journal_ref(tmp_path: Path) -> None:
     """ADR-004 test 6: a receiver write journaled with journal_ref=<cid>
     is explained by undo — outcome and journal_ref surface, and the undo
