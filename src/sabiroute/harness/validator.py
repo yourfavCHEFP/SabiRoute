@@ -35,6 +35,7 @@ from .model import (
     FULL_ACCESS_MODES,
     GUIDANCE_MODES,
     INSTALL_FIELDS,
+    ISOLATION_LEVELS,
     LAUNCH_FIELDS,
     MANIFEST_ID,
     PROTOCOLS,
@@ -372,6 +373,16 @@ def _check_limits(document: Mapping[str, Any], errors: list[str]) -> None:
         errors.append("limits must be a list of strings")
 
 
+def _check_isolation(document: Mapping[str, Any], errors: list[str]) -> None:
+    """ADR-005: ``isolation`` is a closed set; absent means ``none``."""
+
+    value = document.get("isolation")
+    if value is None:
+        return
+    if not isinstance(value, str) or value not in ISOLATION_LEVELS:
+        errors.append("isolation must be one of " + ", ".join(ISOLATION_LEVELS))
+
+
 def _check_scalars(document: Mapping[str, Any], errors: list[str]) -> None:
     fmt = document.get("format")
     if isinstance(fmt, bool) or not isinstance(fmt, int) or fmt != 1:
@@ -421,4 +432,5 @@ def validate_manifest(document: object) -> list[str]:
     _check_guidance(document, errors)
     _check_resume(document, errors)
     _check_limits(document, errors)
+    _check_isolation(document, errors)
     return errors

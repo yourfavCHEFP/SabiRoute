@@ -146,6 +146,16 @@
       },
       "type": "object"
     },
+    "isolation": {
+      "default": "none",
+      "description": "ADR-005: declared isolation. Absent means none. The supervisor refuses a seat whose declaration exceeds the evidence the host provides.",
+      "enum": [
+        "none",
+        "process",
+        "container",
+        "vm"
+      ]
+    },
     "launch": {
       "additionalProperties": false,
       "properties": {

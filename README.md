@@ -381,10 +381,10 @@ This is a proposal, not a plan of record. Its approval block is unsigned, every 
 | 42 | Outcome capture API | Planned (proposed) | Spans 07, 13, 14, 18 |
 | 43 | Shadow evaluation, synthetic harness only | Planned (proposed) | Spans 14, 17 |
 | 44 | Durable offline queue | Planned (proposed) | Spans 17, 18, 20 |
-| 45 | SabiCrew: seat messaging and queues, or integrate OpenRig | Planned (proposed) | SabiCrew; spans 17, 20 |
-| 46 | SabiCrew: seat TUI or dashboard | Planned (proposed) | SabiCrew; spans 15 |
-| 47 | SabiCrew: sandboxed execution platforms | Planned (proposed) | SabiCrew; spans 17, 20 |
-| 48 | SabiCrew: remote hosts for seats | Planned (proposed) | SabiCrew; spans 17, 20 |
+| 45 | SabiCrew: seat messaging and queues, or integrate OpenRig | Complete (2026-12-10) | SabiCrew; spans 17, 20. FileTransport reference; OpenRig fail-closed |
+| 46 | SabiCrew: seat TUI or dashboard | Complete (2026-12-10) | SabiCrew; spans 15. Read-only web dashboard extension |
+| 47 | SabiCrew: sandboxed execution platforms | Complete (2026-12-10) | SabiCrew; spans 17, 20. Declare-and-refuse isolation |
+| 48 | SabiCrew: remote hosts for seats | Complete (2026-12-10) | SabiCrew; spans 17, 20. Local-only refusal documented |
 
 The ordering above assumes proposed decision **D-07** (SabiCrew Harness Connect before memory). If D-07 is rejected, phases 29–35 are reassigned and all other numbers hold. Eight further candidates are parked without a number at all (automatic model onboarding, semantic caching for agent traffic, an MCP/skills registry, traffic distillation, hedged requests, tenant RBAC/SSO, a unified batch scheduler, and credits or payment rails); a parked item gets a number only after an owner decision, a written spec, and a threat review.
 

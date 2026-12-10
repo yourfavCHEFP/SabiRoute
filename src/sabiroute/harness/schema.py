@@ -31,9 +31,11 @@ from typing import Any
 from .model import (
     CONNECT_MODEL_METHODS,
     DEFAULT_FILE_MODE,
+    DEFAULT_ISOLATION,
     FILE_MODES,
     FULL_ACCESS_MODES,
     GUIDANCE_MODES,
+    ISOLATION_LEVELS,
     PROTOCOL_KINDS,
     READY_KINDS,
     SHELLS,
@@ -274,6 +276,15 @@ def _build_schema() -> dict[str, Any]:
             },
             "on_budget_exhausted": {"type": "string"},
             "limits": {"type": "array", "items": {"type": "string"}},
+            "isolation": {
+                "enum": list(ISOLATION_LEVELS),
+                "default": DEFAULT_ISOLATION,
+                "description": (
+                    "ADR-005: declared isolation. Absent means none. The "
+                    "supervisor refuses a seat whose declaration exceeds the "
+                    "evidence the host provides."
+                ),
+            },
         },
         "$defs": {
             "seat_relative_path": {

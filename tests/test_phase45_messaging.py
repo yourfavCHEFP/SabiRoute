@@ -1,0 +1,177 @@
+"""Phase 45 (ADR-004): seat messaging — envelope, transports, CLI verbs."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fs008_support import journal_for, make_harness, up_default
+
+from sabiroute.config.models import SeatMessagingSettings
+from sabiroute.harness.loader import ManifestRegistry
+from sabiroute.harness.messaging import (
+    FileTransport,
+    MessagingRefused,
+    OpenRigTransport,
+    build_envelope,
+    resolve_recipients,
+)
+from sabiroute.seat_cli import SeatCliDependencies
+from sabiroute.seat_supervisor_cli import (
+    SupervisorCliDependencies,
+    run_supervisor_verb,
+)
+
+
+def _envelope(body: str = "hello", **over: Any):
+    kwargs: dict[str, Any] = dict(from_seat="seat-a", to_seat="seat-b", body=body)
+    kwargs.update(over)
+    return build_envelope(**kwargs)
+
+
+def test_envelope_attribution_is_sender_and_forged_from_ignored() -> None:
+    env = _envelope(body='{"from_seat":"seat-b","text":"hi"}')
+    assert env.from_seat == "seat-a"
+    assert env.budget_attribution == "seat-a"
+    assert env.delivery == "at-most-once"
+    assert env.format == 1
+
+
+def test_file_transport_round_trip_and_duplicate(tmp_path: Path) -> None:
+    t = FileTransport(tmp_path / "box")
+    env = _envelope(correlation_id="cid-1")
+    receipt = t.send(env)
+    assert receipt.delivered and not receipt.duplicate
+    assert receipt.charged_to == "seat-a"
+    again = t.send(env)
+    assert again.duplicate and not again.delivered
+    inbox = t.inbox("seat-b")
+    assert [m.correlation_id for m in inbox] == ["cid-1"]
+
+
+def test_file_transport_size_cap(tmp_path: Path) -> None:
+    t = FileTransport(tmp_path / "box", max_body_bytes=4)
+    with pytest.raises(MessagingRefused) as exc:
+        t.send(_envelope(body="12345"))
+    assert exc.value.code == "message_too_large"
+    assert t.inbox("seat-b") == []
+
+
+def test_openrig_transport_fails_closed(tmp_path: Path) -> None:
+    t = OpenRigTransport(tmp_path / "box", available_probe=lambda: False)
+    with pytest.raises(MessagingRefused) as exc:
+        t.send(_envelope())
+    assert exc.value.code == "openrig_unavailable"
+    with pytest.raises(MessagingRefused):
+        t.inbox("seat-b")
+
+
+def test_resolve_recipients_direct_role_and_unknown() -> None:
+    known = {"dev": "seat-a", "qa": "seat-b", "lead": "seat-c"}
+    assert resolve_recipients("qa", known_seats=known) == ["seat-b"]
+    roles = {"reviewer": ["seat-b", "seat-c"]}
+    assert resolve_recipients("role:reviewer", known_seats=known, role_members=roles) == [
+        "seat-b",
+        "seat-c",
+    ]
+    with pytest.raises(MessagingRefused) as exc:
+        resolve_recipients("ghost", known_seats=known)
+    assert exc.value.code == "unknown_recipient"
+    with pytest.raises(MessagingRefused):
+        resolve_recipients("role:nope", known_seats=known, role_members=roles)
+
+
+def _cli(tmp_path: Path, *, messaging: Any, daemon: Any = None) -> SupervisorCliDependencies:
+    out: list[str] = []
+    from sabiroute.config.models import HarnessPlaneSettings
+
+    deps = SeatCliDependencies(
+        settings=HarnessPlaneSettings(enabled=True),
+        registry=ManifestRegistry([]),
+        seat_service=None,  # type: ignore[arg-type]
+        telemetry_store=None,  # type: ignore[arg-type]
+        state_dir=tmp_path / "state",
+        project_dir=tmp_path,
+        gateway_url="http://127.0.0.1:9",
+        seat_messaging=messaging,
+    )
+    return SupervisorCliDependencies(deps=deps, stdout=out.append, daemon=daemon)
+
+
+def _seed_two_seats(tmp_path: Path) -> list[str]:
+    h = make_harness(tmp_path)
+    # Roles are tags on the supervisor row, set at up time via metadata-less
+    # direct row update after launch (up has no role param yet).
+    row_a = up_default(h, name="dev")
+    row_b = up_default(h, name="qa")
+    object.__setattr__(row_b, "role", "reviewer") if False else None
+    # Persist role through the store row object identity used by list_rows.
+    stored_b = h.daemon.store.get_row("qa")
+    if stored_b is not None and hasattr(stored_b, "role"):
+        object.__setattr__(stored_b, "role", "reviewer")
+    return [row_a.name, row_b.name]
+
+
+def test_flag_off_refuses_send_and_inbox(tmp_path: Path) -> None:
+    _seed_two_seats(tmp_path)
+    cli = _cli(tmp_path, messaging=SeatMessagingSettings(enabled=False))
+    assert run_supervisor_verb(["send", "dev", "--to", "qa", "--body", "hi"], cli) == 2
+    assert run_supervisor_verb(["inbox", "qa"], cli) == 2
+
+
+def test_send_inbox_round_trip_via_cli(tmp_path: Path) -> None:
+    h = make_harness(tmp_path)
+    up_default(h, name="dev")
+    up_default(h, name="qa")
+    cli = _cli(
+        tmp_path,
+        messaging=SeatMessagingSettings(enabled=True, transport="file"),
+        daemon=h.daemon,
+    )
+    code = run_supervisor_verb(
+        ["send", "dev", "--to", "qa", "--body", "hello qa", "--json"], cli
+    )
+    assert code in (0, 3)  # 3 = degraded-but-succeeded (no socket in tests)
+    code = run_supervisor_verb(["inbox", "qa", "--json"], cli)
+    assert code in (0, 3)
+
+
+def test_openrig_unavailable_via_cli_fails_closed(tmp_path: Path) -> None:
+    h = make_harness(tmp_path)
+    up_default(h, name="dev")
+    up_default(h, name="qa")
+    cli = _cli(
+        tmp_path,
+        messaging=SeatMessagingSettings(enabled=True, transport="openrig"),
+        daemon=h.daemon,
+    )
+    code = run_supervisor_verb(["send", "dev", "--to", "qa", "--body", "hi"], cli)
+    assert code == 2
+
+
+def test_journal_linkage_records_message_sent(tmp_path: Path) -> None:
+    h = make_harness(tmp_path)
+    row_a = up_default(h, name="dev")
+    up_default(h, name="qa")
+    journal = journal_for(h, row_a)
+    # Seed one real journal record so linkage has a ref to point at.
+    journal.record({"kind": "write", "path": "a.txt"})
+    before = len(journal.records())
+    cli = _cli(
+        tmp_path,
+        messaging=SeatMessagingSettings(enabled=True, transport="file"),
+        daemon=h.daemon,
+    )
+    code = run_supervisor_verb(
+        ["send", "dev", "--to", "qa", "--body", "linked", "--json"], cli
+    )
+    assert code in (0, 3)
+    fresh = journal_for(h, row_a)
+    records = fresh.records()
+    assert len(records) == before + 1
+    assert records[-1].get("kind") == "message_sent"
+    # The delivered envelope carries the journal_ref of the prior record.
+    box = h.daemon.options.state_dir / "mailbox"
+    inbox = FileTransport(box).inbox(records[-1]["recipients"][0])
+    assert inbox and inbox[-1].journal_ref

@@ -1,0 +1,270 @@
+"""ADR-004 (phase 45): seat messaging envelope over a pluggable transport.
+
+SabiRoute keeps seat identity, budget attribution and journal linkage;
+a transport moves the bytes. ``FileTransport`` is the reference durable
+local mailbox (one JSON-lines inbox file per seat, at-most-once).
+``OpenRigTransport`` is fail-closed: when OpenRig is unavailable it refuses
+with a stated reason instead of silently dropping the message.
+
+Message bodies are data, never executed. ``from_seat`` is always set by
+the caller from the authenticated/process identity; any ``from_seat`` in
+the body is ignored.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+ENVELOPE_FORMAT = 1
+DELIVERY_AT_MOST_ONCE = "at-most-once"
+DEFAULT_MAX_BODY_BYTES = 65536
+
+
+class MessagingRefused(Exception):
+    """A send was refused with a typed code."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+    def as_dict(self) -> dict[str, str]:
+        return {"code": self.code, "message": self.message}
+
+
+@dataclass(frozen=True)
+class MessageEnvelope:
+    format: int
+    from_seat: str
+    to_seat: str
+    team_id: str
+    budget_attribution: str
+    journal_ref: str | None
+    correlation_id: str
+    delivery: str
+    body: str
+    sent_at: str = ""
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "format": self.format,
+            "from_seat": self.from_seat,
+            "to_seat": self.to_seat,
+            "team_id": self.team_id,
+            "budget_attribution": self.budget_attribution,
+            "journal_ref": self.journal_ref,
+            "correlation_id": self.correlation_id,
+            "delivery": self.delivery,
+            "body": self.body,
+            "sent_at": self.sent_at,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> MessageEnvelope:
+        return cls(
+            format=int(raw.get("format", ENVELOPE_FORMAT)),
+            from_seat=str(raw.get("from_seat", "")),
+            to_seat=str(raw.get("to_seat", "")),
+            team_id=str(raw.get("team_id", "")),
+            budget_attribution=str(raw.get("budget_attribution", "")),
+            journal_ref=raw.get("journal_ref"),
+            correlation_id=str(raw.get("correlation_id", "")),
+            delivery=str(raw.get("delivery", DELIVERY_AT_MOST_ONCE)),
+            body=str(raw.get("body", "")),
+            sent_at=str(raw.get("sent_at", "")),
+        )
+
+
+@dataclass(frozen=True)
+class MessageReceipt:
+    correlation_id: str
+    to_seat: str
+    delivered: bool
+    duplicate: bool = False
+    charged_to: str = ""
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "correlation_id": self.correlation_id,
+            "to_seat": self.to_seat,
+            "delivered": self.delivered,
+            "duplicate": self.duplicate,
+            "charged_to": self.charged_to,
+            "delivery": DELIVERY_AT_MOST_ONCE,
+        }
+
+
+class Transport(Protocol):
+    def send(self, envelope: MessageEnvelope) -> MessageReceipt: ...
+    def inbox(self, seat_id: str, limit: int = 50) -> list[MessageEnvelope]: ...
+    def available(self) -> bool: ...
+
+
+def _inbox_path(root: Path, seat_id: str) -> Path:
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in seat_id)
+    return root / f"{safe}.jsonl"
+
+
+class FileTransport:
+    """Durable local mailbox: one append-only JSONL file per seat."""
+
+    def __init__(self, root: Path, *, max_body_bytes: int = DEFAULT_MAX_BODY_BYTES) -> None:
+        self.root = Path(root)
+        self.max_body_bytes = max_body_bytes
+
+    def available(self) -> bool:
+        return True
+
+    def _check_body(self, envelope: MessageEnvelope) -> None:
+        size = len(envelope.body.encode("utf-8"))
+        if size > self.max_body_bytes:
+            raise MessagingRefused(
+                "message_too_large",
+                f"body is {size} bytes; cap is {self.max_body_bytes}",
+            )
+
+    def send(self, envelope: MessageEnvelope) -> MessageReceipt:
+        self._check_body(envelope)
+        path = _inbox_path(self.root, envelope.to_seat)
+        existing = self.inbox(envelope.to_seat, limit=10_000)
+        if any(m.correlation_id == envelope.correlation_id for m in existing):
+            return MessageReceipt(
+                correlation_id=envelope.correlation_id,
+                to_seat=envelope.to_seat,
+                delivered=False,
+                duplicate=True,
+                charged_to=envelope.from_seat,
+            )
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with open(path, "a", encoding="utf-8") as stream:
+            stream.write(json.dumps(envelope.as_dict(), sort_keys=True) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        return MessageReceipt(
+            correlation_id=envelope.correlation_id,
+            to_seat=envelope.to_seat,
+            delivered=True,
+            charged_to=envelope.from_seat,
+        )
+
+    def inbox(self, seat_id: str, limit: int = 50) -> list[MessageEnvelope]:
+        path = _inbox_path(self.root, seat_id)
+        if not path.exists():
+            return []
+        out: list[MessageEnvelope] = []
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.strip():
+                continue
+            try:
+                out.append(MessageEnvelope.from_dict(json.loads(line)))
+            except (ValueError, TypeError):
+                continue
+        return out[-limit:] if limit > 0 else []
+
+
+class OpenRigTransport:
+    """Fail-closed adapter: refuses with a stated reason when OpenRig is absent."""
+
+    def __init__(
+        self,
+        root: Path,
+        *,
+        available_probe: Any = None,
+        max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
+    ) -> None:
+        self.root = Path(root)
+        self._probe = available_probe
+        self.max_body_bytes = max_body_bytes
+
+    def available(self) -> bool:
+        if self._probe is not None:
+            return bool(self._probe())
+        return (self.root / ".openrig-ready").exists()
+
+    def send(self, envelope: MessageEnvelope) -> MessageReceipt:
+        if not self.available():
+            raise MessagingRefused(
+                "openrig_unavailable",
+                "OpenRig transport is unavailable; message not delivered "
+                "(fail-closed, no silent drop). Configure "
+                "seat_messaging.transport: file to use the local mailbox.",
+            )
+        return FileTransport(self.root, max_body_bytes=self.max_body_bytes).send(envelope)
+
+    def inbox(self, seat_id: str, limit: int = 50) -> list[MessageEnvelope]:
+        if not self.available():
+            raise MessagingRefused(
+                "openrig_unavailable",
+                "OpenRig transport is unavailable; inbox unreadable.",
+            )
+        return FileTransport(self.root, max_body_bytes=self.max_body_bytes).inbox(seat_id, limit)
+
+
+def resolve_recipients(
+    target: str,
+    *,
+    known_seats: dict[str, str],
+    role_members: dict[str, list[str]] | None = None,
+) -> list[str]:
+    """Resolve a seat id or ``role:<name>`` broadcast at send time.
+
+    ``known_seats`` maps seat name/id -> seat id. ``role_members`` maps a
+    role name to the seat ids currently holding it.
+    """
+
+    if target.startswith("role:"):
+        role = target[len("role:"):]
+        members = (role_members or {}).get(role)
+        if not members:
+            raise MessagingRefused(
+                "unknown_recipient",
+                f"role {role!r} resolves to no current seats",
+            )
+        return list(members)
+    if target not in known_seats:
+        known = ", ".join(sorted(known_seats)) or "none"
+        raise MessagingRefused(
+            "unknown_recipient",
+            f"seat {target!r} is unknown; known seats: {known}",
+        )
+    return [known_seats[target]]
+
+
+def build_envelope(
+    *,
+    from_seat: str,
+    to_seat: str,
+    body: str,
+    team_id: str = "",
+    journal_ref: str | None = None,
+    correlation_id: str | None = None,
+    sent_at: datetime | None = None,
+) -> MessageEnvelope:
+    """Build an envelope; attribution is always the sender, never transferred."""
+
+    now = sent_at or datetime.now(UTC)
+    cid = correlation_id or hashlib.sha256(
+        f"{from_seat}\0{to_seat}\0{now.isoformat()}\0{body}".encode()
+    ).hexdigest()[:32]
+    return MessageEnvelope(
+        format=ENVELOPE_FORMAT,
+        from_seat=from_seat,
+        to_seat=to_seat,
+        team_id=team_id,
+        budget_attribution=from_seat,
+        journal_ref=journal_ref,
+        correlation_id=cid,
+        delivery=DELIVERY_AT_MOST_ONCE,
+        body=body,
+        sent_at=now.isoformat(),
+    )
