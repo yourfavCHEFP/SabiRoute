@@ -6,7 +6,29 @@
   "use strict";
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
   function stateLabel(s, stale) { return stale ? "Stale" : (s && s.state ? s.state : "unknown"); }
+  function loadSeats(container) {
+    var key = "";
+    try {
+      key = window.sessionStorage.getItem("sabiroute.console.admincredential") || "";
+    } catch (e) { key = ""; }
+    var headers = { Accept: "application/json" };
+    if (key) { headers.Authorization = "Bearer " + key; }
+    return fetch("/dashboard/seats", {
+      method: "GET", headers: headers, credentials: "omit", cache: "no-store"
+    }).then(function (res) {
+      if (res.status === 404) {
+        return { state: "unknown", error: "unavailable (404)" };
+      }
+      if (!res.ok) { return { state: "unknown", error: "HTTP " + res.status }; }
+      return res.json();
+    }).then(function (payload) {
+      window.SabiRouteSeats.render(container, payload);
+    }).catch(function () {
+      window.SabiRouteSeats.render(container, { state: "unknown", error: "unreachable" });
+    });
+  }
   window.SabiRouteSeats = {
+    load: loadSeats,
     render: function (container, payload) {
       container.textContent = "";
       var head = el("div", "seats-panel-head");
@@ -35,3 +57,17 @@
     }
   };
 })();
+
+  function bootSeatsPanel() {
+    var container = document.getElementById("seats-panel");
+    if (!container || !window.SabiRouteSeats) { return; }
+    window.SabiRouteSeats.load(container);
+    window.setInterval(function () {
+      window.SabiRouteSeats.load(container);
+    }, 15000);
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootSeatsPanel);
+  } else {
+    bootSeatsPanel();
+  }

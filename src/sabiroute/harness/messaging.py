@@ -13,6 +13,7 @@ the body is ignored.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -180,35 +181,46 @@ class FileTransport:
     def inbox(
         self, seat_id: str, *, consume: bool = False, limit: int = 50
     ) -> list[MessageEnvelope]:
-        """Newest ``limit`` messages. ``consume=True`` advances the seat's
-        read cursor so later calls return only newer messages (the cursor
-        is a byte offset, never rewriting/deleting the durable log)."""
+        """Read this seat's durable log.
+
+        Without ``consume`` this returns the newest ``limit`` messages and
+        advances nothing (the log is re-readable). With ``consume=True`` it
+        returns the oldest unread ``limit`` messages and advances the
+        per-seat cursor past exactly those, under a file lock, so concurrent
+        consumers never redeliver the same message and an unread remainder
+        is never skipped.
+        """
         if limit <= 0:
             return []
-        envelope_all = self._all(seat_id)
         if not consume:
-            return envelope_all[-limit:]
-        cursor_path = self.root / ".cursors" / f"{_inbox_path(self.root, seat_id).stem}.offset"
-        cursor = 0
-        try:
-            cursor = int(cursor_path.read_text(encoding="utf-8").strip() or 0)
-        except (OSError, ValueError):
-            cursor = 0
-        fresh = envelope_all[cursor:]
-        out = fresh[-limit:]
-        new_cursor = len(envelope_all) if fresh else cursor
-        # Cursor only advances past what this call returned or skipped by limit:
-        # with a limit, unseen remainder stays unread.
-        shown = len(out)
-        new_cursor = cursor + shown
+            return self._all(seat_id)[-limit:]
+        cursor_path = (
+            self.root / ".cursors" / f"{_inbox_path(self.root, seat_id).stem}.offset"
+        )
         cursor_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        cursor_path.write_text(str(new_cursor), encoding="utf-8")
+        with open(cursor_path, "a+", encoding="utf-8") as stream:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            try:
+                stream.seek(0)
+                try:
+                    cursor = int(stream.read().strip() or 0)
+                except ValueError:
+                    cursor = 0
+                cursor = max(0, cursor)
+                fresh = self._all(seat_id)[cursor:]
+                out = fresh[:limit]
+                stream.seek(0)
+                stream.truncate()
+                stream.write(str(cursor + len(out)))
+                stream.flush()
+                os.fsync(stream.fileno())
+            finally:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
         try:
             os.chmod(cursor_path, 0o600)
         except OSError:
             pass
         return out
-
 
 class OpenRigTransport:
     """Fail-closed adapter: refuses with a stated reason when OpenRig is absent."""
