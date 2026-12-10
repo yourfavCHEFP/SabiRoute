@@ -824,7 +824,6 @@ def _connect(options: ConnectOptions, deps: SeatCliDependencies) -> int:
         _print_plan(plan, json_output=options.json_output)
         child_environment["PATH"] = os.environ.get("PATH") or os.defpath
         child_environment["SABIROUTE_SEAT_ID"] = seat.id
-        child_environment["SABIROUTE_SEAT_NAME"] = context.name
         runner = deps.runner or _default_runner
         exit_code = runner(tuple(plan.command), child_environment, Path(plan.cwd))
     finally:
