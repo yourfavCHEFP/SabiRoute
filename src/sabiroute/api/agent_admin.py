@@ -38,11 +38,19 @@ def console_status(request: Request) -> dict[str, Any]:
     config = getattr(gateway, "config", None)
     console = getattr(config, "console", None)
     playground = getattr(config, "playground", None)
+    seat_dashboard = getattr(config, "seat_dashboard", None)
+    harness_plane = getattr(config, "harness_plane", None)
     return {
         "writes_enabled": bool(getattr(console, "writes_enabled", False)),
         # TBR-17: the playground is a separate switch, so the console can say
         # "off" without probing a route that is not mounted.
         "playground_enabled": bool(getattr(playground, "enabled", False)),
+        # FS-014 (phase 46.3): same posture. Seat routes mount only when both
+        # switches are on (main._seat_dashboard_enabled).
+        "seat_dashboard_enabled": bool(
+            getattr(harness_plane, "enabled", False)
+            and getattr(seat_dashboard, "enabled", False)
+        ),
     }
 
 

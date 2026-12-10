@@ -680,7 +680,7 @@ def test_stale_keeps_the_reading_it_marks_stale():
     assert retained == {
         "health", "latency", "errors", "usage", "recent",
         "chains", "traces", "pricing", "costs", "cooldowns", "translate",
-        "transform", "keys", "radar", "tools", "flags",
+        "transform", "keys", "radar", "tools", "flags", "seats",
     }, f"retention moved: {sorted(retained)!r}"
     for refused in ("metrics", "daily", "caps"):
         assert refused not in retained, (

@@ -63,6 +63,7 @@ CONSOLE_SOURCES = {
     "/admin/translate/scenarios": CAPABILITIES_MAX_AGE_SECONDS,
     "/admin/insights": CAPABILITIES_MAX_AGE_SECONDS,
     "/admin/transform/policy": CAPABILITIES_MAX_AGE_SECONDS,
+    # FS-014 (phase 46.3): seat state read through the console.
 }
 
 

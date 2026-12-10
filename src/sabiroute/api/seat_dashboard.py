@@ -22,9 +22,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from ..security.auth import require_admin_key
+from .freshness import HEALTH_MAX_AGE_SECONDS, declare_freshness
 
 router = APIRouter(
     prefix="/dashboard/seats", tags=["seat-dashboard"],
@@ -173,8 +174,10 @@ def _unknown_panel(request: Request, *, error: str) -> dict[str, Any]:
 
 @router.get("", include_in_schema=False)
 @router.get("/")
-def list_seats(request: Request) -> dict[str, Any]:
+def list_seats(request: Request, response: Response) -> dict[str, Any]:
     """Every seat row, or the honest empty/unknown panel."""
+
+    declare_freshness(response, HEALTH_MAX_AGE_SECONDS)
 
     state_dir = dashboard_state_dir(request)
     rows, error = _read_state_file(state_dir)
@@ -218,7 +221,8 @@ def _require_row(request: Request, name: str) -> tuple[Path, dict[str, Any]]:
 
 
 @router.get("/{name}")
-def seat_detail(name: str, request: Request) -> dict[str, Any]:
+def seat_detail(name: str, request: Request, response: Response) -> dict[str, Any]:
+    declare_freshness(response, HEALTH_MAX_AGE_SECONDS)
     state_dir, row = _require_row(request, name)
     view = _row_view(row)
     records, journal_error = _read_journal(state_dir, str(row.get("seat_id") or ""))
@@ -235,7 +239,8 @@ def seat_detail(name: str, request: Request) -> dict[str, Any]:
 
 
 @router.get("/{name}/journal")
-def seat_journal(name: str, request: Request) -> dict[str, Any]:
+def seat_journal(name: str, request: Request, response: Response) -> dict[str, Any]:
+    declare_freshness(response, HEALTH_MAX_AGE_SECONDS)
     state_dir, row = _require_row(request, name)
     settings = _settings(request)
     limit = int(getattr(settings, "journal_limit", 50) or 50)
@@ -256,7 +261,8 @@ def seat_journal(name: str, request: Request) -> dict[str, Any]:
 
 
 @router.get("/{name}/budget")
-def seat_budget(name: str, request: Request) -> dict[str, Any]:
+def seat_budget(name: str, request: Request, response: Response) -> dict[str, Any]:
+    declare_freshness(response, HEALTH_MAX_AGE_SECONDS)
     _state_dir, row = _require_row(request, name)
     ledger = _ledger_view(request, str(row.get("seat_id") or ""))
     return {

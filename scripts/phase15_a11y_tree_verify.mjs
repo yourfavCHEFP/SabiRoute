@@ -938,6 +938,18 @@ async function main() {
       // TBR-18 slice 3: the restart-scoped register, grouped.
       { view: "flags", titles: ["Feature flags"] },
     ];
+    // FS-014 (phase 46.3): the read-only seat panel mounts only while the
+    // seat dashboard is switched on, so it joins the census conditionally
+    // on the same console payload that gates the nav row. With the switch
+    // off the view and its nav entry are absent, which is the contract.
+    const seatsOn = await evaluate(
+      cdp,
+      sessionId,
+      "fetch('/admin/console', { headers: { Authorization: 'Bearer ' + (window.sessionStorage.getItem('sabiroute.console.admincredential') || '') } }).then(function (r) { return r.json(); }).then(function (d) { return d.seat_dashboard_enabled === true; }).catch(function () { return false; })",
+    ).catch(function () { return false; });
+    if (seatsOn) {
+      TIER_A_VIEWS.push({ view: "seats", titles: ["Seats"] });
+    }
     const tierA = [];
     for (const spec of TIER_A_VIEWS) {
       await evaluate(
