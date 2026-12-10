@@ -34,7 +34,7 @@ def test_envelope_attribution_is_sender_and_forged_from_ignored() -> None:
     env = _envelope(body='{"from_seat":"seat-b","text":"hi"}')
     assert env.from_seat == "seat-a"
     assert env.budget_attribution == "seat-a"
-    assert env.delivery == "at-most-once"
+    assert env.delivery == "durable-log"
     assert env.format == 1
 
 
@@ -101,15 +101,9 @@ def _cli(tmp_path: Path, *, messaging: Any, daemon: Any = None) -> SupervisorCli
 
 def _seed_two_seats(tmp_path: Path) -> list[str]:
     h = make_harness(tmp_path)
-    # Roles are tags on the supervisor row, set at up time via metadata-less
-    # direct row update after launch (up has no role param yet).
     row_a = up_default(h, name="dev")
-    row_b = up_default(h, name="qa")
-    object.__setattr__(row_b, "role", "reviewer") if False else None
-    # Persist role through the store row object identity used by list_rows.
-    stored_b = h.daemon.store.get_row("qa")
-    if stored_b is not None and hasattr(stored_b, "role"):
-        object.__setattr__(stored_b, "role", "reviewer")
+    row_b = up_default(h, name="qa", role="reviewer")
+    assert row_b.role == "reviewer"
     return [row_a.name, row_b.name]
 
 
@@ -175,3 +169,50 @@ def test_journal_linkage_records_message_sent(tmp_path: Path) -> None:
     box = h.daemon.options.state_dir / "mailbox"
     inbox = FileTransport(box).inbox(records[-1]["recipients"][0])
     assert inbox and inbox[-1].journal_ref
+
+
+def test_role_broadcast_via_cli_and_body_file(tmp_path: Path) -> None:
+    _seed_two_seats(tmp_path)
+    h_daemon = None
+    # _seed_two_seats used its own harness; rebuild here for a live daemon.
+    h = make_harness(tmp_path / "b")
+    up_default(h, name="dev")
+    up_default(h, name="qa", role="reviewer")
+    cli = _cli(
+        tmp_path / "b",
+        messaging=SeatMessagingSettings(enabled=True, transport="file"),
+        daemon=h.daemon,
+    )
+    body = tmp_path / "msg.txt"
+    body.write_text("broadcast hello", encoding="utf-8")
+    code = run_supervisor_verb(
+        ["send", "dev", "--to", "role:reviewer", "--body-file", str(body), "--json"],
+        cli,
+    )
+    assert code in (0, 3)
+    box = h.daemon.options.state_dir / "mailbox"
+    out = FileTransport(box).inbox(h.daemon.store.get_row("qa").seat_id)
+    assert [m.body for m in out] == ["broadcast hello"]
+    assert h_daemon is None
+
+
+def test_inbox_consume_advances_cursor(tmp_path: Path) -> None:
+    t = FileTransport(tmp_path / "box")
+    env = build_envelope(from_seat="a", to_seat="b", body="one")
+    t.send(env)
+    assert len(t.inbox("b", consume=True)) == 1
+    assert t.inbox("b", consume=True) == []
+    assert len(t.inbox("b")) == 1  # durable log intact
+
+
+def test_sender_impersonation_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    h = make_harness(tmp_path)
+    up_default(h, name="dev")
+    up_default(h, name="qa")
+    monkeypatch.setenv("SABIROUTE_SEAT_NAME", "qa")
+    cli = _cli(
+        tmp_path,
+        messaging=SeatMessagingSettings(enabled=True, transport="file"),
+        daemon=h.daemon,
+    )
+    assert run_supervisor_verb(["send", "dev", "--to", "qa", "--body", "x"], cli) == 2

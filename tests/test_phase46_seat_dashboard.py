@@ -144,3 +144,36 @@ def test_requires_admin(tmp_path: Path) -> None:
     client = _app(tmp_path, enabled=True)
     resp = client.get("/dashboard/seats")
     assert resp.status_code in (401, 403)
+
+
+def test_dashboard_detected_isolation_and_label(tmp_path: Path, admin_key: str) -> None:
+    _seed_state(tmp_path)
+    client = _app(tmp_path, enabled=True)
+    body = client.get("/dashboard/seats", headers=_headers(admin_key)).json()
+    row = body["seats"][0]
+    assert row["isolation_detected"] == "process"
+    label = row["isolation_label"]
+    assert "cooperative, not enforced" in label or label.startswith("none")
+    assert "role" in row and "uptime_s" in row and "last_activity" in row
+
+
+def test_naive_journal_ts_does_not_crash(tmp_path: Path, admin_key: str) -> None:
+    _seed_state(tmp_path)
+    (tmp_path / "journals" / "seat-1.jsonl").write_text(
+        json.dumps({"seq": 1, "ts": "2026-12-10T10:01:00", "kind": "write"}) + "\n",
+        encoding="utf-8",
+    )
+    client = _app(tmp_path, enabled=True)
+    assert client.get("/dashboard/seats/dev", headers=_headers(admin_key)).status_code == 200
+
+
+def test_mutating_method_405(tmp_path: Path, admin_key: str) -> None:
+    client = _app(tmp_path, enabled=True)
+    assert client.post("/dashboard/seats", headers=_headers(admin_key)).status_code == 405
+
+
+def test_budget_stale_from_ledger_age(tmp_path: Path, admin_key: str) -> None:
+    _seed_state(tmp_path)
+    client = _app(tmp_path, enabled=True)
+    body = client.get("/dashboard/seats/dev/budget", headers=_headers(admin_key)).json()
+    assert body["stale"] is False  # no ledger -> as_of now

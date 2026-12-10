@@ -328,8 +328,20 @@ def _send(
         raise SupervisorRefused("usage", "seat send requires a sender seat name")
     to_target = _option(rest, "--to")
     body = _option(rest, "--body")
+    body_file = _option(rest, "--body-file")
+    if body_file is not None:
+        try:
+            body = Path(body_file).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise SupervisorRefused("usage", f"--body-file unreadable: {exc}") from exc
     if not to_target or body is None:
-        raise SupervisorRefused("usage", "seat send requires --to and --body")
+        raise SupervisorRefused("usage", "seat send requires --to and --body or --body-file")
+    stamped = os.environ.get("SABIROUTE_SEAT_NAME")
+    if stamped is not None and stamped != positional[0]:
+        raise SupervisorRefused(
+            "sender_impersonation",
+            f"process identity {stamped!r} cannot send as {positional[0]!r}",
+        )
     sender = daemon.store.get_row(positional[0])
     if sender is None:
         raise SupervisorRefused(
@@ -370,17 +382,29 @@ def _send(
         except MessagingRefused as exc:
             raise SupervisorRefused(exc.code, exc.message) from exc
         receipts.append(receipt.as_dict())
-    if journal_ref is not None:
+    try:
+        journal.record(
+            {
+                "kind": "message_sent",
+                "seat": sender.seat_id,
+                "recipients": recipients,
+                "correlation_ids": [r["correlation_id"] for r in receipts],
+            }
+        )
+    except Exception:  # noqa: BLE001 - linkage best-effort, delivery done
+        pass
+    for receipt in receipts:
         try:
-            journal.record(
+            Journal(daemon._journal_dir / f"{receipt['to_seat']}.jsonl").record(
                 {
-                    "kind": "message_sent",
-                    "seat": sender.seat_id,
-                    "recipients": recipients,
-                    "correlation_ids": [r["correlation_id"] for r in receipts],
+                    "kind": "message_received",
+                    "seat": receipt["to_seat"],
+                    "from_seat": sender.seat_id,
+                    "journal_ref": receipt["correlation_id"],
+                    "correlation_id": receipt["correlation_id"],
                 }
             )
-        except Exception:  # noqa: BLE001 - linkage is best-effort, delivery already done
+        except Exception:  # noqa: BLE001
             pass
     _emit(cli.stdout, {"from_seat": sender.seat_id, "receipts": receipts}, as_json=as_json)
     return EXIT_OK
@@ -412,7 +436,9 @@ def _inbox(
         raise SupervisorRefused("usage", "--limit must be an integer") from exc
     limit = max(1, min(limit, 500))
     try:
-        messages = _transport(daemon, cli).inbox(row.seat_id, limit=limit)
+        messages = _transport(daemon, cli).inbox(
+            row.seat_id, consume="--consume" in rest, limit=limit
+        )
     except MessagingRefused as exc:
         raise SupervisorRefused(exc.code, exc.message) from exc
     _emit(
@@ -473,6 +499,7 @@ def _up(
         budget_usd=_option(rest, "--budget-usd"),
         rate_limit=_option(rest, "--rate-limit"),
         restart_policy="on-failure" if "--on-failure" in rest else "none",
+        role=_option(rest, "--role"),
     )
     _emit(cli.stdout, row.to_dict(), as_json="--json" in rest)
     return EXIT_OK

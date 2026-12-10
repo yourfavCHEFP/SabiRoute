@@ -1122,6 +1122,7 @@ class SupervisorDaemon:
         budget_usd: str | None = None,
         rate_limit: str | None = None,
         restart_policy: str = "none",
+        role: str | None = None,
         restart_count: int = 0,
         cumulative_restarts: int = 0,
     ) -> SupervisorSeatRow:
@@ -1225,6 +1226,9 @@ class SupervisorDaemon:
                 argv.extend(render_text(item, context) for item in mode.argv_append)
             environment = dict(seat_environment(manifest, context))
             environment["PATH"] = os.environ.get("PATH") or os.defpath
+            # ADR-004: supervisor-stamped process identity for send attribution.
+            environment["SABIROUTE_SEAT_NAME"] = name
+            environment["SABIROUTE_SEAT_ID"] = seat.id
             handle = self.options.spawner.spawn(
                 argv,
                 cwd=work_dir,
@@ -1262,6 +1266,7 @@ class SupervisorDaemon:
             rate_limit=rate_limit,
             restart_policy=restart_policy,
             isolation_declared=declared_isolation,
+            role=role,
         )
         self.handles[name] = handle
         self.store.save_row(row)

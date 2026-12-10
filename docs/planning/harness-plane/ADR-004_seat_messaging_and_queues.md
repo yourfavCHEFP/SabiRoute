@@ -164,3 +164,10 @@ fails closed with a stated reason.
 ## Approval
 
 Accepted (2026-12-10, owner). See APPROVALS.md.
+
+## Amendment (2026-12-10, Factory review-r2 REVISE fixes)
+
+- **Attribution (F45-2):** the supervisor stamps `SABIROUTE_SEAT_NAME`/`SABIROUTE_SEAT_ID` into the seat process environment at launch. `seat send` refuses `sender_impersonation` when a stamped caller claims another seat. An unstamped operator CLI invocation is caller-asserted and local-only; `from_seat` in an envelope body is never trusted.
+- **Journal linkage (F45-3):** sender journal records `message_sent`; each receiver journal records `message_received` with `journal_ref` = `correlation_id`.
+- **Transports (F45-4/F45-5):** only `FileTransport` is implemented. Its stated delivery is `durable-log` (append-only, re-readable; `seat inbox --consume` advances a per-seat cursor). `transport: openrig` is retained in config only and always refuses `openrig_unavailable` — no broker wire is claimed.
+- **Body (F45-6):** `seat send` accepts `--body <text>` or `--body-file <path>`.

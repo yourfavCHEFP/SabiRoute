@@ -34,6 +34,8 @@ def isolation_label(level: str) -> str:
 
     if level == "process":
         return PROCESS_LABEL
+    if level == "none":
+        return "none (unsandboxed)"
     return level
 
 
