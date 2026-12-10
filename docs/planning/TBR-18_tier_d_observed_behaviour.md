@@ -1,7 +1,8 @@
 # TBR-18: Tier D — observed behaviour (§7 deep pass)
 
-- **Status:** **Proposed.** Nothing here may be built until the owner ticks
-  the boxes below. Tier D is the section 7 record in
+- **Status:** **Accepted (2026-12-10, owner).** The owner accepted this spec
+  and D-18-A to D-18-E on 2026-12-10; the four slices may be built in order.
+  Tier D is the section 7 record in
   `artifacts/omniroute-reverse-engineering-2026-12-04.md`: what the twelve
   OmniRoute pages actually render, observed in the owner's tab — as opposed to
   Tier A, which was written from route names.
@@ -117,6 +118,33 @@ them.
     is missing from the payload, the slice records the gap instead of widening
     an endpoint under a documentation task.
 
+## Deviations recorded, not hidden
+
+1. **`/admin/usage` returns an envelope, so `?window=all` is value-identical
+   rather than byte-identical.** The acceptance test above was written before
+   the endpoint was read closely: `/admin/usage` returned a bare
+   `{model: tokens}` map and had no `definitions` block to state a window in.
+   Stating the window is the point of the slice, so the response is now
+   `{window, totals, definitions}`. `?window=all` returns exactly the numbers
+   it always did, under `totals`; the console is the only consumer and was
+   updated with it. The alternative — two response shapes depending on a query
+   parameter — would have been worse than the break.
+2. **The Provider view needed one field radar did not carry.** The acceptance
+   test requires concurrency gates as separate rows, and radar had no gate
+   data. `GET /admin/radar` now returns a `concurrency` list, one entry per
+   bounded executor, with no total key of any kind. The view is still composed
+   from radar alone; no second endpoint was added.
+3. **`Load More` needed a cursor the endpoint did not have.** "Pages older
+   entries without refetching the newest page" cannot be done with `limit`
+   alone. `GET /admin/requests` gained `before`, an *exclusive* upper bound
+   (`until` is inclusive, and a page that repeated its own boundary would
+   duplicate a row on every click).
+4. **The console's restart-label guard was narrowed, not deleted.** It
+   asserted the string `"Restart"` appeared nowhere in the bundle, which the
+   flag register's own caption ("Requires Restart") now trips. It now asserts
+   what it was always about: no restart button label, no restart route, no
+   restart helper. A control still fails it.
+
 ## Non-goals
 
 No account split, no pricing write, no switchable flags, no aliases page, no
@@ -160,7 +188,7 @@ prohibitions are restated here so this spec cannot be read as relaxing them.
 
 ## Approval
 
-- [ ] Accept spec `docs/planning/TBR-18_tier_d_observed_behaviour.md`.
-- [ ] D-18-A … D-18-E as above.
+- [x] Accept spec `docs/planning/TBR-18_tier_d_observed_behaviour.md`.
+- [x] D-18-A … D-18-E as above.
 
-Owner: ____________________ Date: __________
+Owner: CHEF P Date: 2026-12-10 Conditions: none.

@@ -162,6 +162,32 @@ def _matches(
     return True
 
 
+def _concurrency_gates(state: Any) -> list[dict[str, Any]]:
+    """Every bounded executor, one row each, never a summed total.
+
+    The deep pass found OmniRoute's health page warning *"Counts overlap
+    across gates; do not add them"* (§7.1). SabiRoute has the same shape: the
+    store executor and the password executor are separate pools with separate
+    limits, and a request can hold a slot in one without the other. Adding
+    them would invent a number no limit applies to, so each is its own row.
+    """
+    gates: list[dict[str, Any]] = []
+    for name, attribute in (
+        ("store", "store_executor"),
+        ("password hashing", "password_executor"),
+    ):
+        executor = getattr(state, attribute, None)
+        if executor is None:
+            continue
+        gates.append(
+            {
+                "gate": name,
+                "limit": getattr(executor, "max_concurrency", None),
+                "in_use": getattr(executor, "in_use_count", None),
+            }
+        )
+    return gates
+
 @router.get("/radar")
 async def radar(
     request: Request,
@@ -196,11 +222,16 @@ async def radar(
         "count": len(items),
         "total": len(rows),
         "items": items,
+        "concurrency": _concurrency_gates(_state(request)),
         "definitions": {
             "observed": "false means no success or failure has ever been recorded",
             "healthy": "null when unobserved; never a claim",
             "priced": "false means the price is unknown, and the price fields are null",
             "capabilities": "true, false, or unknown; only true is an available capability",
+            "concurrency": (
+                "One row per bounded executor, each with its own limit. The "
+                "counts overlap across gates and must never be added."
+            ),
         },
     }
 
