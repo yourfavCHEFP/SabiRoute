@@ -205,6 +205,35 @@ def make_deps(
     return deps, store, issuer, telemetry, service
 
 
+def test_connect_exec_stamps_seat_name_without_raising(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """F107 regression: _connect must stamp SABIROUTE_SEAT_NAME from the
+    SeatContext (SeatRecord has no name field); the exec runner receives
+    it and the run returns EXIT_OK instead of raising AttributeError."""
+    captured: dict[str, Any] = {}
+
+    def runner(command: Any, environment: Any, cwd: Path) -> int:
+        captured["command"] = tuple(command)
+        captured["environment"] = dict(environment)
+        return 0
+
+    deps, _store, _issuer, _telemetry, _service = make_deps(tmp_path, runner=runner)
+    code = run(
+        ["connect", "opencode", "--model", MODEL, "--exec", "--json"], deps=deps
+    )
+    captured_out = capsys.readouterr()
+    assert code == 0
+    environment = captured["environment"]
+    assert environment["SABIROUTE_SEAT_ID"]
+    # context.name is "<manifest.name> seat <seat_id>" (see _context).
+    assert environment["SABIROUTE_SEAT_NAME"] == (
+        f"OpenCode seat {environment['SABIROUTE_SEAT_ID']}"
+    )
+    result = json.loads(captured_out.out)
+    assert result["seat_id"] == environment["SABIROUTE_SEAT_ID"]
+
+
 def test_disabled_plane_refuses_before_a_key_exists(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
