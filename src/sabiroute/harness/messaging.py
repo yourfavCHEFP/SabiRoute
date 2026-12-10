@@ -2,7 +2,7 @@
 
 SabiRoute keeps seat identity, budget attribution and journal linkage;
 a transport moves the bytes. ``FileTransport`` is the reference durable
-local mailbox (one JSON-lines inbox file per seat, at-most-once).
+local mailbox (one JSON-lines append log per seat, durable-log).
 ``OpenRigTransport`` is fail-closed: when OpenRig is unavailable it refuses
 with a stated reason instead of silently dropping the message.
 
@@ -22,7 +22,9 @@ from pathlib import Path
 from typing import Any, Protocol
 
 ENVELOPE_FORMAT = 1
-DELIVERY_AT_MOST_ONCE = "at-most-once"
+DELIVERY_DURABLE_LOG = "durable-log"
+#: Back-compat alias (deprecated name; value is the honest one).
+DELIVERY_AT_MOST_ONCE = DELIVERY_DURABLE_LOG
 DEFAULT_MAX_BODY_BYTES = 65536
 
 
@@ -75,7 +77,7 @@ class MessageEnvelope:
             budget_attribution=str(raw.get("budget_attribution", "")),
             journal_ref=raw.get("journal_ref"),
             correlation_id=str(raw.get("correlation_id", "")),
-            delivery=str(raw.get("delivery", DELIVERY_AT_MOST_ONCE)),
+            delivery=str(raw.get("delivery", DELIVERY_DURABLE_LOG)),
             body=str(raw.get("body", "")),
             sent_at=str(raw.get("sent_at", "")),
         )
@@ -96,18 +98,22 @@ class MessageReceipt:
             "delivered": self.delivered,
             "duplicate": self.duplicate,
             "charged_to": self.charged_to,
-            "delivery": DELIVERY_AT_MOST_ONCE,
+            "delivery": DELIVERY_DURABLE_LOG,
         }
 
 
 class Transport(Protocol):
     def send(self, envelope: MessageEnvelope) -> MessageReceipt: ...
-    def inbox(self, seat_id: str, limit: int = 50) -> list[MessageEnvelope]: ...
+    def inbox(
+        self, seat_id: str, *, consume: bool = False, limit: int = 50
+    ) -> list[MessageEnvelope]: ...
     def available(self) -> bool: ...
 
 
 def _inbox_path(root: Path, seat_id: str) -> Path:
-    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in seat_id)
+    # Percent-encode every non-alphanumeric/``-`` char so distinct seat ids
+    # never collide on one file (``a/b`` vs ``a_b``).
+    safe = "".join(c if c.isalnum() or c == "-" else f"%{ord(c):02X}" for c in seat_id)
     return root / f"{safe}.jsonl"
 
 
@@ -132,7 +138,7 @@ class FileTransport:
     def send(self, envelope: MessageEnvelope) -> MessageReceipt:
         self._check_body(envelope)
         path = _inbox_path(self.root, envelope.to_seat)
-        existing = self.inbox(envelope.to_seat, limit=10_000)
+        existing = self._all(envelope.to_seat)
         if any(m.correlation_id == envelope.correlation_id for m in existing):
             return MessageReceipt(
                 correlation_id=envelope.correlation_id,
@@ -157,7 +163,7 @@ class FileTransport:
             charged_to=envelope.from_seat,
         )
 
-    def inbox(self, seat_id: str, limit: int = 50) -> list[MessageEnvelope]:
+    def _all(self, seat_id: str) -> list[MessageEnvelope]:
         path = _inbox_path(self.root, seat_id)
         if not path.exists():
             return []
@@ -169,7 +175,39 @@ class FileTransport:
                 out.append(MessageEnvelope.from_dict(json.loads(line)))
             except (ValueError, TypeError):
                 continue
-        return out[-limit:] if limit > 0 else []
+        return out
+
+    def inbox(
+        self, seat_id: str, *, consume: bool = False, limit: int = 50
+    ) -> list[MessageEnvelope]:
+        """Newest ``limit`` messages. ``consume=True`` advances the seat's
+        read cursor so later calls return only newer messages (the cursor
+        is a byte offset, never rewriting/deleting the durable log)."""
+        if limit <= 0:
+            return []
+        envelope_all = self._all(seat_id)
+        if not consume:
+            return envelope_all[-limit:]
+        cursor_path = self.root / ".cursors" / f"{_inbox_path(self.root, seat_id).stem}.offset"
+        cursor = 0
+        try:
+            cursor = int(cursor_path.read_text(encoding="utf-8").strip() or 0)
+        except (OSError, ValueError):
+            cursor = 0
+        fresh = envelope_all[cursor:]
+        out = fresh[-limit:]
+        new_cursor = len(envelope_all) if fresh else cursor
+        # Cursor only advances past what this call returned or skipped by limit:
+        # with a limit, unseen remainder stays unread.
+        shown = len(out)
+        new_cursor = cursor + shown
+        cursor_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        cursor_path.write_text(str(new_cursor), encoding="utf-8")
+        try:
+            os.chmod(cursor_path, 0o600)
+        except OSError:
+            pass
+        return out
 
 
 class OpenRigTransport:
@@ -199,7 +237,11 @@ class OpenRigTransport:
                 "(fail-closed, no silent drop). Configure "
                 "seat_messaging.transport: file to use the local mailbox.",
             )
-        return FileTransport(self.root, max_body_bytes=self.max_body_bytes).send(envelope)
+        raise MessagingRefused(
+            "openrig_unavailable",
+            "OpenRig transport is not implemented in this build; message not "
+            "delivered. Configure seat_messaging.transport: file.",
+        )
 
     def inbox(self, seat_id: str, limit: int = 50) -> list[MessageEnvelope]:
         if not self.available():
@@ -207,7 +249,10 @@ class OpenRigTransport:
                 "openrig_unavailable",
                 "OpenRig transport is unavailable; inbox unreadable.",
             )
-        return FileTransport(self.root, max_body_bytes=self.max_body_bytes).inbox(seat_id, limit)
+        raise MessagingRefused(
+            "openrig_unavailable",
+            "OpenRig transport is not implemented in this build; inbox unreadable.",
+        )
 
 
 def resolve_recipients(
@@ -264,7 +309,7 @@ def build_envelope(
         budget_attribution=from_seat,
         journal_ref=journal_ref,
         correlation_id=cid,
-        delivery=DELIVERY_AT_MOST_ONCE,
+        delivery=DELIVERY_DURABLE_LOG,
         body=body,
         sent_at=now.isoformat(),
     )

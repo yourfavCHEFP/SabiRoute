@@ -525,6 +525,8 @@ class UndoOutcome:
     before_sha256: str | None
     after_sha256: str | None
     revoked_key: bool
+    # ADR-004: the message that caused this change, when known.
+    journal_ref: str | None = None
 
 
 def undo_path(
@@ -576,6 +578,7 @@ def undo_path(
         atomic_write(target, blob, entry.get("mode", "0600"))
         outcome = "restored"
     revoked = bool(revoke()) if revoke is not None else False
+    journal_ref = entry.get("journal_ref")
     journal.record(
         {
             "undo_of": entry["seq"],
@@ -584,6 +587,7 @@ def undo_path(
             "outcome": outcome,
             "restored_sha256": before,
             "key_revoked": revoked,
+            "journal_ref": journal_ref,
         }
     )
     if on_event is not None:
@@ -594,6 +598,7 @@ def undo_path(
                 "before_sha256": before,
                 "after_sha256": entry["after_sha256"],
                 "key_revoked": revoked,
+                "journal_ref": journal_ref,
             },
         )
     return UndoOutcome(
@@ -602,6 +607,7 @@ def undo_path(
         before_sha256=before,
         after_sha256=entry["after_sha256"],
         revoked_key=revoked,
+        journal_ref=journal_ref,
     )
 
 
@@ -1122,6 +1128,7 @@ class SupervisorDaemon:
         budget_usd: str | None = None,
         rate_limit: str | None = None,
         restart_policy: str = "none",
+        role: str | None = None,
         restart_count: int = 0,
         cumulative_restarts: int = 0,
     ) -> SupervisorSeatRow:
@@ -1225,6 +1232,9 @@ class SupervisorDaemon:
                 argv.extend(render_text(item, context) for item in mode.argv_append)
             environment = dict(seat_environment(manifest, context))
             environment["PATH"] = os.environ.get("PATH") or os.defpath
+            # ADR-004: supervisor-stamped process identity for send attribution.
+            environment["SABIROUTE_SEAT_NAME"] = name
+            environment["SABIROUTE_SEAT_ID"] = seat.id
             handle = self.options.spawner.spawn(
                 argv,
                 cwd=work_dir,
@@ -1262,6 +1272,7 @@ class SupervisorDaemon:
             rate_limit=rate_limit,
             restart_policy=restart_policy,
             isolation_declared=declared_isolation,
+            role=role,
         )
         self.handles[name] = handle
         self.store.save_row(row)

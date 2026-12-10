@@ -18,19 +18,42 @@ marked ``Stale`` with its age, never blanked. ``unknown`` is rendered as
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.routing import APIRoute
 
 from ..security.auth import require_admin_key
 from .freshness import HEALTH_MAX_AGE_SECONDS, declare_freshness
 
+
+class _SeatRoute(APIRoute):
+    """Log mutating attempts on the read-only dashboard (FS-014 §405)."""
+
+    def get_route_handler(self) -> Any:
+        original = super().get_route_handler()
+
+        async def custom(request: Request) -> Any:
+            if request.method not in ("GET", "HEAD", "OPTIONS"):
+                logger.warning(
+ "seat_dashboard mutating attempt %s %s", request.method, request.url.path
+ )
+            return await original(request)
+
+        return custom
+
+
 router = APIRouter(
     prefix="/dashboard/seats", tags=["seat-dashboard"],
     dependencies=[Depends(require_admin_key)],
+    route_class=_SeatRoute,
 )
+
+logger = logging.getLogger(__name__)
+
 
 STATE_VOCABULARY = ("running", "starting", "stopped", "failed", "quarantined", "unknown")
 
@@ -79,6 +102,8 @@ def _freshness(request: Request, *, as_of: datetime) -> dict[str, Any]:
 
     settings = _settings(request)
     refresh_s = int(getattr(settings, "refresh_s", 5) or 5)
+    if as_of.tzinfo is None:
+        as_of = as_of.replace(tzinfo=UTC)
     age_s = max(0.0, (datetime.now(UTC) - as_of).total_seconds())
     stale = age_s > refresh_s
     return {
@@ -90,7 +115,26 @@ def _freshness(request: Request, *, as_of: datetime) -> dict[str, Any]:
     }
 
 
-def _row_view(row: dict[str, Any]) -> dict[str, Any]:
+def _row_view(row: dict[str, Any], state_dir: Path | None = None) -> dict[str, Any]:
+    from ..harness.isolation import isolation_label, probe
+
+    declared = str(row.get("isolation_declared") or "none")
+    detected = probe().level
+    uptime_s: float | None = None
+    last_activity: str | None = None
+    started_raw = row.get("started_at")
+    if isinstance(started_raw, str):
+        try:
+            started = datetime.fromisoformat(started_raw)
+            if started.tzinfo is None:
+                started = started.replace(tzinfo=UTC)
+            uptime_s = max(0.0, (datetime.now(UTC) - started).total_seconds())
+        except ValueError:
+            uptime_s = None
+    if state_dir is not None and row.get("seat_id"):
+        records, err = _read_journal(state_dir, str(row["seat_id"]))
+        if err is None and records:
+            last_activity = _last_journal_at(records).isoformat()
     status = str(row.get("status") or "")
     return {
         "name": row.get("name"),
@@ -104,7 +148,12 @@ def _row_view(row: dict[str, Any]) -> dict[str, Any]:
         "seat_home": row.get("seat_home"),
         "started_at": row.get("started_at"),
         "restart_count": row.get("restart_count"),
-        "isolation_declared": row.get("isolation_declared") or "none",
+        "isolation_declared": declared,
+        "isolation_detected": detected,
+        "isolation_label": isolation_label(declared),
+        "role": row.get("role"),
+        "uptime_s": uptime_s,
+        "last_activity": last_activity,
         "budget_usd": row.get("budget_usd"),
         "unknown_cost_count": None,
     }
@@ -131,7 +180,8 @@ def _last_journal_at(records: list[dict[str, Any]]) -> datetime:
         ts = record.get("ts")
         if isinstance(ts, str):
             try:
-                return datetime.fromisoformat(ts)
+                parsed = datetime.fromisoformat(ts)
+                return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
             except ValueError:
                 continue
     return datetime.now(UTC)
@@ -183,7 +233,7 @@ def list_seats(request: Request, response: Response) -> dict[str, Any]:
     rows, error = _read_state_file(state_dir)
     if rows is None:
         return _unknown_panel(request, error=error or "state unreadable")
-    seats = [_row_view(row) for row in rows.values() if isinstance(row, dict)]
+    seats = [_row_view(row, state_dir) for row in rows.values() if isinstance(row, dict)]
     seats.sort(key=lambda s: str(s.get("name") or ""))
     as_of = datetime.now(UTC)
     # Age the panel by the state file's mtime when it exists.
@@ -224,7 +274,7 @@ def _require_row(request: Request, name: str) -> tuple[Path, dict[str, Any]]:
 def seat_detail(name: str, request: Request, response: Response) -> dict[str, Any]:
     declare_freshness(response, HEALTH_MAX_AGE_SECONDS)
     state_dir, row = _require_row(request, name)
-    view = _row_view(row)
+    view = _row_view(row, state_dir)
     records, journal_error = _read_journal(state_dir, str(row.get("seat_id") or ""))
     view["journal_count"] = len(records) if journal_error is None else None
     if journal_error is not None:
@@ -263,8 +313,14 @@ def seat_journal(name: str, request: Request, response: Response) -> dict[str, A
 @router.get("/{name}/budget")
 def seat_budget(name: str, request: Request, response: Response) -> dict[str, Any]:
     declare_freshness(response, HEALTH_MAX_AGE_SECONDS)
-    _state_dir, row = _require_row(request, name)
+    state_dir, row = _require_row(request, name)
     ledger = _ledger_view(request, str(row.get("seat_id") or ""))
+    ledger_path = state_dir / "telemetry" / "telemetry-samples.jsonl"
+    budget_as_of = (
+ datetime.fromtimestamp(ledger_path.stat().st_mtime, tz=UTC)
+ if ledger_path.exists()
+ else datetime.now(UTC)
+ )
     return {
         "name": name,
         "budget_usd": row.get("budget_usd"),
@@ -272,5 +328,5 @@ def seat_budget(name: str, request: Request, response: Response) -> dict[str, An
         "empty_reason": None
         if ledger.get("state") == "known" and ledger.get("request_count")
         else ("No spend recorded" if ledger.get("state") == "known" else None),
-        **_freshness(request, as_of=datetime.now(UTC)),
+        **_freshness(request, as_of=budget_as_of),
     }
