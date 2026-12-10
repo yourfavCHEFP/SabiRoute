@@ -66,6 +66,14 @@ def test_openrig_transport_fails_closed(tmp_path: Path) -> None:
     with pytest.raises(MessagingRefused):
         t.inbox("seat-b")
 
+def test_openrig_inbox_consume_refuses_typed(tmp_path: Path) -> None:
+    """N2: the CLI always passes consume=; openrig must refuse typed
+    (MessagingRefused/openrig_unavailable), never TypeError."""
+    t = OpenRigTransport(tmp_path / "box", available_probe=lambda: False)
+    with pytest.raises(MessagingRefused) as exc:
+        t.inbox("seat-b", consume=True)
+    assert exc.value.code == "openrig_unavailable"
+
 
 def test_resolve_recipients_direct_role_and_unknown() -> None:
     known = {"dev": "seat-a", "qa": "seat-b", "lead": "seat-c"}
@@ -141,6 +149,9 @@ def test_openrig_unavailable_via_cli_fails_closed(tmp_path: Path) -> None:
         daemon=h.daemon,
     )
     code = run_supervisor_verb(["send", "dev", "--to", "qa", "--body", "hi"], cli)
+    assert code == 2
+    # inbox --consume must refuse typed (exit 2), not crash (exit 4).
+    code = run_supervisor_verb(["inbox", "qa", "--consume", "--json"], cli)
     assert code == 2
 
 

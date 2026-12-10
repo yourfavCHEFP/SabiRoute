@@ -157,6 +157,13 @@ def test_dashboard_detected_isolation_and_label(tmp_path: Path, admin_key: str) 
     assert row["isolation_detected"] in ("process", "container", "vm")
     label = row["isolation_label"]
     assert "cooperative, not enforced" in label or label.startswith("none")
+    # R3: the detected level carries its own honest label.
+    detected_label = row["isolation_detected_label"]
+    detected = row["isolation_detected"]
+    if detected == "none":
+        assert detected_label.startswith("none")
+    else:
+        assert "cooperative, not enforced" in detected_label
     assert "role" in row and "uptime_s" in row and "last_activity" in row
 
 
@@ -173,6 +180,19 @@ def test_naive_journal_ts_does_not_crash(tmp_path: Path, admin_key: str) -> None
 def test_mutating_method_405(tmp_path: Path, admin_key: str) -> None:
     client = _app(tmp_path, enabled=True)
     assert client.post("/dashboard/seats", headers=_headers(admin_key)).status_code == 405
+
+def test_mutating_method_405_is_logged(
+    tmp_path: Path, admin_key: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R2/FS-014 §5: the 405 attempt is logged. Starlette raises 405
+    before any route handler, so only the ASGI middleware can see it."""
+    import logging
+
+    client = _app(tmp_path, enabled=True)
+    with caplog.at_level(logging.WARNING):
+        resp = client.post("/dashboard/seats", headers=_headers(admin_key))
+    assert resp.status_code == 405
+    assert "mutating attempt" in caplog.text
 
 
 def test_budget_stale_from_ledger_age(tmp_path: Path, admin_key: str) -> None:
