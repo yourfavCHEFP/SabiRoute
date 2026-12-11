@@ -578,6 +578,56 @@ class LocalFallbackConfig(BaseModel):
         return self
 
 
+class HedgingConfig(BaseModel):
+    """P-5 (phase 53): hedged requests. Off by default, per-route.
+
+    ``enabled: false`` means the trigger always refuses with ``disabled`` and
+    the request path is byte-identical to pre-feature behaviour. ``routes``
+    names the routing policies (aliases) hedging is allowed on; a route not
+    named here is never hedged, whatever the global flag says (D-P5-A).
+    ``delay_ms`` is the fixed wait before the hedge branch is sent; when
+    ``None`` the caller's measured p95 for the primary is used instead, and
+    with no measurement the trigger refuses rather than guessing.
+    """
+
+    enabled: bool = False
+    #: Routing-policy aliases hedging is permitted on. Empty = no route.
+    routes: tuple[str, ...] = ()
+    #: Fixed hedge delay in milliseconds; ``None`` = measured p95.
+    delay_ms: float | None = Field(default=None, gt=0)
+    #: Minimum latency samples before a measured p95 may be used.
+    min_samples: int = Field(default=20, ge=1)
+    #: Per-request cap on the hedge branch spend, in USD. ``None`` = unset:
+    #: a hedge whose second branch the caller cannot price is refused.
+    max_extra_cost_usd: Decimal | None = Field(default=None, ge=0)
+    #: Per-window cap on hedge branches per route, in USD. Slice 1 defines
+    #: the field; the window accumulator lands with slice 3 metering.
+    max_window_extra_cost_usd: Decimal | None = Field(default=None, ge=0)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    @field_validator("routes")
+    @classmethod
+    def validate_routes(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for entry in value:
+            name = entry.strip()
+            if not name:
+                raise ValueError("hedging.routes cannot contain an empty id")
+            if name in seen:
+                continue
+            seen.add(name)
+            cleaned.append(name)
+        return tuple(cleaned)
+
+    @model_validator(mode="after")
+    def validate_enabled(self) -> HedgingConfig:
+        """Enabled with no route is a config fault, not a silent no-op."""
+        if self.enabled and not self.routes:
+            raise ValueError("hedging.enabled requires at least one route id")
+        return self
+
+
 class QueueSettings(BaseModel):
     """FS-013 (phase 44): the durable offline queue. Off unless enabled.
 
@@ -689,6 +739,9 @@ class SabiRouteConfig(BaseModel):
     # FS-010 phase 41: local-model fallback. Off by default; while off the
     # request path is byte-identical to pre-feature behaviour.
     local_fallback: LocalFallbackConfig = Field(default_factory=LocalFallbackConfig)
+    # P-5 (phase 53): hedged requests. Off by default; while off the request
+    # path is byte-identical to pre-feature behaviour.
+    hedging: HedgingConfig = Field(default_factory=HedgingConfig)
     model_config = ConfigDict(extra="allow", frozen=True)
 
     @classmethod
