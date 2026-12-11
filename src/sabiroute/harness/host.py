@@ -12,6 +12,8 @@ and evidence providers interoperate without adapters.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from ..config.models import HarnessPlaneSettings
 from ..evidence import CapabilityEvidence, CapabilityResolution, EvidenceRecord
 from ..security.keys import ApiKeyBudget, ApiKeyRateLimit, ApiKeyRecord
@@ -24,4 +26,18 @@ __all__ = [
     "CapabilityResolution",
     "EvidenceRecord",
     "HarnessPlaneSettings",
+    "run_seat_cli",
 ]
+
+
+def run_seat_cli(argv: Sequence[str] | None = None) -> int:
+    """Run the host ``seat`` CLI handler.
+
+    This is the plugin's command surface. The import is lazy: ``seat_cli``
+    itself imports this package, so a module-level import would cycle.
+    Keeping the single gateway reachability point here means physical
+    extraction severs only this module.
+    """
+    from ..seat_cli import run
+
+    return run(argv)

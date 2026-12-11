@@ -135,7 +135,7 @@ def discover_plugins(
 
 def run_seat(argv: Sequence[str] | None = None) -> int:
     """Serve the plugin's ``seat`` command (lazy import avoids a cycle)."""
-    from ..seat_cli import run
+    from .host import run_seat_cli as run
 
     return run(argv)
 

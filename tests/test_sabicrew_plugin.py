@@ -171,13 +171,13 @@ def test_harness_couples_to_host_only_through_facade() -> None:
 
     Aggregate relative imports (``from ..``) or absolute ``sabiroute.``
     imports of sibling gateway modules are the extraction-blocking shape;
-    ``harness/host.py`` is the single sanctioned exception, plus the lazy
-    seat-CLI import in ``harness/plugin.py``.
+    ``harness/host.py`` is the single sanctioned exception (it also
+    hosts the lazy seat-CLI dispatch the plugin delegates to).
     """
     harness_dir = REPO / "src" / "sabiroute" / "harness"
     offenders: list[str] = []
     for module in sorted(harness_dir.glob("*.py")):
-        if module.name in {"host.py", "plugin.py"}:
+        if module.name == "host.py":
             continue
         text = module.read_text(encoding="utf-8")
         for lineno, line in enumerate(text.splitlines(), start=1):
