@@ -27,8 +27,10 @@ REPLAYING = "replaying"
 DELIVERED = "delivered"
 FAILED = "failed"
 EXPIRED = "expired"
+PAUSED = "paused"
+CANCELLED = "cancelled"
 
-STATES = (PENDING, REPLAYING, DELIVERED, FAILED, EXPIRED)
+STATES = (PENDING, REPLAYING, DELIVERED, FAILED, EXPIRED, PAUSED, CANCELLED)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS queue_entries (
@@ -317,6 +319,43 @@ class QueueStore:
         }
 
     # -- replay ---------------------------------------------------------
+
+    def get(self, queue_id: str) -> QueueEntry | None:
+        """One entry by id, or ``None``. The poll primitive for the job facade."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM queue_entries WHERE queue_id = ?", (queue_id,)
+            ).fetchone()
+        return _row(row) if row is not None else None
+
+    def _transition(
+        self, queue_id: str, *, to_state: str, from_states: tuple[str, ...]
+    ) -> QueueEntry:
+        """Single guarded UPDATE; refuses with a named kind, never a no-op."""
+        current = self.get(queue_id)
+        if current is None:
+            raise QueueError("unknown_job")
+        if current.state not in from_states:
+            raise QueueError("invalid_state", current.state)
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE queue_entries SET state = ? WHERE queue_id = ?",
+                (to_state, queue_id),
+            )
+        assert (updated := self.get(queue_id)) is not None
+        return updated
+
+    def pause(self, queue_id: str) -> QueueEntry:
+        """Hold a pending job out of drain. Paused jobs never replay."""
+        return self._transition(queue_id, to_state=PAUSED, from_states=(PENDING,))
+
+    def resume(self, queue_id: str) -> QueueEntry:
+        """Return a paused job to pending, eligible for drain again."""
+        return self._transition(queue_id, to_state=PENDING, from_states=(PAUSED,))
+
+    def cancel(self, queue_id: str) -> QueueEntry:
+        """Terminal: a pending or paused job will never replay."""
+        return self._transition(queue_id, to_state=CANCELLED, from_states=(PENDING, PAUSED))
 
     def drain(
         self,
