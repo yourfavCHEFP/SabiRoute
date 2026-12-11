@@ -1,7 +1,8 @@
 # SabiCrew plugin boundary
 
 Status: accepted boundary for the first extraction slice (2026-12-11);
-host contract made plugin-owned in the follow-up slice (see below).
+host contract made plugin-owned in the follow-up slice; gateway
+adapters moved to `seat_host.py` with an import-isolation proof.
 Implementation: `src/sabiroute/harness/plugin.py`.
 
 ## What SabiCrew is
@@ -38,11 +39,14 @@ forbidden.
 plugin-owned types (`SeatKeyRecord`, `SeatKeyBudget`,
 `SeatKeyRateLimit`, `CapabilityResolution`, `CapabilityChecker`,
 `HarnessPlaneView`) plus the lazy `seat_cli` dispatch. It imports no
-gateway types; gateway-side adapters in `seat_cli.py` convert between
-the contract and gateway types at the boundary. A test enforces that
+gateway types; gateway-side adapters in `seat_host.py` convert between
+the contract and gateway types at the boundary (`seat_cli.py` wires
+them; `UnavailableKeyIssuer`'s CLI-error surface stays there). A test enforces that
 no other harness module imports gateway internals, and that the
-contract types are not gateway re-exports. Severing `host.py` (plus
-its `seat_cli` adapters) is the physical extraction step.
+contract types are not gateway re-exports, and importing the plugin
+packages in a clean interpreter loads zero non-harness `sabiroute`
+modules. Severing `host.py` plus `seat_host.py` is the physical
+extraction step.
 
 
 ## Inside the plugin boundary
