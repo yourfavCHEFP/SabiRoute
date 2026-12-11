@@ -1,6 +1,6 @@
 # Harness Plane planning pack
 
-**What this is.** A plan to let SabiRoute users run **any coding harness with any model** through one control plane (working name *SabiCrew*): a declarative harness manifest, per-seat ephemeral keys, wire-level telemetry, safe configuration isolation, and interop with OpenRig. It was written after a hands-on teardown of OpenRig (Apache-2.0, commit `be696ea`), and follows the same document pattern as the earlier planning pack.
+**What this is.** A plan to let SabiRoute users run **any coding harness with any model** through one control plane (working name *SabiCrew*) — see [SABICREW_PLUGIN_BOUNDARY.md](SABICREW_PLUGIN_BOUNDARY.md) for the plugin registration, discovery and inside/outside boundary: a declarative harness manifest, per-seat ephemeral keys, wire-level telemetry, safe configuration isolation, and interop with OpenRig. It was written after a hands-on teardown of OpenRig (Apache-2.0, commit `be696ea`), and follows the same document pattern as the earlier planning pack.
 
 **Where it goes.** Unzip at the SabiRoute repository root. It only adds the folder `docs/planning/harness-plane/` and overwrites nothing. Commit it on its own, by path.
 

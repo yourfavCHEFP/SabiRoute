@@ -525,6 +525,7 @@ Options:
   config      Manage the local config file.
   free-tiers  Rank recorded capability probes; no network and no writes.
   seat        Connect a harness to an isolated seat; see `sabiroute seat --help`.
+ plugins List harness-plane plugins (SabiCrew); see `sabiroute plugins --help`.
 """
 
 
@@ -553,6 +554,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         from .seat_cli import run as run_seat_cli
 
         raise SystemExit(run_seat_cli(args[1:]))
+    if args and args[0] == "plugins":
+        from .harness.plugin import run_plugins_command
+
+        raise SystemExit(run_plugins_command(args[1:]))
     if args:
         print(CLI_USAGE, file=sys.stderr)
         raise SystemExit(f"Unknown arguments: {' '.join(args)}")

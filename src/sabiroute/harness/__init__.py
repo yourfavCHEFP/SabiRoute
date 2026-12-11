@@ -26,6 +26,16 @@ from .model import (
     parse_argv,
     template_variables,
 )
+from .plugin import (
+    BUILTIN_PLUGIN,
+    ENTRY_POINT_GROUP,
+    PLUGIN_API_VERSION,
+    HarnessPlugin,
+    HarnessPluginError,
+    discover_plugins,
+    sabicrew_main,
+    sabicrew_plugin,
+)
 from .render import (
     Journal,
     RenderRefused,
@@ -118,4 +128,12 @@ __all__ = [
     "parse_argv",
     "template_variables",
     "validate_manifest",
+ "BUILTIN_PLUGIN",
+ "ENTRY_POINT_GROUP",
+ "PLUGIN_API_VERSION",
+ "HarnessPlugin",
+ "HarnessPluginError",
+ "discover_plugins",
+ "sabicrew_main",
+ "sabicrew_plugin",
 ]
