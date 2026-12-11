@@ -510,6 +510,58 @@ class OutcomeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class DistillationSettings(BaseModel):
+    """P-4 (phase 52): traffic-distillation capture. Off by default.
+
+    Capture is opt-in per tenant and per route (D-P4-B): a tenant/route
+    pair is captured only when named in ``capture_routes``. Captured rows
+    go into the FS-011 outcome store as a ``DISTILLATION`` record carrying
+    the redacted prompt/response digests — never raw prompt text.
+    ``training_authorized`` is pinned false (D-P4-C): no setting here can
+    authorize training; that stays the Phase 13 gate's decision.
+    """
+
+    enabled: bool = False
+    #: ``tenant:route`` scopes capture is permitted for, e.g. ``acme:fast``.
+    capture_routes: tuple[str, ...] = ()
+    #: Redact captured text with the phase-17 secret masks before storing.
+    redact: bool = True
+    #: Pinned by spec, not a knob: training stays gated (Phase 13).
+    training_authorized: Literal[False] = False
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    @field_validator("capture_routes")
+    @classmethod
+    def validate_capture_routes(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for entry in value:
+            scope = entry.strip()
+            if not scope or ":" not in scope:
+                raise ValueError(
+                    "distillation.capture_routes entries must be 'tenant:route'"
+                )
+            tenant, _, route = scope.partition(":")
+            if not tenant.strip() or not route.strip():
+                raise ValueError(
+                    "distillation.capture_routes entries must be 'tenant:route'"
+                )
+            if scope in seen:
+                continue
+            seen.add(scope)
+            cleaned.append(scope)
+        return tuple(cleaned)
+
+    @model_validator(mode="after")
+    def validate_enabled(self) -> DistillationSettings:
+        """Enabled with no capture scope is a config fault, not a no-op."""
+        if self.enabled and not self.capture_routes:
+            raise ValueError(
+                "distillation.enabled requires at least one capture scope"
+            )
+        return self
+
+
 class ShadowEvalSettings(BaseModel):
     """FS-012 (phase 43): synthetic shadow evaluation. Off unless enabled.
 
@@ -731,6 +783,9 @@ class SabiRouteConfig(BaseModel):
     playground: PlaygroundSettings = Field(default_factory=PlaygroundSettings)
     # FS-011 (phase 42): outcome capture is off unless this section enables it.
     outcomes: OutcomeSettings = Field(default_factory=OutcomeSettings)
+    # P-4 (phase 52): distillation capture. Off by default; opt-in per
+    # tenant and route. training_authorized stays false (Phase 13 gate).
+    distillation: DistillationSettings = Field(default_factory=DistillationSettings)
     # FS-012: the shadow-evaluation runner is off unless this section enables
     # it, and it still refuses to run without an explicit cost ceiling.
     shadow_eval: ShadowEvalSettings = Field(default_factory=ShadowEvalSettings)
