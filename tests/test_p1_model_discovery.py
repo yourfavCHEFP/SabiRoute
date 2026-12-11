@@ -95,7 +95,12 @@ def test_report_serialises_counts_models_and_patch() -> None:
 
     assert payload["counts"]["new"] == 1
     assert payload["models"] == [
-        {"model": "a", "status": "new", "detail": "present upstream, absent from config"}
+        {
+            "model": "a",
+            "status": "new",
+            "detail": "present upstream, absent from config",
+            "capability": "unknown",
+        }
     ]
     assert "model_name: a" in payload["patch"]
 
@@ -112,6 +117,7 @@ def test_model_diff_and_report_defaults() -> None:
         "model": "a",
         "status": "new",
         "detail": "",
+        "capability": "unknown",
     }
     assert DiscoveryReport().counts() == {
         "new": 0,

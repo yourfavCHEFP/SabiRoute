@@ -1,4 +1,4 @@
-"""P-1 slice 1: read-only model discovery and a proposed config patch.
+"""P-1 slices 1-2: model discovery (fixture or live), probe, reviewed apply.
 
 The input is a provider ``/models`` listing (a JSON document the operator
 fetched, or a fixture). The output is a diff against the configured
@@ -25,10 +25,27 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-USAGE = """usage: sabiroute models discover --input <models.json> [--config <path>] [--json]
+from .live import (
+    CapabilityLevel,
+    ProbeResult,
+    ProbeTransport,
+    ProviderError,
+    fetch_models,
+    probe_model,
+)
 
-Read-only. Compares a provider /models listing against the configured
-model_list and prints the diff plus a proposed patch. Never writes config.
+USAGE = """usage: sabiroute models discover [--input <models.json> | --live --base-url <url>]
+                                 [--api-key <key>] [--probe] [--config <path>]
+                                 [--json] [--apply --yes]
+
+Read-only by default. Compares a provider /models listing (a fixture, or a
+live fetch with --live) against the configured model_list and prints the
+diff plus a proposed patch.
+
+  --probe   send one minimal real request per new model; only a successful
+            probe may label a model "verified". Costs a token per model.
+  --apply   write the proposed patch to the config file, after taking a
+            timestamped backup. Requires --yes; rolls back on any error.
 """
 
 
@@ -39,9 +56,15 @@ class ModelDiff:
     model: str
     status: str  # "new" | "unchanged" | "changed" | "removed"
     detail: str = ""
+    capability: str = "unknown"
 
     def as_dict(self) -> dict[str, str]:
-        return {"model": self.model, "status": self.status, "detail": self.detail}
+        return {
+            "model": self.model,
+            "status": self.status,
+            "detail": self.detail,
+            "capability": self.capability,
+        }
 
 
 @dataclass
@@ -97,7 +120,11 @@ def _configured(config: Mapping[str, Any]) -> dict[str, str]:
     return out
 
 
-def _proposed_patch(upstream: Sequence[str], configured: Mapping[str, str]) -> str:
+def _proposed_patch(
+    upstream: Sequence[str],
+    configured: Mapping[str, str],
+    api_base: str | None = None,
+) -> str:
     """A unified diff that only *adds* missing model_list rows."""
     if not upstream:
         return ""
@@ -111,6 +138,8 @@ def _proposed_patch(upstream: Sequence[str], configured: Mapping[str, str]) -> s
         after.append(f"  - model_name: {name}")
         after.append("    litellm_params:")
         after.append(f"      model: {name}")
+        if api_base:
+            after.append(f"      api_base: {api_base}")
     if after == before:
         return ""
     return "".join(
@@ -123,23 +152,92 @@ def _proposed_patch(upstream: Sequence[str], configured: Mapping[str, str]) -> s
     )
 
 
-def diff_models(upstream_payload: object, config: Mapping[str, Any]) -> DiscoveryReport:
-    """Compare an upstream listing against config; never mutates either."""
+def _capability_of(
+    capabilities: Mapping[str, CapabilityLevel | ProbeResult] | None,
+    name: str,
+) -> str:
+    if not capabilities or name not in capabilities:
+        return "unknown"
+    value = capabilities[name]
+    if isinstance(value, ProbeResult):
+        return value.level.value
+    return value.value
+
+
+def _normalise_base(url: str) -> str:
+    """Compare base URLs without a trailing slash or a case difference."""
+    return url.strip().rstrip("/").lower()
+
+
+def _first_api_base(config: Mapping[str, Any]) -> str | None:
+    """The first configured ``litellm_params.api_base``, if any."""
+    for entry in config.get("model_list") or []:
+        if isinstance(entry, Mapping):
+            params = entry.get("litellm_params") or {}
+            if isinstance(params, Mapping):
+                base = params.get("api_base")
+                if isinstance(base, str) and base:
+                    return base
+    return None
+
+
+def diff_models(
+    upstream_payload: object,
+    config: Mapping[str, Any],
+    capabilities: Mapping[str, CapabilityLevel | ProbeResult] | None = None,
+    base_url: str | None = None,
+) -> DiscoveryReport:
+    """Compare an upstream listing against config; never mutates either.
+
+    ``base_url`` is the provider the listing came from. When it is known, a
+    configured model pointing at a *different* ``api_base`` is ``changed``:
+    that is a real field comparison, not a guess. Without it, a listing
+    carries ids only, so nothing can be compared and no model is ``changed``.
+    """
     upstream = _upstream_ids(upstream_payload)
     configured = _configured(config)
     diffs: list[ModelDiff] = []
     for name in upstream:
+        capability = _capability_of(capabilities, name)
         if name not in configured:
-            diffs.append(ModelDiff(name, "new", "present upstream, absent from config"))
+            diffs.append(
+                ModelDiff(
+                    name,
+                    "new",
+                    "present upstream, absent from config",
+                    capability=capability,
+                )
+            )
+        elif (
+            base_url
+            and configured[name]
+            and _normalise_base(configured[name]) != (_normalise_base(base_url))
+        ):
+            diffs.append(
+                ModelDiff(
+                    name,
+                    "changed",
+                    f"configured api_base {configured[name]} differs from {base_url}",
+                    capability=capability,
+                )
+            )
         else:
-            diffs.append(ModelDiff(name, "unchanged"))
+            diffs.append(ModelDiff(name, "unchanged", capability=capability))
     for name in sorted(configured):
         if name not in upstream:
             diffs.append(
-                ModelDiff(name, "removed", "configured but absent upstream; not auto-deleted")
+                ModelDiff(
+                    name,
+                    "removed",
+                    "configured but absent upstream; not auto-deleted",
+                    capability=_capability_of(capabilities, name),
+                )
             )
     diffs.sort(key=lambda d: (d.status, d.model))
-    return DiscoveryReport(diffs=diffs, patch=_proposed_patch(upstream, configured))
+    return DiscoveryReport(
+        diffs=diffs,
+        patch=_proposed_patch(upstream, configured, api_base=_first_api_base(config)),
+    )
 
 
 def render_report(report: DiscoveryReport) -> str:
@@ -162,8 +260,73 @@ def render_report(report: DiscoveryReport) -> str:
     return "\n".join(lines)
 
 
+#: Name fragments that make a capability guess worth recording as INFERRED.
+#: A guess is never VERIFIED; only a successful probe is.
+_INFERENCE_HINTS: tuple[tuple[str, str], ...] = (
+    ("embed", "embeddings"),
+    ("rerank", "rerank"),
+    ("whisper", "audio-transcription"),
+    ("tts", "audio-speech"),
+    ("vision", "image-input"),
+    ("vl", "image-input"),
+    ("image", "image-generation"),
+    ("code", "code"),
+    ("coder", "code"),
+)
+
+
+def infer_capability(model: str) -> CapabilityLevel:
+    """A name-based guess. INFERRED when the name says something, else UNKNOWN."""
+    lowered = model.lower()
+    for fragment, _label in _INFERENCE_HINTS:
+        if fragment in lowered:
+            return CapabilityLevel.INFERRED
+    return CapabilityLevel.UNKNOWN
+
+
+def infer_capability_label(model: str) -> str:
+    """The human label behind ``infer_capability``; empty when unknown."""
+    lowered = model.lower()
+    for fragment, label in _INFERENCE_HINTS:
+        if fragment in lowered:
+            return label
+    return ""
+
+
+def derive_capabilities(
+    upstream_ids: Sequence[str],
+    probes: Mapping[str, ProbeResult] | None = None,
+) -> dict[str, CapabilityLevel]:
+    """Capability per model: a probe result wins, else the name heuristic."""
+    out: dict[str, CapabilityLevel] = {}
+    for name in upstream_ids:
+        probed = (probes or {}).get(name)
+        if probed is not None:
+            out[name] = probed.level
+        else:
+            out[name] = infer_capability(name)
+    return out
+
+
+def probe_models(
+    api_base: str,
+    models: Sequence[str],
+    *,
+    api_key: str | None = None,
+    transport: ProbeTransport | None = None,
+) -> dict[str, ProbeResult]:
+    """Probe each model in turn. A failure is recorded, never raised."""
+    out: dict[str, ProbeResult] = {}
+    for name in models:
+        inferred = infer_capability(name) is CapabilityLevel.INFERRED
+        out[name] = probe_model(
+            api_base, name, api_key=api_key, transport=transport, inferred=inferred
+        )
+    return out
+
+
 def run_models_discover(argv: Sequence[str]) -> int:
-    """CLI entry: ``sabiroute models discover --input <file> [--config <path>]``."""
+    """CLI entry: ``sabiroute models discover [--input <file> | --live ...]``."""
     import sys
 
     args = list(argv)
@@ -173,7 +336,13 @@ def run_models_discover(argv: Sequence[str]) -> int:
     rest = args[1:]
     input_path: str | None = None
     config_path: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
     as_json = False
+    live = False
+    do_probe = False
+    do_apply = False
+    confirmed = False
     i = 0
     while i < len(rest):
         token = rest[i]
@@ -183,17 +352,50 @@ def run_models_discover(argv: Sequence[str]) -> int:
         elif token == "--config" and i + 1 < len(rest):
             config_path = rest[i + 1]
             i += 2
+        elif token == "--base-url" and i + 1 < len(rest):
+            base_url = rest[i + 1]
+            i += 2
+        elif token == "--api-key" and i + 1 < len(rest):
+            api_key = rest[i + 1]
+            i += 2
         elif token == "--json":
             as_json = True
+            i += 1
+        elif token == "--live":
+            live = True
+            i += 1
+        elif token == "--probe":
+            do_probe = True
+            i += 1
+        elif token == "--apply":
+            do_apply = True
+            i += 1
+        elif token == "--yes":
+            confirmed = True
             i += 1
         else:
             print(USAGE, file=sys.stderr)
             return 2
-    if input_path is None:
+    if live and input_path is not None:
+        print("models discover: --live and --input are exclusive", file=sys.stderr)
+        return 2
+    if live and base_url is None:
+        print("models discover: --live requires --base-url", file=sys.stderr)
+        return 2
+    if not live and input_path is None:
         print(USAGE, file=sys.stderr)
         return 2
+    if do_apply and not confirmed:
+        print("models discover: --apply requires --yes", file=sys.stderr)
+        return 2
+    if do_apply and config_path is None:
+        print("models discover: --apply requires --config", file=sys.stderr)
+        return 2
     try:
-        payload = json.loads(Path(input_path).read_text(encoding="utf-8"))
+        if live:
+            payload: object = fetch_models(base_url or "", api_key=api_key)
+        else:
+            payload = json.loads(Path(input_path or "").read_text(encoding="utf-8"))
         if config_path is not None:
             raw = Path(config_path).read_text(encoding="utf-8")
             import yaml
@@ -203,22 +405,39 @@ def run_models_discover(argv: Sequence[str]) -> int:
             from ..config.loader import load_config
 
             config = load_config().model_dump()
-        report = diff_models(payload, config)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        capabilities: dict[str, CapabilityLevel] | None = None
+        if do_probe:
+            if base_url is None:
+                base_url = _first_api_base(config)
+            if base_url is None:
+                print("models discover: --probe needs --base-url", file=sys.stderr)
+                return 2
+            upstream = _upstream_ids(payload)
+            configured = _configured(config)
+            targets = [name for name in upstream if name not in configured]
+            capabilities = derive_capabilities(
+                upstream, probe_models(base_url, targets, api_key=api_key)
+            )
+        report = diff_models(payload, config, capabilities=capabilities, base_url=base_url)
+    except (OSError, ValueError, json.JSONDecodeError, ProviderError) as exc:
         print(f"models discover: {exc}", file=sys.stderr)
         return 2
+    if do_apply:
+        from .apply import ApplyError, apply_patch
+
+        try:
+            written = apply_patch(config_path or "", report.patch)
+        except ApplyError as exc:
+            print(f"models discover: apply failed: {exc}", file=sys.stderr)
+            return 1
+        if as_json:
+            print(json.dumps(report.as_dict(), indent=2, sort_keys=True))
+        else:
+            print(render_report(report))
+        print(f"applied to {written}")
+        return 0
     if as_json:
         print(json.dumps(report.as_dict(), indent=2, sort_keys=True))
     else:
         print(render_report(report))
     return 0
-
-
-__all__ = [
-    "DiscoveryReport",
-    "ModelDiff",
-    "USAGE",
-    "diff_models",
-    "render_report",
-    "run_models_discover",
-]
