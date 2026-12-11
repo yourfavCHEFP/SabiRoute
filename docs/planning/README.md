@@ -68,7 +68,7 @@ Tag claims `[Verified]` (checked in code, docs or a run, with file and line or U
 ## Status board (update as work progresses; agents set only "In review")
 Call the conductor anytime: `/sabi-build status`, `/sabi-build next` (or paste `prompts/10_conductor_paste_version.md`).
 
-**Board updated 2026-12-07.** Statuses below verified against `origin/main` merge history and the reports in `reports/`. Phases 21–30 (rows S0, D1, A-1..A-3, K-1..K-5, R-0..R-2b in `PHASE_MAP.md`) are merged; FS-001, FS-002, FS-003, FS-004, FS-005 and FS-007 are accepted per `APPROVALS.md` and `reports/READINESS-2026-12-05.md`.
+**Board updated 2026-12-11.** Statuses below verified against `origin/main` merge history and the reports in `reports/`. Phases 21-48 are built and merged; FS-001 to FS-015 are accepted per `APPROVALS.md`. The full suite on `main` at `31a4ffc` is 2889 passed / 17 skipped (environment-gated Redis and PostgreSQL only).
 
 | ID | Item | Document | Depends on | Spec accepted | Branch | Status |
 |---|---|---|---|---|---|---|
@@ -85,15 +85,15 @@ Call the conductor anytime: `/sabi-build status`, `/sabi-build next` (or paste `
 | R-0 | Harness discovery and verification (read-only) — phase 29 | harness-plane/prompts/21 | S0, D1 | n/a | | Done — merged #62; report `reports/R-0-HARNESS-DISCOVERY-2026-12-05.md` |
 | R-1 | Harness manifest v1: spec, validator, renderer, conformance, OpenCode reference — phase 30 | harness-plane/FS-007 (H0, H1, H4) | R-0, K-1 | Yes (FS-007) | feat/fs007-h4-h5 | Done — H0/H1 merged #62 (`reports/PHASE29-2026-12-05.md`, `PHASE30-2026-12-05.md`); H4 conformance runner merged #70 |
 | R-2 | Seats: keys, budgets, capability gate, wire telemetry, per-seat ledger, `seat connect` — phase 31 | harness-plane/FS-007 (H2, H3, H5) | R-1, A-1, A-2 | Yes (FS-007) | feat/fs007-h4-h5 | Done — H2/H3 merged #65; H5 `seat connect` merged #70 |
-| R-2b | Claude Code and Codex manifests — phase 32 | harness-plane/FS-007 (H6) | R-2, K-2, K-3 | Yes (FS-007) | | Not started |
-| B-1 | Memory trust boundary (feature 5) — phase 33 | ADR-001 + FS-006 | K-3, A-1 | Yes (FS-006 accepted 2026-12-07) | | In progress — ADR-001 primitives merged #63; TBR-10 in-memory store merged #71; remaining scope per FS-006 lifecycle section |
-| B-2 | Memory lifecycle controls (feature 8) — phase 34 | FS-006 | B-1 | Yes (accepted 2026-12-07) | feat/phase34-memory-lifecycle | In review — report `reports/PHASE34-2026-12-07.md` |
-| B-3 | Opt-in cross-client memory MVP (feature 6) — phase 35 | FS-006 | B-2 | Yes (accepted 2026-12-07) | | Authorised after B-2; build plan `reports/PLAN-35-40-2026-12-07.md` — factory rig executes |
-| L-1 | Tool-call firewall via controlled MCP proxy (feature 10) | later ADR | B-3 | No | | Deferred |
-| L-2 | Local-model fallback (split from feature 12) | FS-010 (accepted) | A-3 | No | | Accepted — authorised to build |
-| L-3 | Outcome capture API (feature 7) | FS-011 (accepted) | B-3 | No | | Accepted — authorised to build |
-| L-4 | Shadow evaluation, synthetic harness only (feature 11) | FS-012 (accepted) | A-1 | No | | Accepted — authorised to build |
-| L-5 | Durable offline queue (feature 12) | FS-013 (accepted) | L-2 | No | | Accepted — authorised to build |
+| R-2b | Claude Code and Codex manifests - phase 32 | harness-plane/FS-007 (H6) | R-2, K-2, K-3 | Yes (FS-007) | | Done - manifests in `src/sabiroute/harness/manifests/`; merged #62 |
+| B-1 | Memory trust boundary (feature 5) - phase 33 | ADR-001 + FS-006 | K-3, A-1 | Yes (FS-006 accepted 2026-12-07) | | Done - ADR-001 primitives #63; TBR-10 #71; FS-006 lifecycle #77/#88 |
+| B-2 | Memory lifecycle controls (feature 8) - phase 34 | FS-006 | B-1 | Yes (accepted 2026-12-07) | feat/phase34-memory-lifecycle | Done - merged #77; report `reports/PHASE34-2026-12-07.md` |
+| B-3 | Opt-in cross-client memory MVP (feature 6) - phase 35 | FS-006 | B-2 | Yes (accepted 2026-12-07) | | Done - merged #88 |
+| L-1 | Tool-call firewall via controlled MCP proxy (feature 10) | ADR-003 | B-3 | Yes (ADR-003) | | Done - merged #87; report `reports/PHASE40-2026-12-08.md` |
+| L-2 | Local-model fallback (split from feature 12) | FS-010 (accepted) | A-3 | Yes | | Done - merged #96; streaming fallback fails closed (recorded gap) |
+| L-3 | Outcome capture API (feature 7) | FS-011 (accepted) | B-3 | Yes | | Done - merged #94; report `reports/PHASE42-2026-12-09.md` |
+| L-4 | Shadow evaluation, synthetic harness only (feature 11) | FS-012 (accepted) | A-1 | Yes | | Done - merged #95; report `reports/PHASE43-2026-12-09.md` |
+| L-5 | Durable offline queue (feature 12) | FS-013 (accepted) | L-2 | Yes | | Done - merged #96; report `reports/PHASE44-2026-12-09.md` |
 
 ## Keeping these documents honest
 Change a status line only through `APPROVALS.md`. When reality disagrees with a document, fix the document in its own commit and note why. Do not renumber existing roadmap phases.
