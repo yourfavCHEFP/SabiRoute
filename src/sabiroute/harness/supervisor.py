@@ -35,8 +35,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Protocol, cast
 
-from ..security.keys import ApiKeyRateLimit
 from .errors import HarnessManifestError
+from .host import ApiKeyRateLimit
 from .model import FULL_ACCESS_MODES, HarnessManifest
 from .render import (
     Journal,

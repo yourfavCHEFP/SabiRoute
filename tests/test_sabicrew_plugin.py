@@ -164,3 +164,41 @@ def test_pyproject_registers_plugin_and_script() -> None:
     assert groups["sabiroute.harness_plugins"]["sabicrew"] == (
         "sabiroute.harness.plugin:sabicrew_plugin"
     )
+
+
+def test_harness_couples_to_host_only_through_facade() -> None:
+    """Every module outside harness/host.py must stay host-import free.
+
+    Aggregate relative imports (``from ..``) or absolute ``sabiroute.``
+    imports of sibling gateway modules are the extraction-blocking shape;
+    ``harness/host.py`` is the single sanctioned exception, plus the lazy
+    seat-CLI import in ``harness/plugin.py``.
+    """
+    harness_dir = REPO / "src" / "sabiroute" / "harness"
+    offenders: list[str] = []
+    for module in sorted(harness_dir.glob("*.py")):
+        if module.name in {"host.py", "plugin.py"}:
+            continue
+        text = module.read_text(encoding="utf-8")
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            stripped = line.strip()
+            if stripped.startswith("from ..") or stripped.startswith(
+                "from sabiroute."
+            ):
+                offenders.append(f"{module.name}:{lineno}: {stripped}")
+    assert offenders == []
+
+
+def test_host_facade_reexports_gateway_types_by_identity() -> None:
+    from sabiroute.config.models import HarnessPlaneSettings as GatewaySettings
+    from sabiroute.evidence import CapabilityEvidence as GatewayEvidence
+    from sabiroute.harness.host import (
+        ApiKeyBudget,
+        CapabilityEvidence,
+        HarnessPlaneSettings,
+    )
+    from sabiroute.security.keys import ApiKeyBudget as GatewayBudget
+
+    assert HarnessPlaneSettings is GatewaySettings
+    assert CapabilityEvidence is GatewayEvidence
+    assert ApiKeyBudget is GatewayBudget

@@ -21,10 +21,15 @@ from decimal import Decimal
 from typing import Protocol
 from uuid import uuid4
 
-from ..config.models import HarnessPlaneSettings
-from ..evidence import CapabilityEvidence, CapabilityResolution
-from ..security.keys import ApiKeyBudget, ApiKeyRateLimit, ApiKeyRecord
 from .errors import HarnessManifestError
+from .host import (
+    ApiKeyBudget,
+    ApiKeyRateLimit,
+    ApiKeyRecord,
+    CapabilityEvidence,
+    CapabilityResolution,
+    HarnessPlaneSettings,
+)
 from .model import PROTOCOL_KINDS, HarnessManifest
 
 #: Capability names used by format-1 manifests and their A-1 counterparts.
