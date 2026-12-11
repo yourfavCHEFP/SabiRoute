@@ -23,12 +23,12 @@ from uuid import uuid4
 
 from .errors import HarnessManifestError
 from .host import (
-    ApiKeyBudget,
-    ApiKeyRateLimit,
-    ApiKeyRecord,
-    CapabilityEvidence,
+    CapabilityChecker,
     CapabilityResolution,
-    HarnessPlaneSettings,
+    HarnessPlaneView,
+    SeatKeyBudget,
+    SeatKeyRateLimit,
+    SeatKeyRecord,
 )
 from .model import PROTOCOL_KINDS, HarnessManifest
 
@@ -126,8 +126,8 @@ class SeatBudget:
     daily_tokens: int | None = None
     monthly_tokens: int | None = None
 
-    def to_api_key_budget(self) -> ApiKeyBudget:
-        return ApiKeyBudget(
+    def to_seat_key_budget(self) -> SeatKeyBudget:
+        return SeatKeyBudget(
             daily_tokens=self.daily_tokens,
             monthly_tokens=self.monthly_tokens,
             daily_cost_usd=self.daily_cost_usd,
@@ -181,13 +181,31 @@ class KeyIssuer(Protocol):
         allowed_models: tuple[str, ...],
         metadata: dict[str, str],
         now: datetime,
-    ) -> tuple[ApiKeyRecord, str]: ...
+    ) -> tuple[SeatKeyRecord, str]: ...
 
-    def set_budget(self, key_id: str, budget: ApiKeyBudget) -> bool: ...
+    def set_budget(self, key_id: str, budget: SeatKeyBudget) -> bool: ...
 
-    def set_rate_limit(self, key_id: str, limit: ApiKeyRateLimit) -> bool: ...
+    def set_rate_limit(self, key_id: str, limit: SeatKeyRateLimit) -> bool: ...
 
     def revoke(self, key_id: str, at: datetime) -> bool: ...
+
+
+class _NoEvidence:
+    """Default checker when no evidence is wired: every pair is unknown."""
+
+    def resolve(
+        self,
+        deployment_id: str,
+        capability: str,
+        *,
+        now: datetime | None = None,
+    ) -> CapabilityResolution:
+        return CapabilityResolution(
+            deployment_id=deployment_id,
+            capability=capability,
+            status="unknown",
+            reason_code="evidence_missing",
+        )
 
 
 class SeatService:
@@ -196,17 +214,19 @@ class SeatService:
     def __init__(
         self,
         *,
-        settings: HarnessPlaneSettings,
+        settings: HarnessPlaneView,
         store: SeatStore,
         key_issuer: KeyIssuer,
-        evidence: CapabilityEvidence | None = None,
+        evidence: CapabilityChecker | None = None,
         allowed_protocols: frozenset[str] | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
-        self.settings = settings
+        # Accept the gateway settings object at the host boundary; the
+        # plugin only ever reads the contract view (host.py is the seam).
+        self.settings = HarnessPlaneView.from_settings(settings)
         self.store = store
         self.key_issuer = key_issuer
-        self.evidence = evidence if evidence is not None else CapabilityEvidence()
+        self.evidence = evidence if evidence is not None else _NoEvidence()
         self.allowed_protocols = (
             frozenset(PROTOCOL_KINDS) if allowed_protocols is None else allowed_protocols
         )
@@ -247,7 +267,9 @@ class SeatService:
                 required = required is not None
             if not required:
                 continue
-            resolution = self.evidence.resolve(virtual_model, capability, now=now)
+            resolution = CapabilityResolution.from_any(
+                self.evidence.resolve(virtual_model, capability, now=now)
+            )
             resolutions.append(resolution)
             if resolution.grants_eligibility:
                 continue
@@ -285,7 +307,7 @@ class SeatService:
         created_by: str,
         permission_profile: str | None = None,
         budget: SeatBudget | None = None,
-        rate_limit: ApiKeyRateLimit | None = None,
+        rate_limit: SeatKeyRateLimit | None = None,
         allow_unverified: bool = False,
         escalation_reason: str | None = None,
     ) -> tuple[SeatRecord, str]:
@@ -329,11 +351,11 @@ class SeatService:
         # SeatRefused, never a ValueError with an active key left behind.
         if budget is not None:
             try:
-                api_key_budget = budget.to_api_key_budget()
+                seat_key_budget = budget.to_seat_key_budget()
             except ValueError as exc:
                 raise SeatRefused("invalid_budget", "budget", str(exc)) from exc
         else:
-            api_key_budget = None
+            seat_key_budget = None
 
         profile = permission_profile or self._least_privilege(manifest)
         seat = SeatRecord(
@@ -361,8 +383,8 @@ class SeatService:
                 now=now,
             )
             key_id = key_record.key_id
-            if api_key_budget is not None and not self.key_issuer.set_budget(
-                key_id, api_key_budget
+            if seat_key_budget is not None and not self.key_issuer.set_budget(
+                key_id, seat_key_budget
             ):
                 raise SeatRefused(
                     "budget_binding_failed", "budget", "Could not bind the seat budget."

@@ -32,19 +32,19 @@ import subprocess
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
 from .host import (
-    ApiKeyBudget,
-    ApiKeyRateLimit,
-    ApiKeyRecord,
-    CapabilityEvidence,
-    EvidenceRecord,
-    HarnessPlaneSettings,
+    CapabilityChecker,
+    CapabilityResolution,
+    HarnessPlaneView,
+    SeatKeyBudget,
+    SeatKeyRateLimit,
+    SeatKeyRecord,
 )
 from .model import HarnessManifest
 from .render import Journal, SeatContext, render_manifest, seat_environment
@@ -645,8 +645,8 @@ class _MemoryKeyIssuer:
 
     def __init__(self) -> None:
         self.records: dict[str, _IssuedKey] = {}
-        self.budgets: dict[str, ApiKeyBudget] = {}
-        self.limits: dict[str, ApiKeyRateLimit] = {}
+        self.budgets: dict[str, SeatKeyBudget] = {}
+        self.limits: dict[str, SeatKeyRateLimit] = {}
         self.revoked: list[tuple[str, datetime]] = []
 
     def issue_seat_key(
@@ -657,9 +657,9 @@ class _MemoryKeyIssuer:
         allowed_models: tuple[str, ...],
         metadata: dict[str, str],
         now: datetime,
-    ) -> tuple[ApiKeyRecord, str]:
+    ) -> tuple[SeatKeyRecord, str]:
         key_id = f"conformance-{uuid4().hex}"
-        record = ApiKeyRecord(
+        record = SeatKeyRecord(
             key_id=key_id,
             key_hash="sha256:synthetic-conformance",
             project_id=project_id,
@@ -679,11 +679,11 @@ class _MemoryKeyIssuer:
         )
         return record, f"sr_live_{key_id}_synthetic"
 
-    def set_budget(self, key_id: str, budget: ApiKeyBudget) -> bool:
+    def set_budget(self, key_id: str, budget: SeatKeyBudget) -> bool:
         self.budgets[key_id] = budget
         return True
 
-    def set_rate_limit(self, key_id: str, limit: ApiKeyRateLimit) -> bool:
+    def set_rate_limit(self, key_id: str, limit: SeatKeyRateLimit) -> bool:
         self.limits[key_id] = limit
         return True
 
@@ -916,22 +916,28 @@ def _global_config_hashes(paths: Sequence[Path]) -> dict[str, str]:
     return result
 
 
-def _verification_evidence(model: str, now: datetime) -> CapabilityEvidence:
-    """Synthetic A-1 rows: conformance tests the harness, not evidence storage."""
-    return CapabilityEvidence(
-        [
-            EvidenceRecord(
-                deployment_id=model,
-                capability=capability,
-                claim="verified",
-                source="test",
-                evidence_sha256=f"sha256:conformance-{capability}",
-                verified_at=now,
-                expires_at=now + timedelta(days=1),
-            )
-            for capability in ("tool_use", "streaming", "long_context")
-        ]
-    )
+class _VerifiedEvidence:
+    """Synthetic checker: every pair resolves verified, unexpired."""
+
+    def resolve(
+        self,
+        deployment_id: str,
+        capability: str,
+        *,
+        now: datetime | None = None,
+    ) -> CapabilityResolution:
+        return CapabilityResolution(
+            deployment_id=deployment_id,
+            capability=capability,
+            status="verified",
+            reason_code="verified",
+            evidence_id=f"sha256:conformance-{capability}",
+        )
+
+
+def _verification_evidence(model: str, now: datetime) -> CapabilityChecker:
+    """Synthetic A-1 check: conformance tests the harness, not evidence storage."""
+    return _VerifiedEvidence()
 
 
 def _seat_for(
@@ -943,9 +949,9 @@ def _seat_for(
 ) -> tuple[SeatRecord, str, SeatService]:
     issuer = _MemoryKeyIssuer()
     service = SeatService(
-        settings=HarnessPlaneSettings(
+        settings=HarnessPlaneView(
             enabled=True,
-            registry_paths=[],
+            registry_paths=(),
             seat_key_ttl_seconds=3600,
             max_seats_per_project=8,
         ),
@@ -955,7 +961,7 @@ def _seat_for(
         allowed_protocols=frozenset(manifest.protocols),
         now=lambda: now,
     )
-    # ApiKeyBudget refuses non-positive monetary ceilings ($0 is not a valid
+    # SeatKeyBudget refuses non-positive monetary ceilings ($0 is not a valid
     # stored budget), so the cap is one token per day/month. Combined with the
     # loopback-only upstream and the zero-cost assertion below, real spend is
     # impossible: there is no route from this seat to a paid provider.
@@ -966,7 +972,7 @@ def _seat_for(
         home_path=str(home),
         created_by="conformance-runner",
         budget=SeatBudget(daily_tokens=1, monthly_tokens=1),
-        rate_limit=ApiKeyRateLimit(requests_per_minute=10, burst_capacity=10),
+        rate_limit=SeatKeyRateLimit(requests_per_minute=10, burst_capacity=10),
     )
     return seat, plaintext, service
 

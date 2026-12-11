@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Literal, Protocol
 
-from .host import HarnessPlaneSettings
+from .host import HarnessPlaneView
 
 if TYPE_CHECKING:
     from .seats import SeatKeyBinding, SeatRecord, SeatService
@@ -165,12 +165,12 @@ class SeatTelemetry:
  def __init__(
   self,
   *,
-  settings: HarnessPlaneSettings,
+  settings: HarnessPlaneView,
   store: TelemetryStore,
   seats: SeatService,
   now: Callable[[], datetime] | None = None,
  ) -> None:
-  self.settings = settings
+  self.settings = HarnessPlaneView.from_settings(settings)
   self.store = store
   self.seats = seats
   self._clock = now or (lambda: datetime.now(UTC))
