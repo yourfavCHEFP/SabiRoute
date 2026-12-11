@@ -1,0 +1,166 @@
+"""SabiCrew plugin boundary: discovery, closed failure, CLI, entry points."""
+
+from __future__ import annotations
+
+import json
+import tomllib
+from importlib.metadata import EntryPoint
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from sabiroute.harness.plugin import (
+    BUILTIN_PLUGIN,
+    ENTRY_POINT_GROUP,
+    PLUGIN_API_VERSION,
+    HarnessPlugin,
+    HarnessPluginError,
+    discover_plugins,
+    run_plugins_command,
+    sabicrew_plugin,
+)
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def _point(name: str, loader: object) -> EntryPoint:
+    point = EntryPoint(name=name, value="tests.fake:value", group=ENTRY_POINT_GROUP)
+    object.__setattr__(point, "load", loader)  # type: ignore[arg-type]
+    return point
+
+
+def _discover(points: list[EntryPoint]) -> tuple[HarnessPlugin, ...]:
+    return discover_plugins(points)
+
+
+def test_builtin_descriptor() -> None:
+    plugin = sabicrew_plugin()
+    assert plugin is BUILTIN_PLUGIN
+    assert plugin.name == "sabicrew"
+    assert plugin.api_version == PLUGIN_API_VERSION == 1
+    assert plugin.cli_command == "seat"
+    assert plugin.version
+
+
+class _Module:
+    SABIROUTE_HARNESS_PLUGIN = HarnessPlugin(
+        name="mod-harness",
+        version="1.0",
+        api_version=PLUGIN_API_VERSION,
+        cli_command="mod",
+    )
+
+
+class _WithGetter:
+    @staticmethod
+    def get_harness_plugin() -> HarnessPlugin:
+        return HarnessPlugin(
+            name="getter-harness",
+            version="1.0",
+            api_version=PLUGIN_API_VERSION,
+            cli_command="getter",
+        )
+
+
+def test_discovery_factory_descriptor_and_module_attribute() -> None:
+    external = HarnessPlugin(
+        name="other-harness",
+        version="2.0",
+        api_version=PLUGIN_API_VERSION,
+        cli_command="other",
+    )
+    plugins = _discover(
+        [
+            _point("other-harness", lambda: external),
+            _point("mod-harness", lambda: _Module),
+            _point("getter-harness", lambda: _WithGetter),
+            _point("direct", lambda: BUILTIN_PLUGIN),
+        ]
+    )
+    assert [p.name for p in plugins] == [
+        "getter-harness",
+        "mod-harness",
+        "other-harness",
+        "sabicrew",
+    ]
+
+
+def test_discovery_refuses_incompatible_api() -> None:
+    bad = HarnessPlugin(name="bad", version="1", api_version=99, cli_command="bad")
+    with pytest.raises(HarnessPluginError, match="api_version"):
+        _discover([_point("bad", lambda: bad)])
+
+
+def test_discovery_refuses_garbage() -> None:
+    with pytest.raises(HarnessPluginError):
+        _discover([_point("garbage", lambda: 42)])
+
+
+def test_discovery_refuses_broken_load() -> None:
+    def boom() -> object:
+        raise ImportError("boom")
+
+    with pytest.raises(HarnessPluginError, match="failed to load"):
+        _discover([_point("broken", boom)])
+
+
+def test_discovery_refuses_conflicting_registration() -> None:
+    impostor = HarnessPlugin(
+        name="sabicrew",
+        version="9.9",
+        api_version=PLUGIN_API_VERSION,
+        cli_command="seat",
+    )
+    with pytest.raises(HarnessPluginError, match="conflicting"):
+        _discover([_point("sabicrew", lambda: impostor)])
+
+
+def test_descriptor_rejects_empty_fields() -> None:
+    with pytest.raises(HarnessPluginError):
+        HarnessPlugin(name=" ", version="1", api_version=1, cli_command="x")
+
+
+def test_plugins_command_json_text_and_unknown(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert run_plugins_command(["--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload[0]["name"] == "sabicrew"
+    assert payload[0]["cli_command"] == "seat"
+
+    assert run_plugins_command([]) == 0
+    assert "sabicrew" in capsys.readouterr().out
+
+    assert run_plugins_command(["--bogus"]) == 2
+    assert "unknown arguments" in capsys.readouterr().err
+
+
+def test_plugins_command_surfaces_discovery_failure(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with patch(
+        "sabiroute.harness.plugin.discover_plugins",
+        side_effect=HarnessPluginError("kaboom"),
+    ):
+        assert run_plugins_command(["--json"]) == 2
+    assert "kaboom" in capsys.readouterr().err
+
+
+def test_sabicrew_main_delegates_to_seat_run() -> None:
+    from sabiroute.harness.plugin import sabicrew_main
+
+    with patch("sabiroute.seat_cli.run", return_value=7) as run:
+        assert sabicrew_main(["registry"]) == 7
+    run.assert_called_once_with(["registry"])
+
+
+def test_pyproject_registers_plugin_and_script() -> None:
+    data = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    assert data["project"]["scripts"]["sabicrew"] == (
+        "sabiroute.harness.plugin:sabicrew_main"
+    )
+    groups = data["project"]["entry-points"]
+    assert groups["sabiroute.harness_plugins"]["sabicrew"] == (
+        "sabiroute.harness.plugin:sabicrew_plugin"
+    )
