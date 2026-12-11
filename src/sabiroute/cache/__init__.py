@@ -1,4 +1,4 @@
-"""TBR-12 response cache and TBR-16 media cache (both off by default)."""
+"""TBR-12 response cache, TBR-16 media cache, P-2 semantic layer (all off)."""
 
 from .media_cache import (
     MEDIA_CACHE_HEADER,
@@ -13,6 +13,14 @@ from .response_cache import (
     cache_key,
     cacheability,
 )
+from .semantic_cache import (
+    SEMANTIC_HIT,
+    SIMILARITY_HEADER,
+    SemanticCache,
+    SemanticCachePolicy,
+    cosine_similarity,
+    embed_for_lookup,
+)
 
 __all__ = [
     "CACHE_HEADER",
@@ -22,6 +30,12 @@ __all__ = [
     "media_digest",
     "ResponseCache",
     "ResponseCachePolicy",
+    "SEMANTIC_HIT",
+    "SIMILARITY_HEADER",
+    "SemanticCache",
+    "SemanticCachePolicy",
+    "cosine_similarity",
+    "embed_for_lookup",
     "cache_key",
     "cacheability",
 ]
