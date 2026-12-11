@@ -524,6 +524,7 @@ Options:
               Dry run by default; see `sabiroute setup --help`.
   config      Manage the local config file.
   free-tiers  Rank recorded capability probes; no network and no writes.
+  models Discover provider models and propose a config patch; read-only.
   seat        Connect a harness to an isolated seat; see `sabiroute seat --help`.
 """
 
@@ -549,6 +550,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         from .freepool.rankings import run_free_tiers
 
         raise SystemExit(run_free_tiers(args[1:]))
+    if args and args[0] == "models":
+        # P-1 (phase 50): read-only discovery; never writes config.
+        from .onboarding import run_models_discover
+
+        raise SystemExit(run_models_discover(args[1:]))
     if args and args[0] == "seat":
         from .seat_cli import run as run_seat_cli
 
