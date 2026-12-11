@@ -72,7 +72,7 @@ def test_admin_authentication_is_unavailable_without_a_configured_key(
     monkeypatch.delenv("SABIROUTE_ADMIN_KEY", raising=False)
 
     with pytest.raises(HTTPException) as excinfo:
-        asyncio.run(require_admin_key(_credentials()))
+        asyncio.run(require_admin_key(_request(None), _credentials()))
 
     assert excinfo.value.status_code == 503
     assert excinfo.value.detail["error"]["type"] == "authentication_unavailable"
