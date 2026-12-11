@@ -1,33 +1,181 @@
-"""Host contracts available to the SabiCrew harness plane.
+"""Plugin-owned host contract for the SabiCrew harness plane.
 
-The harness implementation consumes a small set of gateway-owned value
-types. Centralising those imports keeps the physical plugin-extraction
-boundary auditable (and, eventually, severable) in one module instead of
-spread across seats, telemetry, conformance, and supervisor code.
+The harness implementation consumes only the frozen contract types defined
+here. These are deliberately *not* re-exports of gateway types: when the
+plugin is physically extracted, only the gateway-side adapters (in
+``seat_cli``) change. Inside the plugin, seat keys, budgets, rate limits,
+capability resolutions and plane settings are plain values with the same
+validation the gateway applies, so a fake issuer or checker in a test
+satisfies the contract without importing gateway internals.
 
-These are deliberately re-exports, not copies: key/budget/evidence types
-must retain identity with the gateway's own types so host stores, issuers,
-and evidence providers interoperate without adapters.
+The one sanctioned gateway reachability left in this module is the lazy
+``seat_cli`` dispatch in :func:`run_seat_cli` (the plugin's command
+surface), kept lazy because ``seat_cli`` itself imports this package.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-
-from ..config.models import HarnessPlaneSettings
-from ..evidence import CapabilityEvidence, CapabilityResolution, EvidenceRecord
-from ..security.keys import ApiKeyBudget, ApiKeyRateLimit, ApiKeyRecord
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, Protocol
 
 __all__ = [
-    "ApiKeyBudget",
-    "ApiKeyRateLimit",
-    "ApiKeyRecord",
-    "CapabilityEvidence",
+    "CapabilityChecker",
     "CapabilityResolution",
-    "EvidenceRecord",
-    "HarnessPlaneSettings",
+    "HarnessPlaneView",
+    "SeatKeyBudget",
+    "SeatKeyRateLimit",
+    "SeatKeyRecord",
     "run_seat_cli",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class SeatKeyRecord:
+    """Persistable, non-secret seat-key metadata (plugin contract view)."""
+
+    key_id: str
+    key_hash: str
+    project_id: str
+    name: str
+    created_at: datetime
+    revoked_at: datetime | None = None
+    metadata: dict[str, Any] | None = None
+    lineage_id: str | None = None
+    allowed_models: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SeatKeyRateLimit:
+    """Per-key token-bucket refill rate and maximum burst, in requests."""
+
+    requests_per_minute: int
+    burst_capacity: int
+
+    def __post_init__(self) -> None:
+        if self.requests_per_minute < 1 or self.burst_capacity < 1:
+            raise ValueError("Rate limits and burst capacity must be positive integers.")
+
+
+@dataclass(frozen=True, slots=True)
+class SeatKeyBudget:
+    """Optional per-key daily and monthly token/USD ceilings."""
+
+    daily_tokens: int | None = None
+    monthly_tokens: int | None = None
+    daily_cost_usd: Decimal | None = None
+    monthly_cost_usd: Decimal | None = None
+
+    def __post_init__(self) -> None:
+        if all(
+            value is None
+            for value in (
+                self.daily_tokens,
+                self.monthly_tokens,
+                self.daily_cost_usd,
+                self.monthly_cost_usd,
+            )
+        ):
+            raise ValueError("At least one budget limit must be configured.")
+        if any(
+            value is not None and value < 1
+            for value in (self.daily_tokens, self.monthly_tokens)
+        ):
+            raise ValueError("Token budgets must be positive integers.")
+        if any(
+            value is not None and value <= 0
+            for value in (self.daily_cost_usd, self.monthly_cost_usd)
+        ):
+            raise ValueError("Monetary budgets must be positive.")
+
+
+@dataclass(frozen=True, slots=True)
+class CapabilityResolution:
+    """Request-time answer for one (deployment, capability) pair."""
+
+    deployment_id: str
+    capability: str
+    status: str
+    reason_code: str
+    evidence_id: str | None = None
+    conflicting_evidence_ids: tuple[str, ...] = ()
+
+    @property
+    def grants_eligibility(self) -> bool:
+        """True only for a verified row from an eligible source."""
+        return self.status == "verified"
+
+    @classmethod
+    def from_any(cls, resolution: Any) -> CapabilityResolution:
+        """Copy the contract fields off any resolution-shaped object.
+
+        Gateway-side checkers return their own resolution type; the plugin
+        never imports it, so the adapter crosses the boundary by fields.
+        """
+        if isinstance(resolution, cls):
+            return resolution
+        return cls(
+            deployment_id=str(resolution.deployment_id),
+            capability=str(resolution.capability),
+            status=str(resolution.status),
+            reason_code=str(resolution.reason_code),
+            evidence_id=resolution.evidence_id,
+            conflicting_evidence_ids=tuple(resolution.conflicting_evidence_ids or ()),
+        )
+
+
+class CapabilityChecker(Protocol):
+    """Resolve one (deployment, capability) pair to a contract resolution."""
+
+    def resolve(
+        self,
+        deployment_id: str,
+        capability: str,
+        *,
+        now: datetime | None = None,
+    ) -> CapabilityResolution: ...
+
+
+@dataclass(frozen=True, slots=True)
+class HarnessPlaneView:
+    """Plugin-owned projection of the gateway's harness-plane settings.
+
+    Carries only the knobs the plugin reads. Built from the gateway's
+    settings object by :meth:`from_settings` (duck-typed, so this module
+    never imports the gateway config model).
+    """
+
+    enabled: bool = False
+    registry_paths: tuple[str, ...] = ()
+    catalog_paths: tuple[str, ...] = ()
+    seat_key_ttl_seconds: int = 43200
+    max_seats_per_project: int = 8
+    restart_cap: int = 3
+    ready_idle_window_s: int = 30
+    ready_blocked_refusals: int = 3
+    ready_timeout_s: int = 60
+    journal_retention_days: int = 30
+    team_budget_cap_usd: str | None = None
+
+    @classmethod
+    def from_settings(cls, settings: Any) -> HarnessPlaneView:
+        if isinstance(settings, cls):
+            return settings
+        return cls(
+            enabled=bool(getattr(settings, "enabled", False)),
+            registry_paths=tuple(getattr(settings, "registry_paths", ()) or ()),
+            catalog_paths=tuple(getattr(settings, "catalog_paths", ()) or ()),
+            seat_key_ttl_seconds=int(getattr(settings, "seat_key_ttl_seconds", 43200)),
+            max_seats_per_project=int(getattr(settings, "max_seats_per_project", 8)),
+            restart_cap=int(getattr(settings, "restart_cap", 3)),
+            ready_idle_window_s=int(getattr(settings, "ready_idle_window_s", 30)),
+            ready_blocked_refusals=int(getattr(settings, "ready_blocked_refusals", 3)),
+            ready_timeout_s=int(getattr(settings, "ready_timeout_s", 60)),
+            journal_retention_days=int(getattr(settings, "journal_retention_days", 30)),
+            team_budget_cap_usd=getattr(settings, "team_budget_cap_usd", None),
+        )
 
 
 def run_seat_cli(argv: Sequence[str] | None = None) -> int:

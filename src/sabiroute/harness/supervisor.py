@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 from .errors import HarnessManifestError
-from .host import ApiKeyRateLimit
+from .host import HarnessPlaneView, SeatKeyRateLimit
 from .model import FULL_ACCESS_MODES, HarnessManifest
 from .render import (
     Journal,
@@ -932,7 +932,7 @@ def _seat_budget(raw: str | None) -> SeatBudget | None:
     return SeatBudget(daily_cost_usd=value)
 
 
-def _rate_limit(raw: str | None) -> ApiKeyRateLimit | None:
+def _rate_limit(raw: str | None) -> SeatKeyRateLimit | None:
     """Parse ``--rate-limit <rpm>[/<burst>]`` into the key rate limit (§6.3)."""
 
     if raw is None:
@@ -950,7 +950,7 @@ def _rate_limit(raw: str | None) -> ApiKeyRateLimit | None:
         raise SupervisorRefused(
             "invalid_rate_limit", "--rate-limit values must be positive"
         )
-    return ApiKeyRateLimit(requests_per_minute=rpm, burst_capacity=burst)
+    return SeatKeyRateLimit(requests_per_minute=rpm, burst_capacity=burst)
 
 
 # --- the daemon (§1) ---------------------------------------------------------
@@ -961,7 +961,7 @@ class DaemonOptions:
     project: str
     project_dir: Path
     state_dir: Path
-    settings: Any  # HarnessPlaneSettings
+    settings: Any  # HarnessPlaneView
     service: SeatService
     telemetry_store: TelemetryStore
     spawner: Any  # PtySpawner | ScriptedSpawner
@@ -977,7 +977,7 @@ class SupervisorDaemon:
     """Per-project daemon state machine; socket transport is pluggable."""
 
     def __init__(self, options: DaemonOptions) -> None:
-        self.options = options
+        self.options = replace(options, settings=HarnessPlaneView.from_settings(options.settings))
         self.root = options.project_dir / SABIROUTE_DIR
         self.lock_path = self.root / LOCK_NAME
         self.socket_path = self.root / SOCKET_NAME

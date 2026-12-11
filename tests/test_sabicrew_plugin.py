@@ -189,16 +189,55 @@ def test_harness_couples_to_host_only_through_facade() -> None:
     assert offenders == []
 
 
-def test_host_facade_reexports_gateway_types_by_identity() -> None:
+def test_host_contract_types_are_plugin_owned_not_gateway_reexports() -> None:
+    """host.py must define its own contract types, not alias gateway ones.
+
+    Identity re-exports were the extraction-blocking shape: severing the
+    plugin would have forced copies. The contract types are plugin-owned;
+    gateway adapters in seat_cli convert at the boundary.
+    """
+    import sabiroute.harness.host as host
     from sabiroute.config.models import HarnessPlaneSettings as GatewaySettings
     from sabiroute.evidence import CapabilityEvidence as GatewayEvidence
-    from sabiroute.harness.host import (
-        ApiKeyBudget,
-        CapabilityEvidence,
-        HarnessPlaneSettings,
-    )
+    from sabiroute.evidence import CapabilityResolution as GatewayResolution
     from sabiroute.security.keys import ApiKeyBudget as GatewayBudget
+    from sabiroute.security.keys import ApiKeyRateLimit as GatewayLimit
+    from sabiroute.security.keys import ApiKeyRecord as GatewayRecord
 
-    assert HarnessPlaneSettings is GatewaySettings
-    assert CapabilityEvidence is GatewayEvidence
-    assert ApiKeyBudget is GatewayBudget
+    assert host.SeatKeyBudget is not GatewayBudget
+    assert host.SeatKeyRateLimit is not GatewayLimit
+    assert host.SeatKeyRecord is not GatewayRecord
+    assert host.CapabilityResolution is not GatewayResolution
+    assert GatewaySettings is not host.HarnessPlaneView
+    # The gateway evidence class is not the plugin checker protocol.
+    assert GatewayEvidence is not host.CapabilityChecker
+
+
+def test_host_contract_validation_and_settings_projection() -> None:
+    from decimal import Decimal
+
+    import pytest
+
+    from sabiroute.config.models import HarnessPlaneSettings
+    from sabiroute.harness.host import (
+        HarnessPlaneView,
+        SeatKeyBudget,
+        SeatKeyRateLimit,
+    )
+
+    with pytest.raises(ValueError):
+        SeatKeyBudget()
+    with pytest.raises(ValueError):
+        SeatKeyBudget(daily_cost_usd=Decimal("0"))
+    with pytest.raises(ValueError):
+        SeatKeyRateLimit(requests_per_minute=0, burst_capacity=1)
+    assert SeatKeyBudget(daily_tokens=10).daily_tokens == 10
+
+    view = HarnessPlaneView.from_settings(
+        HarnessPlaneSettings(enabled=True, seat_key_ttl_seconds=60, max_seats_per_project=2)
+    )
+    assert view.enabled is True
+    assert view.seat_key_ttl_seconds == 60
+    assert view.max_seats_per_project == 2
+    assert view.registry_paths == ()
+    assert HarnessPlaneView.from_settings(view) is view
