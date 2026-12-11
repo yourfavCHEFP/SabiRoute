@@ -551,53 +551,59 @@ merged in #115-#117 is built but not authorised; it stays off by default. The
 owner's decision is pending and no further Phase 49 work will start until it is
 recorded.*
 
-## Parking lot P-1, P-2, P-4..P-8: **Proposed (awaiting owner, 2026-12-11)**
+## Parking lot P-1, P-2, P-4..P-8: **Accepted (2026-12-11, owner)**
 
-Seven specs drafted 2026-12-11 in `docs/planning/parking-lot/`. None is
-authorised to build. Signing a block below authorises that spec's build in its
-stated slice order, one PR per slice, each off-by-default.
+Seven specs drafted 2026-12-11 in `docs/planning/parking-lot/`. The owner
+approved all seven on 2026-12-11 ("Approve all"). Each is authorised to build
+in its stated slice order, one PR per slice, each off-by-default. Phase numbers
+are assigned in `PHASE_MAP.md` (50-56).
 
 ### P-1 - Automatic model onboarding (`parking-lot/P-1_automatic_model_onboarding.md`)
-- [ ] D-P1-A: discovery is read-only and patch-only.
-- [ ] D-P1-B: capability metadata is `inferred` until a probe confirms it.
-- [ ] D-P1-C: no auto-enable; the owner applies the patch.
-- [ ] P-1 is authorised to build.
+- [x] D-P1-A: discovery is read-only and patch-only.
+- [x] D-P1-B: capability metadata is `inferred` until a probe confirms it.
+- [x] D-P1-C: no auto-enable; the owner applies the patch.
+- [x] P-1 is authorised to build.
 
 ### P-2 - Semantic caching (`parking-lot/P-2_semantic_caching.md`)
-- [ ] D-P2-A: exact-match first; semantic layer second and separate.
-- [ ] D-P2-B: both layers off by default.
-- [ ] D-P2-C: never cache `temperature > 0` or tool-bearing requests.
-- [ ] D-P2-D: per-tenant scope; no cross-tenant hit.
-- [ ] P-2 is authorised to build.
+- [x] D-P2-A: exact-match first; semantic layer second and separate.
+- [x] D-P2-B: both layers off by default.
+- [x] D-P2-C: never cache `temperature > 0` or tool-bearing requests.
+- [x] D-P2-D: per-tenant scope; no cross-tenant hit.
+- [x] P-2 is authorised to build.
 
 ### P-4 - Traffic distillation (`parking-lot/P-4_traffic_distillation.md`)
-- [ ] D-P4-A: capture only; no training in this phase.
-- [ ] D-P4-B: opt-in per tenant and route.
-- [ ] D-P4-C: the Phase 13 gate is unchanged.
-- [ ] P-4 is authorised to build.
+- [x] D-P4-A: capture only; no training in this phase.
+- [x] D-P4-B: opt-in per tenant and route.
+- [x] D-P4-C: the Phase 13 gate is unchanged.
+- [x] P-4 is authorised to build.
 
 ### P-5 - Hedged requests (`parking-lot/P-5_hedged_requests.md`)
-- [ ] D-P5-A: off by default, per-route flag.
-- [ ] D-P5-B: idempotent requests only.
-- [ ] D-P5-C: a per-request and per-window cost cap.
-- [ ] P-5 is authorised to build.
+- [x] D-P5-A: off by default, per-route flag.
+- [x] D-P5-B: idempotent requests only.
+- [x] D-P5-C: a per-request and per-window cost cap.
+- [x] P-5 is authorised to build.
 
 ### P-6 - Tenant RBAC, SSO (`parking-lot/P-6_tenant_rbac_sso.md`)
-- [ ] D-P6-A: three roles (viewer, operator, admin).
-- [ ] D-P6-B: OIDC with a local admin fallback.
-- [ ] D-P6-C: append-only audit of admin writes.
-- [ ] P-6 is authorised to build.
+- [x] D-P6-A: three roles (viewer, operator, admin).
+- [x] D-P6-B: OIDC with a local admin fallback.
+- [x] D-P6-C: append-only audit of admin writes.
+- [x] P-6 is authorised to build.
 
 ### P-7 - Batch scheduler (`parking-lot/P-7_batch_scheduler.md`)
-- [ ] D-P7-A: build only when an async workload exists.
-- [ ] D-P7-B: reuse the FS-013 queue, no second store.
-- [ ] D-P7-C: bounded concurrency and budget enforcement.
-- [ ] P-7 is authorised to build.
+- [x] D-P7-A: build only when an async workload exists.
+- [x] D-P7-B: reuse the FS-013 queue, no second store.
+- [x] D-P7-C: bounded concurrency and budget enforcement.
+- [x] P-7 is authorised to build.
 
 ### P-8 - Credits, payments (`parking-lot/P-8_credits_payments.md`)
-- [ ] D-P8-A: ledger only; no payment processing.
-- [ ] D-P8-B: margin is billing-only, never routing.
-- [ ] D-P8-C: A2A hook off until a recorded contracts/tax/fraud review.
-- [ ] P-8 is authorised to build.
+- [x] D-P8-A: ledger only; no payment processing.
+- [x] D-P8-B: margin is billing-only, never routing.
+- [x] D-P8-C: A2A hook off until a recorded contracts/tax/fraud review.
+- [x] P-8 is authorised to build.
 
-Approved by: ____________________ Date: __________ Conditions: __________
+Approved by: SabiRoute owner Date: 2026-12-11 Conditions: none. Build in each
+spec's slice order, one PR per slice, each off-by-default.
+
+*Recording note 2026-12-11: transcribed from the owner's verbatim reply
+"Approve all" to the seven-spec approval question. The acceptance is the
+owner's; the agent recorded it and did not author it.*
