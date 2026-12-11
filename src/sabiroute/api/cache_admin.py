@@ -1,4 +1,4 @@
-"""TBR-12 — read-only response-cache status.
+"""TBR-12/P-2 (phase 51) — response-cache status, entry list and clear.
 
 D-12-E: counts and ages only. No cached body, no request body, no key is ever
 returned by this route. It sits under ``/admin/*`` and inherits
@@ -20,6 +20,7 @@ router = APIRouter(
     dependencies=[Depends(require_admin_key)],
 )
 
+
 def _cache(request: Request) -> ResponseCache:
     gateway = getattr(request.app.state, "gateway", None)
     cache: ResponseCache | None = getattr(gateway, "response_cache", None)
@@ -35,9 +36,11 @@ def _cache(request: Request) -> ResponseCache:
         )
     return cache
 
+
 def _media_cache(request: Request) -> MediaCache | None:
     gateway = getattr(request.app.state, "gateway", None)
     return getattr(gateway, "media_cache", None)
+
 
 @router.get("/admin/cache/status")
 def cache_status(request: Request) -> dict[str, Any]:
@@ -51,5 +54,18 @@ def cache_status(request: Request) -> dict[str, Any]:
     media = _media_cache(request)
     body["media"] = media.status() if media is not None else None
     return body
+
+
+@router.get("/admin/cache")
+def cache_entries(request: Request) -> dict[str, Any]:
+    """P-2: key digest, deployment, hits, original request id and age."""
+    return {"entries": _cache(request).list_entries()}
+
+
+@router.delete("/admin/cache")
+def cache_clear(request: Request) -> dict[str, Any]:
+    """P-2: drop every cached response; report how many were removed."""
+    return {"cleared": _cache(request).clear()}
+
 
 __all__ = ["router"]

@@ -45,6 +45,7 @@ BYPASS_TEMPERATURE = "temperature"
 BYPASS_UNPRICED = "unpriced"
 BYPASS_UNKNOWN_MODEL = "unknown_model"
 
+
 class ResponseCachePolicy(BaseModel):
     """TBR-12 config. Disabled by default; enabling it is an explicit change."""
 
@@ -53,6 +54,7 @@ class ResponseCachePolicy(BaseModel):
     ttl_seconds: float = Field(default=300.0, gt=0)
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+
 @dataclass(frozen=True)
 class CacheEntry:
     """One stored response. The body is the provider's JSON, unmodified."""
@@ -60,6 +62,9 @@ class CacheEntry:
     body: dict[str, Any]
     deployment: str
     stored_at: float
+    request_id: str | None = None
+    hits: int = 0
+
 
 @dataclass
 class CacheStats:
@@ -74,6 +79,7 @@ class CacheStats:
 
     def bypass(self, reason: str) -> None:
         self.bypasses[reason] = self.bypasses.get(reason, 0) + 1
+
 
 def cache_key(
     *,
@@ -103,6 +109,7 @@ def cache_key(
     )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
+
 def cacheability(
     *,
     stream: bool,
@@ -129,6 +136,7 @@ def cacheability(
     if not priced:
         return BYPASS_UNPRICED
     return None
+
 
 class ResponseCache:
     """A bounded LRU with TTL. Thread-safe; every method is O(1) amortised."""
@@ -160,21 +168,61 @@ class ResponseCache:
                 return None
             self._entries.move_to_end(key)
             self.stats.hits += 1
-            return entry
+            served = CacheEntry(
+                body=entry.body,
+                deployment=entry.deployment,
+                stored_at=entry.stored_at,
+                request_id=entry.request_id,
+                hits=entry.hits + 1,
+            )
+            self._entries[key] = served
+            return served
 
-    def put(self, key: str, body: dict[str, Any], deployment: str) -> None:
+    def put(
+        self,
+        key: str,
+        body: dict[str, Any],
+        deployment: str,
+        request_id: str | None = None,
+    ) -> None:
         """Store a successful response, evicting the oldest entry if full."""
         if not self.enabled:
             return
         with self._lock:
             self._entries[key] = CacheEntry(
-                body=body, deployment=deployment, stored_at=time.monotonic()
+                body=body,
+                deployment=deployment,
+                stored_at=time.monotonic(),
+                request_id=request_id,
             )
             self._entries.move_to_end(key)
             self.stats.stores += 1
             while len(self._entries) > self.policy.max_entries:
                 self._entries.popitem(last=False)
                 self.stats.evictions += 1
+
+    def list_entries(self) -> list[dict[str, Any]]:
+        """P-2: key digest, deployment, hits and age per entry. No bodies."""
+        now = time.monotonic()
+        with self._lock:
+            rows = [
+                dict(
+                    key=key[:12],
+                    deployment=e.deployment,
+                    hits=e.hits,
+                    request_id=e.request_id,
+                    age_seconds=round(now - e.stored_at, 3),
+                )
+                for key, e in self._entries.items()
+            ]
+        return sorted(rows, key=lambda r: r["key"])
+
+    def clear(self) -> int:
+        """P-2: drop every entry; return how many were removed."""
+        with self._lock:
+            n = len(self._entries)
+            self._entries.clear()
+        return n
 
     def record_bypass(self, reason: str) -> None:
         with self._lock:
@@ -200,10 +248,9 @@ class ResponseCache:
                 "evictions": self.stats.evictions,
                 "expirations": self.stats.expirations,
                 "bypasses": dict(sorted(self.stats.bypasses.items())),
-                "oldest_entry_age_seconds": (
-                    round(oldest, 3) if oldest is not None else None
-                ),
+                "oldest_entry_age_seconds": (round(oldest, 3) if oldest is not None else None),
             }
+
 
 __all__ = [
     "BYPASS_DISABLED",

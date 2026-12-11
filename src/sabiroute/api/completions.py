@@ -2193,6 +2193,7 @@ async def chat_completions(
                     "X-SabiRoute-Policy": policy.name,
                     "X-SabiRoute-Attempt": "0",
                     CACHE_HEADER: "hit",
+                    "X-SabiRoute-Cache-Original-Request": cached.request_id or "",
                 }
                 if isinstance(body, dict) and tool_allowlist is not None:
                     body, tool_decisions = apply_to_body(body, tool_allowlist)
@@ -3046,7 +3047,7 @@ async def chat_completions(
         if state.response_cache is not None:
             if cache_key_value is not None and isinstance(body, dict):
                 state.response_cache.put(
-                    cache_key_value, body, route_decision.deployment
+                    cache_key_value, body, route_decision.deployment, request_id=request_id
                 )
                 success_headers[CACHE_HEADER] = "miss"
             else:
