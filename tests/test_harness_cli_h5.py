@@ -450,3 +450,88 @@ def test_builtin_matrix_reports_opencode_tested() -> None:
     spec.loader.exec_module(module)
     rows = module.generated_rows(load_registry())
     assert "| OpenCode | opencode | openai_chat | **tested** | 2.4.5 |" in rows
+
+
+def test_connect_exec_message_runs_headless(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def runner(command: Any, environment: Any, cwd: Path) -> int:
+        captured["command"] = tuple(command)
+        captured["environment"] = dict(environment)
+        return 0
+
+    deps, store, issuer, _, _ = make_deps(tmp_path, runner=runner)
+    code = run(
+        [
+            "connect",
+            "opencode",
+            "--model",
+            MODEL,
+            "--exec",
+            "--message",
+            "hello seat",
+            "--json",
+        ],
+        deps=deps,
+    )
+    capsys.readouterr()
+    assert code == 0
+    assert captured["command"] == ("opencode", "run", "hello seat")
+    assert store.seats
+    assert issuer.revoked
+
+
+def test_connect_message_without_exec_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deps, store, issuer, _, _ = make_deps(tmp_path)
+    code = run(
+        ["connect", "opencode", "--model", MODEL, "--message", "hi"], deps=deps
+    )
+    captured = capsys.readouterr()
+    assert code == 64
+    assert "--message requires --exec" in captured.err
+    assert store.seats == {}
+    assert issuer.records == {}
+
+
+def test_connect_message_empty_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deps, store, issuer, _, _ = make_deps(tmp_path)
+    code = run(
+        ["connect", "opencode", "--model", MODEL, "--exec", "--message", "  "],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 64
+    assert "--message requires a non-empty value" in captured.err
+    assert store.seats == {}
+    assert issuer.records == {}
+
+
+def test_connect_message_unsupported_harness_refuses_before_key(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest_dir = tmp_path / "manifests"
+    manifest_dir.mkdir()
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "src/sabiroute/harness/manifests/opencode.harness.yaml"
+    )
+    document = yaml.safe_load(source.read_text())
+    document["launch"].pop("prompt_argv", None)
+    (manifest_dir / "opencode.harness.yaml").write_text(yaml.safe_dump(document))
+    deps, store, issuer, _, _ = make_deps(tmp_path)
+    deps.registry = load_registry(builtin_dir=manifest_dir)
+    code = run(
+        ["connect", "opencode", "--model", MODEL, "--exec", "--message", "hi"],
+        deps=deps,
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "headless_unsupported" in captured.err
+    assert store.seats == {}
+    assert issuer.records == {}

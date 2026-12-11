@@ -920,3 +920,26 @@ class TestSchemaExport:
             mutate(document)
             assert not list(validator.iter_errors(document)), mutate.__name__
             assert validate_manifest(document) != [], mutate.__name__
+
+
+def test_builtin_manifests_declare_prompt_argv() -> None:
+    expected = {
+        "claude-code.harness.yaml": ("-p",),
+        "codex.harness.yaml": ("exec",),
+        "opencode.harness.yaml": ("run",),
+    }
+    for name, prompt_argv in expected.items():
+        manifest = HarnessManifest.from_mapping(load_example(name))
+        assert manifest.launch_prompt_argv == prompt_argv
+
+
+def test_prompt_argv_refuses_seat_key_and_empty() -> None:
+    document = load_example("opencode.harness.yaml")
+    document["launch"]["prompt_argv"] = ["{{seat.key}}"]
+    errors = validate_manifest(document)
+    assert any("seat.key" in error and "prompt_argv" in error for error in errors)
+
+    document = load_example("opencode.harness.yaml")
+    document["launch"]["prompt_argv"] = []
+    errors = validate_manifest(document)
+    assert any("prompt_argv" in error for error in errors)

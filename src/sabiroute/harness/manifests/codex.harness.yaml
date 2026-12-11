@@ -34,6 +34,7 @@ connect:
     method: config_file
 launch:
   argv: ["codex"]
+  prompt_argv: ["exec"]
   cwd: "{{seat.cwd}}"
   env:
     CODEX_HOME: "{{seat.home}}/codex"

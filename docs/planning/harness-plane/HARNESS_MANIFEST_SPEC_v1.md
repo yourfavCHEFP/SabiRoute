@@ -23,7 +23,7 @@ A **harness manifest** is a small YAML data file that teaches SabiRoute how to c
 | `connect.env` | no | Environment variables set for the seat. May use `{{seat.key}}` |
 | `connect.files` | no | Files rendered into the seat home: `path` (relative, no `..`, no absolute, no `~`), `mode` (`0600` default or `0644`), `template` |
 | `connect.model` | no | How the model is selected: `method` is `env`, `flag`, `config_file` or `none` |
-| `launch` | yes | `argv` (list, first item a bare command name or absolute path, never a shell), `cwd`, `env` |
+| `launch` | yes | `argv` (list, first item a bare command name or absolute path, never a shell), `prompt_argv` (optional headless flags; the prompt follows as one argument), `cwd`, `env` |
 | `ready` | no | `kind`: `process`, `stdout_regex` or `none` |
 | `permissions` | yes | `default` names a mode in `modes`; each mode may add `argv_append`. The default must be a least-privilege mode, never full access |
 | `guidance` | no | `mode`: `none` or `managed_block` (opt-in file block with markers) |

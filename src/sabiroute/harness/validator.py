@@ -288,6 +288,21 @@ def _check_launch(document: Mapping[str, Any], errors: list[str]) -> None:
         return
     _check_unknown_keys("launch", launch, LAUNCH_FIELDS, errors)
     _check_argv("launch.argv", launch.get("argv"), errors)
+    if "prompt_argv" in launch:
+        # Appended flags, not an entry point: no shell check on the first
+        # item, but every item still refuses seat.key and unknown variables.
+        prompt_argv = launch["prompt_argv"]
+        if not isinstance(prompt_argv, list) or not prompt_argv:
+            errors.append(
+                "launch.prompt_argv must be a non-empty list of non-empty strings"
+            )
+        else:
+            _check_argv(
+                "launch.prompt_argv",
+                ["x"] + prompt_argv,
+                errors,
+                entry_point=False,
+            )
     if "cwd" in launch and not isinstance(launch["cwd"], str):
         errors.append("launch.cwd must be a string")
     _check_env("launch.env", launch.get("env", {}), errors)

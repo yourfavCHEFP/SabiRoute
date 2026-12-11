@@ -93,8 +93,12 @@ def validate(doc):
     if not isinstance(ln, dict): errs.append("launch is required")
     else:
         for k in ln:
-            if k not in ("argv", "cwd", "env"): errs.append(f"launch.{k}: unknown field")
+            if k not in ("argv", "cwd", "env", "prompt_argv"): errs.append(f"launch.{k}: unknown field")
         check_argv("launch.argv", ln.get("argv"), errs)
+        if "prompt_argv" in ln:
+            pa = ln["prompt_argv"]
+            check_argv("launch.prompt_argv",
+                       ["x"] + list(pa) if isinstance(pa, list) else pa, errs)
         check_env("launch.env", ln.get("env", {}), errs, allow_key=True)
     rd = doc.get("ready")
     if rd is not None and (not isinstance(rd, dict) or rd.get("kind") not in ("process", "stdout_regex", "none")): errs.append("ready.kind must be process, stdout_regex or none")
