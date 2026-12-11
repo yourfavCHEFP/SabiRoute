@@ -80,6 +80,9 @@ Options:
   --daily-cost-usd <n>    Bind a daily USD budget to the seat key.
   --daily-tokens <n>      Bind a daily token budget to the seat key.
   --exec                  Run the harness in the foreground.
+  --message <text> With --exec, run headlessly: the manifest's
+  launch.prompt_argv replaces the interactive launch and the text is
+  passed as one prompt argument.
   --print                 Dry run (default).
   --json                  Emit a machine-readable result.
   -h, --help              Show this help.
@@ -159,6 +162,7 @@ class ConnectOptions:
     daily_tokens: int | None
     execute: bool
     json_output: bool
+    message: str | None = None
 
 
 @dataclass
@@ -475,6 +479,7 @@ def _parse(argv: Sequence[str]) -> ConnectOptions | None:
         "--config",
         "--daily-cost-usd",
         "--daily-tokens",
+        "--message",
     }
     positional: list[str] = []
     index = 0
@@ -496,6 +501,14 @@ def _parse(argv: Sequence[str]) -> ConnectOptions | None:
         raise CliError("usage", "seat connect accepts exactly one harness id")
     if "--exec" in rest and "--print" in rest:
         raise CliError("usage", "--exec and --print are mutually exclusive")
+    message = _option(rest, "--message") if "--message" in rest else None
+    if "--message" in rest:
+        if message is None or not message.strip():
+            raise CliError("usage", "--message requires a non-empty value")
+        if "--exec" not in rest:
+            raise CliError(
+                "usage", "--message requires --exec; a dry run cannot send a prompt"
+            )
     model = _option(rest, "--model")
     if not model:
         raise CliError("usage", "--model is required")
@@ -517,6 +530,7 @@ def _parse(argv: Sequence[str]) -> ConnectOptions | None:
         daily_tokens=_parse_int(_option(rest, "--daily-tokens"), "--daily-tokens"),
         execute="--exec" in rest,
         json_output="--json" in rest,
+        message=message,
     )
 
 
@@ -643,10 +657,20 @@ def _plan(
     else:
         environment = seat_environment(manifest, context)
     argv = list(manifest.launch_argv)
+    if options.message is not None:
+        if not manifest.launch_prompt_argv:
+            raise CliError(
+                "headless_unsupported",
+                f"harness {manifest.id} declares no launch.prompt_argv; "
+                "--message is unavailable",
+            )
+        argv.extend(render_text(item, context) for item in manifest.launch_prompt_argv)
     profile = seat.permission_profile if seat is not None else manifest.permissions_default
     mode = manifest.mode(profile)
     if mode is not None:
         argv.extend(render_text(item, context) for item in mode.argv_append)
+    if options.message is not None:
+        argv.append(options.message)
     cwd = (
         Path(render_text(manifest.launch_cwd, context)) if manifest.launch_cwd else deps.project_dir
     )
@@ -751,6 +775,16 @@ def _connect(options: ConnectOptions, deps: SeatCliDependencies) -> int:
         )
     entry = deps.registry.resolve(options.harness)
     manifest = entry.manifest
+    if options.message is not None and not manifest.launch_prompt_argv:
+        raise CliError(
+            "headless_unsupported",
+            f"harness {manifest.id} declares no launch.prompt_argv; "
+            "--message is unavailable",
+        )
+    if options.message is not None and not options.execute:
+        raise CliError(
+            "usage", "--message requires --exec; a dry run cannot send a prompt"
+        )
     if deps.known_models is not None and options.model not in deps.known_models:
         raise CliError(
             "unknown_model",

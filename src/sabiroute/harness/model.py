@@ -132,7 +132,7 @@ REQUIRES_FIELDS: frozenset[str] = frozenset(
 CONNECT_FIELDS: frozenset[str] = frozenset({"env", "files", "model"})
 CONNECT_FILE_FIELDS: frozenset[str] = frozenset({"path", "mode", "template"})
 CONNECT_MODEL_FIELDS: frozenset[str] = frozenset({"method"})
-LAUNCH_FIELDS: frozenset[str] = frozenset({"argv", "cwd", "env"})
+LAUNCH_FIELDS: frozenset[str] = frozenset({"argv", "cwd", "env", "prompt_argv"})
 RESUME_FIELDS: frozenset[str] = frozenset({"kind", "harness_version", "protocols_tested"})
 
 
@@ -297,6 +297,10 @@ class HarnessManifest:
     connect_model_method: str | None = None
     launch_cwd: str | None = None
     launch_env: Mapping[str, str] = field(default_factory=dict)
+    #: Headless launch: the flags that put this harness into one-shot mode,
+    #: after which the prompt is appended as a single argument. Empty means
+    #: the harness has no declared headless form, so ``--message`` is refused.
+    launch_prompt_argv: tuple[str, ...] = ()
     ready_kind: str | None = None
     guidance_mode: str = "none"
     resume: Mapping[str, Any] | None = None
@@ -400,6 +404,7 @@ class HarnessManifest:
             connect_model_method=(connect.get("model") or {}).get("method"),
             launch_cwd=launch.get("cwd"),
             launch_env=dict(launch.get("env") or {}),
+            launch_prompt_argv=tuple(launch.get("prompt_argv") or ()),
             ready_kind=ready.get("kind"),
             guidance_mode=guidance.get("mode", "none"),
             resume=document.get("resume"),

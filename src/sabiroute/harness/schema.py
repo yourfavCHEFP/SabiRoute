@@ -229,6 +229,7 @@ def _build_schema() -> dict[str, Any]:
                 "required": ["argv"],
                 "properties": {
                     "argv": _argv_schema(entry_point=True),
+                    "prompt_argv": _argv_schema(entry_point=False),
                     "cwd": {"type": "string"},
                     "env": _env_schema(),
                 },

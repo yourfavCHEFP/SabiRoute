@@ -238,6 +238,20 @@
             "pattern": "^[A-Z_][A-Z0-9_]*$"
           },
           "type": "object"
+        },
+        "prompt_argv": {
+          "items": {
+            "allOf": [
+              {
+                "pattern": "^(?![\\s\\S]*\\{\\{\\s*seat\\.key\\s*\\}\\})"
+              }
+            ],
+            "minLength": 1,
+            "pattern": "^(?![\\s\\S]*\\{\\{\\s*(?!(?:gateway\\.base_url|gateway\\.openai_base_url|seat\\.cwd|seat\\.home|seat\\.id|seat\\.key|seat\\.model|seat\\.name)\\s*\\}\\})[a-zA-Z_.]+\\s*\\}\\})",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
         }
       },
       "required": [

@@ -40,6 +40,7 @@ connect:
     method: config_file
 launch:
   argv: ["opencode"]
+  prompt_argv: ["run"]
   cwd: "{{seat.cwd}}"
   env:
     OPENCODE_CONFIG: "{{seat.home}}/opencode/opencode.json" # [Unverified] confirm the variable name in R-0
