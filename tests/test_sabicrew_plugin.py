@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import tomllib
 from importlib.metadata import EntryPoint
 from pathlib import Path
@@ -241,3 +243,37 @@ def test_host_contract_validation_and_settings_projection() -> None:
     assert view.max_seats_per_project == 2
     assert view.registry_paths == ()
     assert HarnessPlaneView.from_settings(view) is view
+
+
+def test_plugin_imports_without_gateway_modules() -> None:
+    """Importing the plugin must not load any non-harness sabiroute module.
+
+    Runs in a clean subprocess (the test session itself has already loaded
+    gateway modules). The plugin packages import cleanly; seat_cli and
+    seat_host (the host side of the seam) stay unloaded.
+    """
+    code = (
+        "import sys\n"
+        "import sabiroute.harness\n"
+        "import sabiroute.harness.conformance\n"
+        "import sabiroute.harness.host\n"
+        "import sabiroute.harness.plugin\n"
+        "import sabiroute.harness.seats\n"
+        "import sabiroute.harness.supervisor\n"
+        "import sabiroute.harness.telemetry\n"
+        "loaded = sorted(\n"
+        "    m for m in sys.modules\n"
+        "    if m.startswith('sabiroute.') and not m.startswith('sabiroute.harness')\n"
+        ")\n"
+        "print('|'.join(loaded))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=str(REPO),
+        env={"PYTHONPATH": str(REPO / "src"), "PATH": "/usr/bin:/bin"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ""

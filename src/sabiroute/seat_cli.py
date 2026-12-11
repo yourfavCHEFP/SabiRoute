@@ -50,25 +50,11 @@ from .harness import (
     resolve_target,
     seat_environment,
 )
-from .harness.host import (
-    CapabilityResolution as ContractResolution,
-)
-from .harness.host import (
-    HarnessPlaneView,
-    SeatKeyBudget,
-    SeatKeyRateLimit,
-    SeatKeyRecord,
-)
+from .harness.host import SeatKeyBudget, SeatKeyRateLimit, SeatKeyRecord
 from .harness.loader import registry_from_config
 from .harness.model import PROTOCOL_KINDS, HarnessManifest
 from .policy import config_routing_table
-from .security.keys import (
-    ApiKeyBudget,
-    ApiKeyRateLimit,
-    ApiKeyRecord,
-    ApiKeyStore,
-    issue_api_key,
-)
+from .seat_host import GatewayEvidenceChecker, GatewayKeyIssuer, plane_view
 
 EXIT_OK = 0
 EXIT_REFUSED = 2
@@ -194,92 +180,6 @@ class SeatCliDependencies:
     # doubles); the registry verb then renders an honest empty section.
     catalog: Any = None
     now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
-
-
-class _GatewayEvidenceChecker:
-    """Adapt gateway CapabilityEvidence to the plugin CapabilityChecker."""
-
-    def __init__(self, evidence: Any) -> None:
-        self._evidence = evidence
-
-    def resolve(
-        self,
-        deployment_id: str,
-        capability: str,
-        *,
-        now: datetime | None = None,
-    ) -> ContractResolution:
-        return ContractResolution.from_any(
-            self._evidence.resolve(deployment_id, capability, now=now)
-        )
-
-
-def _contract_budget(budget: SeatKeyBudget) -> ApiKeyBudget:
-    """Translate a plugin budget to the gateway's stored budget type."""
-    return ApiKeyBudget(
-        daily_tokens=budget.daily_tokens,
-        monthly_tokens=budget.monthly_tokens,
-        daily_cost_usd=budget.daily_cost_usd,
-        monthly_cost_usd=budget.monthly_cost_usd,
-    )
-
-
-def _contract_record(record: ApiKeyRecord) -> SeatKeyRecord:
-    """Project a gateway key record onto the plugin contract type."""
-    return SeatKeyRecord(
-        key_id=record.key_id,
-        key_hash=record.key_hash,
-        project_id=record.project_id,
-        name=record.name,
-        created_at=record.created_at,
-        revoked_at=record.revoked_at,
-        metadata=record.metadata,
-        lineage_id=record.lineage_id,
-        allowed_models=record.allowed_models,
-    )
-
-
-def _contract_limit(limit: SeatKeyRateLimit) -> ApiKeyRateLimit:
-    """Translate a plugin rate limit to the gateway's stored limit type."""
-    return ApiKeyRateLimit(
-        requests_per_minute=limit.requests_per_minute,
-        burst_capacity=limit.burst_capacity,
-    )
-
-
-class GatewayKeyIssuer:
-
-    """Adapt the existing API-key store to the H2 KeyIssuer protocol."""
-
-    def __init__(self, store: ApiKeyStore) -> None:
-        self.store = store
-
-    def issue_seat_key(
-        self,
-        *,
-        project_id: str,
-        name: str,
-        allowed_models: tuple[str, ...],
-        metadata: dict[str, str],
-        now: datetime,
-    ) -> tuple[SeatKeyRecord, str]:
-        record, secret = issue_api_key(
-            self.store,
-            project_id=project_id,
-            name=name,
-            metadata=metadata,
-            allowed_models=allowed_models,
-        )
-        return _contract_record(record), secret
-
-    def set_budget(self, key_id: str, budget: SeatKeyBudget) -> bool:
-        return self.store.set_budget(key_id, _contract_budget(budget))
-
-    def set_rate_limit(self, key_id: str, limit: SeatKeyRateLimit) -> bool:
-        return self.store.set_rate_limit(key_id, _contract_limit(limit))
-
-    def revoke(self, key_id: str, at: datetime) -> bool:
-        return self.store.revoke(key_id, at)
 
 
 class UnavailableKeyIssuer:
@@ -657,10 +557,10 @@ def _build_dependencies(options: ConnectOptions, *, require_key: bool) -> SeatCl
         key_issuer = UnavailableKeyIssuer()
 
     service = SeatService(
-        settings=HarnessPlaneView.from_settings(settings),
+        settings=plane_view(settings),
         store=JsonSeatStore(options.state_dir / "seats.json"),
         key_issuer=key_issuer,
-        evidence=_GatewayEvidenceChecker(evidence),
+        evidence=GatewayEvidenceChecker(evidence),
         allowed_protocols=frozenset(PROTOCOL_KINDS),
         now=lambda: datetime.now(UTC),
     )
