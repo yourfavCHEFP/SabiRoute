@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ..cache.media_cache import MediaCache
 from ..cache.response_cache import ResponseCache
+from ..cache.semantic_cache import SemanticCache
 from ..security.auth import require_admin_key
 
 router = APIRouter(
@@ -37,6 +38,11 @@ def _cache(request: Request) -> ResponseCache:
     return cache
 
 
+def _semantic_cache(request: Request) -> SemanticCache | None:
+    gateway = getattr(request.app.state, "gateway", None)
+    return getattr(gateway, "semantic_cache", None)
+
+
 def _media_cache(request: Request) -> MediaCache | None:
     gateway = getattr(request.app.state, "gateway", None)
     return getattr(gateway, "media_cache", None)
@@ -53,19 +59,40 @@ def cache_status(request: Request) -> dict[str, Any]:
     body = _cache(request).status()
     media = _media_cache(request)
     body["media"] = media.status() if media is not None else None
+    # P-2 slice 2: ``None`` when the semantic layer is off, which is the
+    # default, so an operator can tell "off" from "on and empty".
+    semantic = _semantic_cache(request)
+    body["semantic"] = semantic.status() if semantic is not None else None
     return body
 
 
 @router.get("/admin/cache")
 def cache_entries(request: Request) -> dict[str, Any]:
-    """P-2: key digest, deployment, hits, original request id and age."""
-    return {"entries": _cache(request).list_entries()}
+    """P-2: key digest, deployment, hits, original request id and age.
+
+    Slice 2 adds the semantic layer's entries under their own key. They are
+    listed separately because a semantic entry is found by similarity, not
+    by key, and an operator must be able to see which is which.
+    """
+    semantic = _semantic_cache(request)
+    return {
+        "entries": _cache(request).list_entries(),
+        "semantic_entries": semantic.list_entries() if semantic is not None else None,
+    }
 
 
 @router.delete("/admin/cache")
 def cache_clear(request: Request) -> dict[str, Any]:
-    """P-2: drop every cached response; report how many were removed."""
-    return {"cleared": _cache(request).clear()}
+    """P-2: drop every cached response; report how many were removed.
+
+    Slice 2 clears both layers: a clear that left semantic entries behind
+    would be a clear that did not clear.
+    """
+    semantic = _semantic_cache(request)
+    return {
+        "cleared": _cache(request).clear(),
+        "semantic_cleared": semantic.clear() if semantic is not None else None,
+    }
 
 
 __all__ = ["router"]

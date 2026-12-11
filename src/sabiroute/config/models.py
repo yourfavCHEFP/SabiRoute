@@ -426,12 +426,30 @@ class MemoryPolicy(BaseModel):
         return value
 
 
+class SemanticCacheSettings(BaseModel):
+    """P-2 slice 2: the semantic layer, its own flag, off by default (D-P2-A).
+
+    Separate from ``ResponseCacheSettings`` on purpose: enabling the exact
+    layer must never enable this one. A semantic hit is only ever served for
+    a request the exact layer would have cached, so this layer is inert
+    unless the exact layer is on.
+    """
+
+    enabled: bool = False
+    max_entries: int = Field(default=128, ge=1, le=10_000)
+    ttl_seconds: float = Field(default=300.0, gt=0)
+    threshold: float = Field(default=0.97, gt=0.0, le=1.0)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
 class ResponseCacheSettings(BaseModel):
     """TBR-12: bounded response cache, disabled by default (D-12-A)."""
 
     enabled: bool = False
     max_entries: int = Field(default=256, ge=1, le=10_000)
     ttl_seconds: float = Field(default=300.0, gt=0)
+    #: P-2 slice 2. Off by default and independent of ``enabled``.
+    semantic: SemanticCacheSettings = Field(default_factory=SemanticCacheSettings)
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 

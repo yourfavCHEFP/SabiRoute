@@ -26,6 +26,11 @@ from ..cache.media_cache import (
     media_digest,
 )
 from ..cache.response_cache import CACHE_HEADER, cache_key, cacheability
+from ..cache.semantic_cache import (
+    SEMANTIC_HIT,
+    SIMILARITY_HEADER,
+    embed_for_lookup,
+)
 from ..capabilities import RequestType, classify_request
 from ..config.validation import resolve_optimization_policy
 from ..conversations.store import CONVERSATION_HEADER
@@ -149,7 +154,6 @@ _FORBIDDEN_PROVIDER_FIELDS = frozenset(
 _FORBIDDEN_SCAN_MAX_NODES = 4096
 
 
-
 def _store_media(cache: MediaCache, identity: Any, body: Any) -> str:
     """Store a response's inline media and report what happened.
 
@@ -164,11 +168,14 @@ def _store_media(cache: MediaCache, identity: Any, body: Any) -> str:
     outcome = "miss"
     for data in assets:
         digest = media_digest(data)
-        if cache.get(
-            tenant_id=identity.project_id,
-            project_id=identity.project_id,
-            digest=digest,
-        ) is not None:
+        if (
+            cache.get(
+                tenant_id=identity.project_id,
+                project_id=identity.project_id,
+                digest=digest,
+            )
+            is not None
+        ):
             outcome = "hit"
             continue
         cache.put(
@@ -292,9 +299,9 @@ def _resolve_target(
 
     # FS-005: a policy file may name the policy for this alias. That mapping is
     # what makes the file live; without it the merged table had no reader.
-    policy_key = getattr(state, "policy_names", {}).get(
-        alias
-    ) or alias.lower().removeprefix("sabiroute_")
+    policy_key = getattr(state, "policy_names", {}).get(alias) or alias.lower().removeprefix(
+        "sabiroute_"
+    )
     try:
         policy = state.policies.get(policy_key)
     except ValueError as exc:
@@ -472,6 +479,57 @@ def _cache_key_for(
     )
 
 
+def _semantic_prompt_text(payload: ChatCompletionRequest) -> str:
+    """The text a semantic lookup embeds: the model plus the message text.
+
+    Only the text of the messages is used, never the whole body: tool
+    definitions and sampling parameters are already excluded by the
+    cacheability verdict, and embedding them would make two prompts that
+    differ only in a tool schema look similar.
+    """
+    parts = [payload.model]
+    for message in payload.messages:
+        if isinstance(message, dict):
+            content = message.get("content")
+            if isinstance(content, str):
+                parts.append(content)
+            elif isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and isinstance(block.get("text"), str):
+                        parts.append(block["text"])
+    return "\n".join(parts)
+
+
+def _semantic_lookup(
+    state: GatewayState,
+    *,
+    identity: Any,
+    payload: ChatCompletionRequest,
+    cache_key_value: str | None,
+) -> tuple[Any, tuple[float, ...] | None]:
+    """P-2 slice 2: the semantic hit for this request, and its vector.
+
+    Returns ``(None, None)`` when the layer is off, when the request would
+    have bypassed the exact layer (``cache_key_value is None``), or when the
+    embedder is unavailable or fails. A semantic hit is only ever served for
+    a request the exact layer would have cached (D-P2-C), and only from this
+    tenant's and project's scope (D-P2-D).
+    """
+    semantic = getattr(state, "semantic_cache", None)
+    if semantic is None or cache_key_value is None:
+        return None, None
+    embedder = getattr(state, "semantic_embedder", None)
+    vector = embed_for_lookup(semantic, embedder, _semantic_prompt_text(payload))
+    if vector is None:
+        return None, None
+    hit = semantic.lookup(
+        tenant_id=identity.project_id,
+        project_id=identity.project_id,
+        vector=vector,
+    )
+    return hit, vector
+
+
 def _store_conversation_turn(
     state: GatewayState,
     *,
@@ -518,9 +576,7 @@ def _store_conversation_turn(
                 first = choices[0]
                 if isinstance(first, dict):
                     message = first.get("message")
-                    if isinstance(message, dict) and isinstance(
-                        message.get("content"), str
-                    ):
+                    if isinstance(message, dict) and isinstance(message.get("content"), str):
                         reply = message["content"]
         if reply:
             store.append(
@@ -594,6 +650,8 @@ def _surface_of(request: Request) -> str | None:
         return None
     value = raw.strip().lower()
     return value if value in _KNOWN_SURFACES else None
+
+
 def _has_image_content(messages: Any) -> bool:
     """True when any message carries an image content part (FS-010 §3.1)."""
     if not isinstance(messages, list):
@@ -844,9 +902,7 @@ async def chat_completions(
     # unless the project opted in through settings and config, so the
     # non-memory path is byte-identical (regression test:
     # test_gateway_body_byte_identical_when_unused).
-    memory_opt_out = (
-        request.headers.get("X-SabiRoute-Memory-Opt-Out", "").strip() == "1"
-    )
+    memory_opt_out = request.headers.get("X-SabiRoute-Memory-Opt-Out", "").strip() == "1"
     memory_outcome: RetrievalOutcome | None = None
     memory_cap = 0
     memory_reserved = False
@@ -970,9 +1026,7 @@ async def chat_completions(
         _invoke_tracked._on_worker_spawned = _mark_worker_spawned  # type: ignore[attr-defined]
 
         if shield_cancellation:
-            shielded_task = asyncio.create_task(
-                state.store_executor.run(_invoke_tracked)
-            )
+            shielded_task = asyncio.create_task(state.store_executor.run(_invoke_tracked))
             # Initialized for the type checker only: the loop below either
             # assigns via break or raises, so this value is never observed.
             result: Any = None
@@ -1036,9 +1090,7 @@ async def chat_completions(
         # A cost with no labels cannot be stored: that is the defect this
         # feature exists to remove. Reachable only by a programming error.
         if actual_cost is not None and cost_fields is None:
-            raise RuntimeError(
-                "a settled request computed a cost but supplied no provenance"
-            )
+            raise RuntimeError("a settled request computed a cost but supplied no provenance")
         nonlocal budget_reserved, quota_reserved, recent_recorded
         # Wait for any in-flight accounting worker before inspecting state:
         # cleanup decisions must observe committed outcomes, not races.
@@ -1082,9 +1134,7 @@ async def chat_completions(
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.error(
-                    "Budget reservation could not be reconciled: %s", redact_secrets(exc)
-                )
+                logger.error("Budget reservation could not be reconciled: %s", redact_secrets(exc))
                 cleanup_errors.append("budget_cleanup_failed")
                 response = _error_response(
                     503,
@@ -1125,9 +1175,7 @@ async def chat_completions(
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.error(
-                    "Quota reservation could not be reconciled: %s", redact_secrets(exc)
-                )
+                logger.error("Quota reservation could not be reconciled: %s", redact_secrets(exc))
                 cleanup_errors.append("quota_cleanup_failed")
                 response = _error_response(
                     503,
@@ -1139,9 +1187,7 @@ async def chat_completions(
         # governors hold the original estimate (B5). When settlement is
         # unknown, still record the sum of the known attempt parts rather than
         # None, so the usage event reflects what was actually observed.
-        telemetry_tokens = (
-            _sum_actual_tokens(actual_usage_parts) if tokens[2] is None else tokens
-        )
+        telemetry_tokens = _sum_actual_tokens(actual_usage_parts) if tokens[2] is None else tokens
         # Ensure feature/outcome count consistency to prevent integrity-check
         # mismatches (feature_outcome_count_mismatch, outcome_without_feature_snapshot).
         # Use nonlocal-shadowing local variables so we don't create new locals
@@ -1238,9 +1284,7 @@ async def chat_completions(
         if not recent_recorded:
             recent_recorded = True
             final_status = (
-                (500 if validation_failed else 503)
-                if not persisted
-                else response.status_code
+                (500 if validation_failed else 503) if not persisted else response.status_code
             )
             RECENT_REQUESTS.record(
                 route=deployment,
@@ -1300,9 +1344,7 @@ async def chat_completions(
                 "Request telemetry failed its integrity checks."
                 if validation_failed
                 else "Durable request accounting could not be finalized.",
-                "telemetry_integrity_error"
-                if validation_failed
-                else "usage_store_unavailable",
+                "telemetry_integrity_error" if validation_failed else "usage_store_unavailable",
             )
             failed.headers["X-SabiRoute-Request-ID"] = request_id
             return failed
@@ -1483,9 +1525,7 @@ async def chat_completions(
         return response
 
     try:
-        key_limit = await state.store_executor.run(
-            store.get_rate_limit, identity.key_id
-        )
+        key_limit = await state.store_executor.run(store.get_rate_limit, identity.key_id)
     except Exception:
         return await finish(
             _error_response(
@@ -1642,9 +1682,7 @@ async def chat_completions(
         memory_engine = getattr(store, "engine", None)
         if memory_engine is not None:
             try:
-                memory_settings = get_memory_settings(
-                    memory_engine, project_id=identity.project_id
-                )
+                memory_settings = get_memory_settings(memory_engine, project_id=identity.project_id)
             except Exception:
                 memory_settings = None
             memory_policy = state.config.memory_policy.get(identity.project_id)
@@ -1655,8 +1693,7 @@ async def chat_completions(
             ):
                 try:
                     memory_capabilities = frozenset(
-                        MemoryCapability(name)
-                        for name in memory_policy.capabilities
+                        MemoryCapability(name) for name in memory_policy.capabilities
                     )
                 except ValueError:
                     # Step 10: capability names validate at config load; a
@@ -1734,8 +1771,7 @@ async def chat_completions(
                     "The requested model is not eligible for Free Chat.",
                     free_pool_decision.reason or FREE_POOL_UNMAPPED_DEPLOYMENT,
                 ),
-                failure_category=free_pool_decision.reason
-                or FREE_POOL_UNMAPPED_DEPLOYMENT,
+                failure_category=free_pool_decision.reason or FREE_POOL_UNMAPPED_DEPLOYMENT,
             )
         try:
             free_pool_eligibility = state.router.evaluate_candidates(
@@ -1754,15 +1790,9 @@ async def chat_completions(
         free_pool_denial = deny_reason_for_evaluation(free_pool_eligibility)
         if free_pool_denial is not None:
             if free_pool_denial == FREE_POOL_NO_CAPABLE_DEPLOYMENT:
-                message = (
-                    "No Free Chat deployment is verified for "
-                    "this request's capabilities."
-                )
+                message = "No Free Chat deployment is verified for this request's capabilities."
             else:
-                message = (
-                    "No healthy Free Chat deployment is currently eligible "
-                    "for this request."
-                )
+                message = "No healthy Free Chat deployment is currently eligible for this request."
             return await finish(
                 _error_response(503, message, free_pool_denial),
                 failure_category=free_pool_denial,
@@ -1777,11 +1807,7 @@ async def chat_completions(
         # carrying trusted identity for an enrolled pilot user enter; every
         # other shape keeps the exact pre-quota path below.
         if sabi_user_id is not None and state.quota_policy.covers(sabi_user_id):
-            if (
-                not isinstance(max_tokens, int)
-                or isinstance(max_tokens, bool)
-                or max_tokens < 1
-            ):
+            if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1:
                 return await finish(
                     _error_response(
                         400,
@@ -1832,9 +1858,7 @@ async def chat_completions(
                     )
                     cleanup_errors.append("quota_cleanup_failed")
                 return await _cancelled_finish(
-                    _error_response(
-                        499, "Client cancelled the request.", "client_cancelled"
-                    ),
+                    _error_response(499, "Client cancelled the request.", "client_cancelled"),
                     failure_category="client_cancelled",
                 )
             except Exception:
@@ -1857,9 +1881,7 @@ async def chat_completions(
                 )
                 if quota_denial != QUOTA_UNAVAILABLE:
                     retry_after = quota_reset_at(quota_window) - datetime.now(UTC)
-                    denied.headers["Retry-After"] = str(
-                        max(0, int(retry_after.total_seconds()))
-                    )
+                    denied.headers["Retry-After"] = str(max(0, int(retry_after.total_seconds())))
                 return await finish(
                     denied,
                     failure_category=quota_denial,
@@ -1973,9 +1995,7 @@ async def chat_completions(
                     )
                     cleanup_errors.append("quota_cleanup_failed")
             return await _cancelled_finish(
-                _error_response(
-                    499, "Client cancelled the request.", "client_cancelled"
-                ),
+                _error_response(499, "Client cancelled the request.", "client_cancelled"),
                 failure_category="client_cancelled",
             )
         except Exception:
@@ -2043,8 +2063,23 @@ async def chat_completions(
             extras=extras,
             temperature=temperature,
         )
+        semantic_hit = None
+        semantic_vector: tuple[float, ...] | None = None
         if cache_key_value is not None:
             cached = state.response_cache.get(cache_key_value)
+            if cached is None:
+                # P-2 slice 2: only after an exact miss, and only for a
+                # request the exact layer would have cached. A semantic hit
+                # is served through the same path as an exact hit, labelled
+                # with its score so a caller can tell them apart.
+                semantic_hit, semantic_vector = _semantic_lookup(
+                    state,
+                    identity=identity,
+                    payload=payload,
+                    cache_key_value=cache_key_value,
+                )
+                if semantic_hit is not None:
+                    cached = semantic_hit.entry
             if cached is not None:
                 body = cached.body
                 last_deployment = cached.deployment
@@ -2095,9 +2130,11 @@ async def chat_completions(
                         tokens=(None, None, None)
                         if provider_usage_unknown
                         else _sum_actual_tokens(actual_usage_parts),
-                        actual_cost=(_prov := _cost_provenance(
-                            state, cost_usage_parts, provider_usage_unknown
-                        )).cost_usd,
+                        actual_cost=(
+                            _prov := _cost_provenance(
+                                state, cost_usage_parts, provider_usage_unknown
+                            )
+                        ).cost_usd,
                         cost_fields=_cost_fields(state, _prov),
                         release_budget=False,
                         failure_category="telemetry_snapshot_invalid",
@@ -2112,9 +2149,7 @@ async def chat_completions(
                 except asyncio.CancelledError:
                     raise
                 except UsageEventValidationError as exc:
-                    logger.error(
-                        "Cache-hit feature snapshot rejected: %s", redact_secrets(exc)
-                    )
+                    logger.error("Cache-hit feature snapshot rejected: %s", redact_secrets(exc))
                     return await finish(
                         _error_response(
                             500,
@@ -2125,9 +2160,11 @@ async def chat_completions(
                         tokens=(None, None, None)
                         if provider_usage_unknown
                         else _sum_actual_tokens(actual_usage_parts),
-                        actual_cost=(_prov := _cost_provenance(
-                            state, cost_usage_parts, provider_usage_unknown
-                        )).cost_usd,
+                        actual_cost=(
+                            _prov := _cost_provenance(
+                                state, cost_usage_parts, provider_usage_unknown
+                            )
+                        ).cost_usd,
                         cost_fields=_cost_fields(state, _prov),
                         release_budget=False,
                         failure_category="telemetry_snapshot_invalid",
@@ -2144,9 +2181,11 @@ async def chat_completions(
                         tokens=(None, None, None)
                         if provider_usage_unknown
                         else _sum_actual_tokens(actual_usage_parts),
-                        actual_cost=(_prov := _cost_provenance(
-                            state, cost_usage_parts, provider_usage_unknown
-                        )).cost_usd,
+                        actual_cost=(
+                            _prov := _cost_provenance(
+                                state, cost_usage_parts, provider_usage_unknown
+                            )
+                        ).cost_usd,
                         cost_fields=_cost_fields(state, _prov),
                         release_budget=False,
                         failure_category="telemetry_snapshot_invalid",
@@ -2163,9 +2202,11 @@ async def chat_completions(
                         tokens=(None, None, None)
                         if provider_usage_unknown
                         else _sum_actual_tokens(actual_usage_parts),
-                        actual_cost=(_prov := _cost_provenance(
-                            state, cost_usage_parts, provider_usage_unknown
-                        )).cost_usd,
+                        actual_cost=(
+                            _prov := _cost_provenance(
+                                state, cost_usage_parts, provider_usage_unknown
+                            )
+                        ).cost_usd,
                         cost_fields=_cost_fields(state, _prov),
                         release_budget=False,
                         failure_category="telemetry_snapshot_invalid",
@@ -2195,6 +2236,9 @@ async def chat_completions(
                     CACHE_HEADER: "hit",
                     "X-SabiRoute-Cache-Original-Request": cached.request_id or "",
                 }
+                if semantic_hit is not None:
+                    hit_headers[CACHE_HEADER] = SEMANTIC_HIT
+                    hit_headers[SIMILARITY_HEADER] = f"{semantic_hit.similarity:.6f}"
                 if isinstance(body, dict) and tool_allowlist is not None:
                     body, tool_decisions = apply_to_body(body, tool_allowlist)
                     state.tool_audit.record(
@@ -2211,9 +2255,9 @@ async def chat_completions(
                     tokens=(None, None, None)
                     if provider_usage_unknown
                     else _sum_actual_tokens(actual_usage_parts),
-                    actual_cost=(_prov := _cost_provenance(
-                        state, cost_usage_parts, provider_usage_unknown
-                    )).cost_usd,
+                    actual_cost=(
+                        _prov := _cost_provenance(state, cost_usage_parts, provider_usage_unknown)
+                    ).cost_usd,
                     cost_fields=_cost_fields(state, _prov),
                     release_budget=False,
                 )
@@ -2223,26 +2267,22 @@ async def chat_completions(
     ) -> JSONResponse:
         if attempted:
             await finish(
-                _error_response(
-                    499, "Client cancelled the request.", "client_cancelled"
-                ),
+                _error_response(499, "Client cancelled the request.", "client_cancelled"),
                 deployment=last_deployment,
                 tokens=(None, None, None)
                 if provider_usage_unknown
                 else _sum_actual_tokens(actual_usage_parts),
                 failure_category="client_cancelled",
-                actual_cost=(_prov := _cost_provenance(
-                    state, cost_usage_parts, provider_usage_unknown
-                )).cost_usd,
+                actual_cost=(
+                    _prov := _cost_provenance(state, cost_usage_parts, provider_usage_unknown)
+                ).cost_usd,
                 cost_fields=_cost_fields(state, _prov),
                 release_budget=False,
             )
             raise exc
         await _compensate_all()
         return await _cancelled_finish(
-            _error_response(
-                499, "Client cancelled the request.", "client_cancelled"
-            ),
+            _error_response(499, "Client cancelled the request.", "client_cancelled"),
             failure_category="client_cancelled",
         )
 
@@ -2276,9 +2316,7 @@ async def chat_completions(
             logger.warning("memory_store_unavailable category=EngineMissing")
         else:
             try:
-                memory_outcome = assemble_memory(
-                    memory_engine, state.config, identity.project_id
-                )
+                memory_outcome = assemble_memory(memory_engine, state.config, identity.project_id)
             except Exception:
                 memory_outcome = None
             if memory_outcome is not None and memory_outcome.injected:
@@ -2347,9 +2385,7 @@ async def chat_completions(
             except Exception:
                 attempt_denial: str | None = SHARED_INFERENCE_DISABLED
             else:
-                attempt_denial = (
-                    None if allowed_shared is True else SHARED_INFERENCE_DISABLED
-                )
+                attempt_denial = None if allowed_shared is True else SHARED_INFERENCE_DISABLED
             if attempt_denial is not None:
                 return await finish(
                     _error_response(
@@ -2361,9 +2397,9 @@ async def chat_completions(
                     tokens=(None, None, None)
                     if provider_usage_unknown
                     else _sum_actual_tokens(actual_usage_parts),
-                    actual_cost=(_prov := _cost_provenance(
-                        state, cost_usage_parts, provider_usage_unknown
-                    )).cost_usd,
+                    actual_cost=(
+                        _prov := _cost_provenance(state, cost_usage_parts, provider_usage_unknown)
+                    ).cost_usd,
                     cost_fields=_cost_fields(state, _prov),
                     release_budget=not attempted,
                     failure_category=attempt_denial,
@@ -2407,9 +2443,7 @@ async def chat_completions(
                 )
             else:
                 try:
-                    injected_bytes = estimate_input_tokens(
-                        memory_injected_messages
-                    )
+                    injected_bytes = estimate_input_tokens(memory_injected_messages)
                 except UnsupportedBudgetRequest:
                     # D13 / rev 7 (R6 H1): ``estimate_input_tokens`` raises
                     # on shapes the gateway accepts when no budget is
@@ -2507,9 +2541,9 @@ async def chat_completions(
                 tokens=(None, None, None)
                 if provider_usage_unknown
                 else _sum_actual_tokens(actual_usage_parts),
-                actual_cost=(_prov := _cost_provenance(
-                    state, cost_usage_parts, provider_usage_unknown
-                )).cost_usd,
+                actual_cost=(
+                    _prov := _cost_provenance(state, cost_usage_parts, provider_usage_unknown)
+                ).cost_usd,
                 cost_fields=_cost_fields(state, _prov),
                 release_budget=not attempted,
                 failure_category="telemetry_snapshot_invalid",
@@ -2539,9 +2573,9 @@ async def chat_completions(
                 tokens=(None, None, None)
                 if provider_usage_unknown
                 else _sum_actual_tokens(actual_usage_parts),
-                actual_cost=(_prov := _cost_provenance(
-                    state, cost_usage_parts, provider_usage_unknown
-                )).cost_usd,
+                actual_cost=(
+                    _prov := _cost_provenance(state, cost_usage_parts, provider_usage_unknown)
+                ).cost_usd,
                 cost_fields=_cost_fields(state, _prov),
                 release_budget=not attempted,
                 failure_category="telemetry_snapshot_invalid",
@@ -2606,9 +2640,7 @@ async def chat_completions(
             elapsed_ms = (time.perf_counter() - started) * 1000
             # A4: carry the classified reason, so the health console can say
             # *why* a deployment is resting instead of only that it is.
-            state.health.mark_failure(
-                route_decision.deployment, _error_category(exc)
-            )
+            state.health.mark_failure(route_decision.deployment, _error_category(exc))
             state.metrics.record_failure()
             # D-R3-3 names provider errors and telemetry explicitly. The
             # tracker stores this message verbatim and `/admin/errors` exposes
@@ -2665,9 +2697,7 @@ async def chat_completions(
                 # exactly once — here, while the flag is still set. After an
                 # overflow release the flag is False, so the cap is never
                 # subtracted again.
-                remaining = (
-                    reserved_tokens - (memory_cap if memory_reserved else 0) - used
-                )
+                remaining = reserved_tokens - (memory_cap if memory_reserved else 0) - used
                 if remaining <= estimated_input:
                     break
                 max_tokens = min(max_tokens, remaining - estimated_input)
@@ -2783,9 +2813,9 @@ async def chat_completions(
                 tokens=(None, None, None)
                 if provider_usage_unknown
                 else _sum_actual_tokens(actual_usage_parts),
-                actual_cost=(_prov := _cost_provenance(
-                    state, cost_usage_parts, provider_usage_unknown
-                )).cost_usd,
+                actual_cost=(
+                    _prov := _cost_provenance(state, cost_usage_parts, provider_usage_unknown)
+                ).cost_usd,
                 cost_fields=_cost_fields(state, _prov),
                 release_budget=not attempted,
                 failure_category="provider_exception",
@@ -2943,10 +2973,10 @@ async def chat_completions(
                     if provider_usage_unknown
                     else (usage or _sum_actual_tokens(actual_usage_parts)),
                     failure_category=category,
-                    actual_cost=(_prov := _cost_provenance(
-                state, cost_usage_parts, provider_usage_unknown
-            )).cost_usd,
-            cost_fields=_cost_fields(state, _prov),
+                    actual_cost=(
+                        _prov := _cost_provenance(state, cost_usage_parts, provider_usage_unknown)
+                    ).cost_usd,
+                    cost_fields=_cost_fields(state, _prov),
                     release_budget=not attempted,
                 )
                 if client_cancelled:
@@ -2963,7 +2993,7 @@ async def chat_completions(
                     "X-SabiRoute-Policy": policy.name,
                     "X-SabiRoute-Attempt": str(attempt),
                     "X-SabiRoute-Request-ID": request_id,
-                    **( {STREAM_HEADER: "buffered"} if tool_allowlist is not None else {} ),
+                    **({STREAM_HEADER: "buffered"} if tool_allowlist is not None else {}),
                     **({"X-Sabiroute-Tool-Policy-Error": policy_error} if policy_error else {}),
                     # FS-006 phase 35 (step 8): same rule as the buffered
                     # path — ids only, and no header at all for a dropped
@@ -3030,18 +3060,12 @@ async def chat_completions(
             "X-SabiRoute-Policy": policy.name,
             "X-SabiRoute-Attempt": str(attempt),
         }
-        if (
-            memory_outcome is not None
-            and memory_outcome.injected
-            and not memory_dropped
-        ):
+        if memory_outcome is not None and memory_outcome.injected and not memory_dropped:
             # ADR-001 rule 11 / D14: the response header lists the injected
             # ids only. A dropped block yields no header at all — the header
             # and the usage record describe what reached the provider, not
             # what was assembled.
-            success_headers[INJECTION_HEADER] = ",".join(
-                memory_outcome.included_ids
-            )
+            success_headers[INJECTION_HEADER] = ",".join(memory_outcome.included_ids)
         # TBR-12: store only a successful, cacheable response. A failure never
         # reaches this point, so a failed upstream response is never stored.
         if state.response_cache is not None:
@@ -3050,15 +3074,27 @@ async def chat_completions(
                     cache_key_value, body, route_decision.deployment, request_id=request_id
                 )
                 success_headers[CACHE_HEADER] = "miss"
+                # P-2 slice 2: index the same response for similarity lookup.
+                # The vector was computed for the lookup; a request that
+                # bypassed the exact layer has none and is never indexed.
+                semantic = getattr(state, "semantic_cache", None)
+                if semantic is not None and semantic_vector is not None:
+                    semantic.put(
+                        tenant_id=identity.project_id,
+                        project_id=identity.project_id,
+                        key_digest=cache_key_value,
+                        vector=semantic_vector,
+                        body=body,
+                        deployment=route_decision.deployment,
+                        request_id=request_id,
+                    )
             else:
                 success_headers[CACHE_HEADER] = "bypass"
         # TBR-16: store inline media from a response that already succeeded.
         # Off unless the config enables it, so an unconfigured gateway never
         # reaches this branch and the request path is unchanged.
         if state.media_cache is not None:
-            success_headers[MEDIA_CACHE_HEADER] = _store_media(
-                state.media_cache, identity, body
-            )
+            success_headers[MEDIA_CACHE_HEADER] = _store_media(state.media_cache, identity, body)
         if isinstance(body, dict) and tool_allowlist is not None:
             body, tool_decisions = apply_to_body(body, tool_allowlist)
             state.tool_audit.record(
@@ -3096,9 +3132,9 @@ async def chat_completions(
             tokens=(None, None, None)
             if provider_usage_unknown
             else _sum_actual_tokens(actual_usage_parts),
-            actual_cost=(_prov := _cost_provenance(
-                state, cost_usage_parts, provider_usage_unknown
-            )).cost_usd,
+            actual_cost=(
+                _prov := _cost_provenance(state, cost_usage_parts, provider_usage_unknown)
+            ).cost_usd,
             cost_fields=_cost_fields(state, _prov),
             release_budget=not attempted,
         )
@@ -3117,13 +3153,13 @@ async def chat_completions(
             state.config.local_fallback,
             state.registry,
             RequestRequirements(
-            # ``tools`` and ``response_format`` ride through the model's
-            # ``extra="allow"`` passthrough, so they are read defensively.
-            tools=bool(getattr(payload, "tools", None)),
-            vision=_has_image_content(provider_messages),
-            streaming=stream_requested,
-            json_mode=getattr(payload, "response_format", None) is not None,
-            estimated_prompt_tokens=_estimate_prompt_tokens(provider_messages),
+                # ``tools`` and ``response_format`` ride through the model's
+                # ``extra="allow"`` passthrough, so they are read defensively.
+                tools=bool(getattr(payload, "tools", None)),
+                vision=_has_image_content(provider_messages),
+                streaming=stream_requested,
+                json_mode=getattr(payload, "response_format", None) is not None,
+                estimated_prompt_tokens=_estimate_prompt_tokens(provider_messages),
             ),
         )
         if attempted
@@ -3198,9 +3234,9 @@ async def chat_completions(
             tokens=(None, None, None)
             if provider_usage_unknown
             else _sum_actual_tokens(actual_usage_parts),
-            actual_cost=(_prov := _cost_provenance(
-                state, cost_usage_parts, provider_usage_unknown
-            )).cost_usd,
+            actual_cost=(
+                _prov := _cost_provenance(state, cost_usage_parts, provider_usage_unknown)
+            ).cost_usd,
             cost_fields=_cost_fields(state, _prov),
             release_budget=not attempted,
             failure_category="deadline_exceeded",
@@ -3255,10 +3291,10 @@ async def chat_completions(
         tokens=(None, None, None)
         if provider_usage_unknown
         else _sum_actual_tokens(actual_usage_parts),
-        actual_cost=(_prov := _cost_provenance(
-                state, cost_usage_parts, provider_usage_unknown
-            )).cost_usd,
-            cost_fields=_cost_fields(state, _prov),
+        actual_cost=(
+            _prov := _cost_provenance(state, cost_usage_parts, provider_usage_unknown)
+        ).cost_usd,
+        cost_fields=_cost_fields(state, _prov),
         release_budget=not attempted,
         failure_category=last_error_category or "upstream_error",
     )
@@ -3318,6 +3354,7 @@ def _actual_cost(
 ) -> Decimal | None:
     """Backwards-compatible view of the labelled cost."""
     return _cost_provenance(state, parts, has_unknown_usage).cost_usd
+
 
 def _persist_decision_record(
     store: Any,
@@ -3392,6 +3429,7 @@ def _cost_fields(state: GatewayState, provenance: CostProvenance) -> dict[str, A
         "currency": provenance.currency,
         "price_version": provenance.price_version,
     }
+
 
 def _routing_attempt_event(
     *,

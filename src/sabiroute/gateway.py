@@ -13,6 +13,7 @@ from redis.asyncio import Redis
 from .agent_protocols.acp import AcpClient, validate_peers
 from .cache.media_cache import MediaCache, MediaCachePolicy
 from .cache.response_cache import ResponseCache, ResponseCachePolicy
+from .cache.semantic_cache import SemanticCache, SemanticCachePolicy
 from .chat.store import SabiChatStore
 from .config.loader import load_config
 from .config.models import SabiRouteConfig
@@ -177,6 +178,14 @@ class GatewayState:
     # TBR-12: response cache. ``None`` means disabled (D-12-A), so the request
     # path never touches cache code on an unconfigured gateway.
     response_cache: ResponseCache | None = None
+    #: P-2 slice 2: the semantic layer. ``None`` means disabled (D-P2-A), and
+    #: it is only ever built when the exact layer is on, because a semantic
+    #: hit is only served for a request the exact layer would have cached.
+    semantic_cache: SemanticCache | None = None
+    #: P-2 slice 2: the embedder the semantic layer uses. ``None`` means no
+    #: embedder is configured, so the layer is built but never looks anything
+    #: up — an operator can see "on, no embedder" rather than a silent miss.
+    semantic_embedder: Any = None
     # TBR-13: conversation store. ``None`` means disabled (D-13-B).
     conversations: ConversationStore | None = None
     # TBR-16: media cache. ``None`` means disabled (D-16-A), so the request
@@ -558,6 +567,23 @@ def build_gateway_state(
         if cache_settings is not None and cache_settings.enabled
         else None
     )
+    semantic_settings = getattr(cache_settings, "semantic", None)
+    semantic_cache = (
+        SemanticCache(
+            SemanticCachePolicy(
+                enabled=semantic_settings.enabled,
+                max_entries=semantic_settings.max_entries,
+                ttl_seconds=semantic_settings.ttl_seconds,
+                threshold=semantic_settings.threshold,
+            )
+        )
+        if (
+            response_cache is not None
+            and semantic_settings is not None
+            and semantic_settings.enabled
+        )
+        else None
+    )
     agent_settings = getattr(config, "agent_protocols", None)
     acp_settings = getattr(agent_settings, "acp", None)
     if acp_settings is not None and acp_settings.enabled:
@@ -606,6 +632,7 @@ def build_gateway_state(
         combos=combos,
         otel=otel,
         response_cache=response_cache,
+        semantic_cache=semantic_cache,
         conversations=conversations,
         media_cache=media_cache,
         acp_client=acp_client,
