@@ -10,6 +10,7 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .keys import ApiKeyIdentity, ApiKeyRecord, ApiKeyStore, authenticate_api_key
+from .permissions import AdminRole, allows
 from .store_executor import BoundedStoreExecutor
 
 _bearer = HTTPBearer(auto_error=False)
@@ -33,6 +34,19 @@ def _unavailable(message: str, error_type: str) -> HTTPException:
     return HTTPException(
         status_code=503,
         detail={"error": {"message": message, "type": error_type}},
+    )
+
+
+def _forbidden() -> HTTPException:
+    """P-6: authenticated, but the role may not perform this write."""
+    return HTTPException(
+        status_code=403,
+        detail={
+            "error": {
+                "message": "This admin role cannot perform this action.",
+                "type": "forbidden",
+            }
+        },
     )
 
 
@@ -101,7 +115,24 @@ async def require_client_key(
     return record
 
 
+def _admin_role_for(supplied: str) -> AdminRole | None:
+    """P-6: the role a presented admin credential carries.
+
+    An explicitly configured viewer or operator secret wins. Anything else
+    that passes the primary-secret check is admin — which preserves
+    today's behaviour for every deployment that has not opted in.
+    """
+    viewer = os.environ.get("SABIROUTE_ADMIN_VIEWER_KEY")
+    if viewer and _constant_time_equal(viewer, supplied):
+        return AdminRole.VIEWER
+    operator = os.environ.get("SABIROUTE_ADMIN_OPERATOR_KEY")
+    if operator and _constant_time_equal(operator, supplied):
+        return AdminRole.OPERATOR
+    return None
+
+
 async def require_admin_key(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = _bearer_dependency,
 ) -> None:
     """Require the separate, environment-provisioned administrative secret."""
@@ -120,5 +151,10 @@ async def require_admin_key(
             "authentication_unavailable",
         )
     supplied = _credentials(credentials)
-    if not _constant_time_equal(expected, supplied):
+    role = _admin_role_for(supplied)
+    if role is None and not _constant_time_equal(expected, supplied):
         raise _unauthorized()
+    if role is None:
+        role = AdminRole.ADMIN
+    if not allows(role, request.method, request.url.path):
+        raise _forbidden()
