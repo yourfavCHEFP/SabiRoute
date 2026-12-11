@@ -54,18 +54,18 @@ Phases 29 to 35 are reassigned; all others keep their numbers.
 | 34 | Seats R-2 (old 31) |
 | 35 | Claude Code and Codex manifests R-2b (old 32) |
 
-## Parking lot (not numbered, not specified, not built)
-Deferred by agreement; not core to the approved plan. A parked item gets a phase number (49 or higher) only after an owner decision, a written spec and a threat review.
-| ID | Candidate | Catalog score | Why parked |
-|---|---|---|---|
-| P-1 | Automatic model onboarding / capability metadata | 55 | Needs verified probes; the capability registry (phase 23) comes first |
-| P-2 | Semantic caching for agent traffic | 50 | False-hit and isolation risk |
-| P-3 | MCP / skills registry | 49 | COMPLETE 2026-12-10 — FS-015 slices 1-3 merged (#115 loader, #116 derivation+registry section, #117 badges+acceptance); suite 2889 passed |
-| P-4 | Traffic distillation | 49 | Compute, data governance and evaluation constraints |
-| P-5 | Hedged / speculative requests | 48 | Cost and side-effect risk |
-| P-6 | Tenant RBAC, SSO, compliance pack | 44 | Not needed for D-01 |
-| P-7 | Unified batch scheduler | 42 | No async workload |
-| P-8 | Credits, reseller margins, A2A payments | 28 | Contracts, tax and fraud review |
+## Parking lot (numbered and accepted 2026-12-11)
+The owner approved all seven remaining candidates on 2026-12-11 ("Approve all"); each has a written spec in `docs/planning/parking-lot/` and an Accepted entry in `APPROVALS.md`. Phase numbers 50-56 are assigned below. P-3 was numbered 49 and is built.
+| ID | Candidate | Phase | Catalog score | Status |
+|---|---|---:|---:|---|
+| P-1 | Automatic model onboarding / capability metadata | 50 | 55 | Accepted 2026-12-11 - spec `parking-lot/P-1_automatic_model_onboarding.md` | Needs verified probes; the capability registry (phase 23) comes first |
+| P-2 | Semantic caching for agent traffic | 51 | 50 | Accepted 2026-12-11 - spec `parking-lot/P-2_semantic_caching.md` | False-hit and isolation risk |
+| P-3 | MCP / skills registry | 49 | - | Built (#115-#117); acceptance disputed 2026-12-11, under review | COMPLETE 2026-12-10 — FS-015 slices 1-3 merged (#115 loader, #116 derivation+registry section, #117 badges+acceptance); suite 2889 passed |
+| P-4 | Traffic distillation | 52 | 47 | Accepted 2026-12-11 - spec `parking-lot/P-4_traffic_distillation.md` | Compute, data governance and evaluation constraints |
+| P-5 | Hedged / speculative requests | 53 | 48 | Accepted 2026-12-11 - spec `parking-lot/P-5_hedged_requests.md` | Cost and side-effect risk |
+| P-6 | Tenant RBAC, SSO, compliance pack | 54 | 44 | Accepted 2026-12-11 - spec `parking-lot/P-6_tenant_rbac_sso.md` | Not needed for D-01 |
+| P-7 | Unified batch scheduler | 55 | 42 | Accepted 2026-12-11 - spec `parking-lot/P-7_batch_scheduler.md` | No async workload |
+| P-8 | Credits, reseller margins, A2A payments | 56 | 28 | Accepted 2026-12-11 - spec `parking-lot/P-8_credits_payments.md` | Contracts, tax and fraud review |
 
 ## Integration into the main architecture (additive only)
 Before any build step, add phases 21 to 48 to the project's roadmap documents. Only append; never edit or renumber phases 00 to 20 or change any existing status.
