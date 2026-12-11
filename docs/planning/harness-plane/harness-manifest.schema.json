@@ -12,6 +12,34 @@
   "additionalProperties": false,
   "description": "Declarative description of how one coding harness connects to the SabiRoute gateway. Data, never code. Normative specification: docs/planning/harness-plane/HARNESS_MANIFEST_SPEC_v1.md. This schema is structural only, so a schema-valid document may still be refused at load time by sabiroute.harness.validator.",
   "properties": {
+    "conformance": {
+      "additionalProperties": false,
+      "description": "R-2b: how a conformance run drives this harness. Absent keeps the OpenCode-shaped defaults the H4 runner shipped.",
+      "properties": {
+        "completion_event": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "config_path": {
+          "$ref": "#/$defs/seat_relative_path"
+        },
+        "extra_env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "stream_required": {
+          "default": true,
+          "type": "boolean"
+        },
+        "virtual_model": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "connect": {
       "additionalProperties": false,
       "properties": {

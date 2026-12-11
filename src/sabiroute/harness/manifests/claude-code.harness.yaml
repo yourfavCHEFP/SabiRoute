@@ -1,15 +1,15 @@
-# ILLUSTRATIVE and UNTESTED. Blocked on FS-001 (Anthropic Messages route). Verify names and paths in R-0.
+# R-2b: verified against Claude Code 2.1.341 on 2026-12-11.
+# The Anthropic Messages route (FS-001 M2) is mounted at /v1/messages.
 format: 1
 id: claude-code
 name: Claude Code
-maintainer: SabiRoute project (example)
-homepage: https://code.claude.com
+maintainer: SabiRoute project
+homepage: https://claude.com/claude-code
 verified_against:
-  status: untested
-  harness_version: unknown
-  date: "2026-11-27"
-install:
-  detect: ["claude", "--version"]
+  status: tested
+  date: "2026-12-11"
+  harness_version: "2.1.341"
+  protocols_tested: [anthropic_messages]
 protocols: [anthropic_messages]
 requires:
   tools: true
@@ -19,6 +19,14 @@ connect:
   env:
     ANTHROPIC_BASE_URL: "{{gateway.base_url}}"
     ANTHROPIC_AUTH_TOKEN: "{{seat.key}}"
+    ANTHROPIC_MODEL: "{{seat.model}}"
+  files:
+    - path: "claude/settings.json"
+      mode: "0600"
+      template: |
+        {
+          "model": "{{seat.model}}"
+        }
   model:
     method: env
 launch:
@@ -26,7 +34,14 @@ launch:
   cwd: "{{seat.cwd}}"
   env:
     CLAUDE_CONFIG_DIR: "{{seat.home}}/claude"
-    ANTHROPIC_MODEL: "{{seat.model}}"     # [Unverified] confirm the model variable name and gateway path handling
+conformance:
+  config_path: "claude/settings.json"
+  extra_env:
+    CLAUDE_CONFIG_DIR: "{{seat.home}}/claude"
+  completion_event: "result"
+  stream_required: true
+  # Claude Code rejects a model name it does not recognise, so the run pins one.
+  virtual_model: "claude-sonnet-5-5"
 ready:
   kind: process
 permissions:
@@ -39,4 +54,4 @@ guidance:
   mode: none
 on_budget_exhausted: "harness shows the upstream error; confirm in R-0"
 limits:
-  - "Requires the Anthropic Messages route and tool-use streaming fidelity from FS-001"
+  - "Non-interactive conformance uses `claude -p --output-format json`"

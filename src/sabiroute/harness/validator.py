@@ -25,6 +25,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .model import (
+    CONFORMANCE_FIELDS,
     CONNECT_FIELDS,
     CONNECT_FILE_FIELDS,
     CONNECT_MODEL_FIELDS,
@@ -383,6 +384,48 @@ def _check_isolation(document: Mapping[str, Any], errors: list[str]) -> None:
         errors.append("isolation must be one of " + ", ".join(ISOLATION_LEVELS))
 
 
+def _check_conformance(document: Mapping[str, Any], errors: list[str]) -> None:
+    """R-2b: the optional conformance block is a closed set of typed fields."""
+
+    value = document.get("conformance")
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        errors.append("conformance must be a mapping")
+        return
+    _check_unknown_keys("conformance", value, CONFORMANCE_FIELDS, errors)
+    config_path = value.get("config_path")
+    if config_path is not None and (
+        not isinstance(config_path, str) or not config_path.strip()
+    ):
+        errors.append("conformance.config_path must be a non-empty string")
+    elif isinstance(config_path, str) and (
+        config_path.startswith("/") or ".." in config_path.split("/")
+    ):
+        errors.append("conformance.config_path must be relative to the seat home")
+    extra_env = value.get("extra_env")
+    if extra_env is not None:
+        if not isinstance(extra_env, dict):
+            errors.append("conformance.extra_env must be a mapping")
+        else:
+            for key, item in extra_env.items():
+                if not isinstance(key, str) or not key.strip():
+                    errors.append("conformance.extra_env keys must be non-empty")
+                if not isinstance(item, str):
+                    errors.append(
+                        f"conformance.extra_env[{key!r}] must be a string"
+                    )
+    event = value.get("completion_event")
+    if event is not None and (not isinstance(event, str) or not event.strip()):
+        errors.append("conformance.completion_event must be a non-empty string")
+    stream = value.get("stream_required")
+    if stream is not None and not isinstance(stream, bool):
+        errors.append("conformance.stream_required must be a boolean")
+    model = value.get("virtual_model")
+    if model is not None and (not isinstance(model, str) or not model.strip()):
+        errors.append("conformance.virtual_model must be a non-empty string")
+
+
 def _check_scalars(document: Mapping[str, Any], errors: list[str]) -> None:
     fmt = document.get("format")
     if isinstance(fmt, bool) or not isinstance(fmt, int) or fmt != 1:
@@ -433,4 +476,5 @@ def validate_manifest(document: object) -> list[str]:
     _check_resume(document, errors)
     _check_limits(document, errors)
     _check_isolation(document, errors)
+    _check_conformance(document, errors)
     return errors
