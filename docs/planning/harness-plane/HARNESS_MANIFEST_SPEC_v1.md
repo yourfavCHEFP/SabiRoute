@@ -30,6 +30,7 @@ A **harness manifest** is a small YAML data file that teaches SabiRoute how to c
 | `resume` | no | Declared only if resume is verified |
 | `on_budget_exhausted` | no | Text describing what the harness shows when the gateway refuses on budget |
 | `limits` | no | List of honest limitations shown to users |
+| `conformance` | no | How the conformance runner drives this harness: `config_path` (relative to the seat home), `extra_env` (merged into the child environment for the run only), `completion_event` (the JSON event type that proves the streamed reply arrived), `stream_required` (boolean, default `true`), `virtual_model` (the model id the run uses, for harnesses that reject an unknown name). Absent keeps the OpenCode-shaped defaults |
 
 ## Template variables
 Only these are allowed; anything else is an error.
@@ -48,11 +49,13 @@ Render files atomically with the declared mode; never log rendered environment v
 ## Versioning and registry
 `format` changes only for breaking changes; additive fields need a minor note in the changelog. Registry entries carry a sha256 of the manifest; a signed registry is item R-6.
 
+**Changelog.** *Minor, additive (R-2b):* the optional top-level `conformance` block. It carries no new template variables and no new security surface; a manifest without it behaves exactly as before. Added so the runner stops hardcoding OpenCode's config path, environment variables, completion event and upstream path, which is what blocked Claude Code and Codex from being verified.
+
 ## Conformance (what "tested" means)
 1. Install the harness at the recorded version.
 2. Start a stub upstream that records every request.
 3. Render the manifest, launch the real harness, send one prompt.
-4. Assert: the harness reached the gateway with the seat key, used a protocol in `protocols_tested`, a streamed response completed, no provider key was present in the seat environment, and the user's global config files are byte-identical before and after.
+4. Assert: the harness reached the gateway with the seat key, used a protocol in `protocols_tested`, a streamed response completed, no provider key was present in the seat environment, and the user's global config files are byte-identical before and after. The stub answers in the wire format the request asked for (Anthropic Messages, OpenAI Responses or OpenAI chat), and a non-streaming probe gets one JSON body rather than a stream.
 5. Record version, date and protocols in `verified_against`.
 
 ## Open points

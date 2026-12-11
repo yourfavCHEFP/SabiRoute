@@ -107,11 +107,23 @@ TOP_LEVEL_FIELDS: frozenset[str] = frozenset(
         "on_budget_exhausted",
         "limits",
         "isolation",
+        "conformance",
     }
 )
 
 VERIFIED_AGAINST_FIELDS: frozenset[str] = frozenset(
     {"status", "date", "harness_version", "protocols_tested"}
+)
+# R-2b: how a conformance run drives this harness. Optional; a manifest
+# without it keeps the OpenCode-shaped defaults the H4 runner shipped with.
+CONFORMANCE_FIELDS: frozenset[str] = frozenset(
+    {
+        "config_path",
+        "extra_env",
+        "completion_event",
+        "stream_required",
+        "virtual_model",
+    }
 )
 INSTALL_FIELDS: frozenset[str] = frozenset({"detect"})
 REQUIRES_FIELDS: frozenset[str] = frozenset(
@@ -227,6 +239,39 @@ class PermissionMode:
 
 
 @dataclass(frozen=True)
+class ConformanceProfile:
+    """R-2b: how the conformance runner drives one harness.
+
+    ``config_path`` is relative to the seat home and names the file the
+    renderer wrote. ``extra_env`` is merged into the child environment for the
+    run only. ``completion_event`` is the JSON event type that proves the
+    streamed stub reply reached the harness. ``stream_required`` keeps the
+    H4 assertion that the harness asked for a stream.
+    """
+
+    config_path: str | None = None
+    extra_env: Mapping[str, str] = field(default_factory=dict)
+    completion_event: str | None = None
+    virtual_model: str | None = None
+    stream_required: bool = True
+
+
+def _conformance_profile(raw: object) -> ConformanceProfile | None:
+    """Build the optional conformance profile; validation already ran."""
+
+    if not isinstance(raw, dict):
+        return None
+    extra = raw.get("extra_env")
+    return ConformanceProfile(
+        config_path=raw.get("config_path"),
+        extra_env=dict(extra) if isinstance(extra, dict) else {},
+        completion_event=raw.get("completion_event"),
+        stream_required=bool(raw.get("stream_required", True)),
+        virtual_model=raw.get("virtual_model"),
+    )
+
+
+@dataclass(frozen=True)
 class HarnessManifest:
     """A validated format-1 manifest.
 
@@ -259,6 +304,9 @@ class HarnessManifest:
     limits: tuple[str, ...] = ()
     #: ADR-005: declared isolation, default ``none`` stated explicitly.
     isolation: str = DEFAULT_ISOLATION
+    #: R-2b: how a conformance run drives this harness; ``None`` keeps the
+    #: OpenCode-shaped defaults the H4 runner shipped with.
+    conformance: ConformanceProfile | None = None
     source_path: str | None = None
     sha256: str | None = None
 
@@ -358,6 +406,7 @@ class HarnessManifest:
             on_budget_exhausted=document.get("on_budget_exhausted"),
             limits=tuple(document.get("limits") or ()),
             isolation=str(document.get("isolation") or DEFAULT_ISOLATION),
+            conformance=_conformance_profile(document.get("conformance")),
             source_path=source_path,
             sha256=sha256,
         )

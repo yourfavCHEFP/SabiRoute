@@ -8,7 +8,9 @@ import yaml
 PROTOCOLS = {"openai_chat", "anthropic_messages", "openai_responses"}
 SHELLS = {"sh", "bash", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "cmd", "cmd.exe", "powershell", "pwsh"}
 TOP = {"format", "id", "name", "maintainer", "homepage", "verified_against", "install", "protocols", "requires",
-       "connect", "launch", "ready", "permissions", "guidance", "resume", "on_budget_exhausted", "limits"}
+       "connect", "launch", "ready", "permissions", "guidance", "resume", "on_budget_exhausted", "limits",
+       "conformance"}
+CONFORMANCE = {"config_path", "extra_env", "completion_event", "stream_required", "virtual_model"}
 VARS = {"gateway.base_url", "gateway.openai_base_url", "seat.key", "seat.id", "seat.name", "seat.home", "seat.cwd", "seat.model"}
 TEMPLATE = re.compile(r"\{\{\s*([a-zA-Z_.]+)\s*\}\}")
 ID_RX = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -106,6 +108,23 @@ def validate(doc):
     g = doc.get("guidance")
     if g is not None and (not isinstance(g, dict) or g.get("mode", "none") not in ("none", "managed_block")): errs.append("guidance.mode must be none or managed_block")
     if doc.get("limits") is not None and not (isinstance(doc["limits"], list) and all(isinstance(x, str) for x in doc["limits"])): errs.append("limits must be a list of strings")
+    cf = doc.get("conformance")
+    if cf is not None:
+        if not isinstance(cf, dict): errs.append("conformance must be a mapping")
+        else:
+            for k in cf:
+                if k not in CONFORMANCE: errs.append(f"conformance.{k}: unknown field")
+            cp = cf.get("config_path")
+            if cp is not None:
+                if not isinstance(cp, str) or not cp.strip(): errs.append("conformance.config_path must be a non-empty string")
+                elif cp.startswith("/") or cp.startswith("~") or ".." in cp.replace("\\", "/").split("/") or re.match(r"^[A-Za-z]:", cp):
+                    errs.append("conformance.config_path must be relative to the seat home and contain no '..'")
+            check_env("conformance.extra_env", cf.get("extra_env", {}), errs, allow_key=True)
+            ce = cf.get("completion_event")
+            if ce is not None and (not isinstance(ce, str) or not ce.strip()): errs.append("conformance.completion_event must be a non-empty string")
+            if "stream_required" in cf and not isinstance(cf["stream_required"], bool): errs.append("conformance.stream_required must be a boolean")
+            vm = cf.get("virtual_model")
+            if vm is not None and (not isinstance(vm, str) or not vm.strip()): errs.append("conformance.virtual_model must be a non-empty string")
     return errs
 
 def main():

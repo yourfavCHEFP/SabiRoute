@@ -433,8 +433,10 @@ class TestModel:
         assert manifest.permissions_default == "workspace_write"
         assert manifest.mode("workspace_write") is not None
         assert manifest.mode("nope") is None
-        assert manifest.verified_against.status == "untested"
-        assert manifest.verified_against.is_tested is False
+        # R-2b: codex is now tested against openai_responses.
+        assert manifest.verified_against.status == "tested"
+        assert manifest.verified_against.is_tested is True
+        assert manifest.verified_against.protocols_tested == ("openai_responses",)
 
     def test_manifest_is_frozen(self) -> None:
         manifest = HarnessManifest.from_mapping(load_example())
@@ -486,9 +488,15 @@ class TestBuiltinRegistry:
             assert entry.sha256 == read_manifest_document(Path(entry.path))[1]
 
     def test_builtin_manifests_report_verified_status(self) -> None:
+        # R-2b promoted claude-code and codex to `tested` against their own
+        # protocols, so all three built-ins now carry runtime evidence.
         registry = load_registry()
-        assert registry.status_counts() == {"tested": 1, "untested": 2}
-        assert registry.resolve("opencode").manifest.verified_against.status == "tested"
+        assert registry.status_counts() == {"tested": 3, "untested": 0}
+        for manifest_id in ("opencode", "claude-code", "codex"):
+            assert (
+                registry.resolve(manifest_id).manifest.verified_against.status
+                == "tested"
+            )
 
     def test_default_registry_has_no_user_paths(self) -> None:
         assert load_registry().user_paths == ()

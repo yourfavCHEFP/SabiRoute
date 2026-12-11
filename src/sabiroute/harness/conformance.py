@@ -56,6 +56,362 @@ DEFAULT_TIMEOUT_SECONDS = 45
 DEFAULT_PROMPT = "ping"
 STUB_REPLY = "pong"
 
+#: R-2b: the gateway path each harness protocol speaks.
+PROTOCOL_PATHS: dict[str, str] = {
+    "openai_chat": "/v1/chat/completions",
+    "anthropic_messages": "/v1/messages",
+    "openai_responses": "/v1/responses",
+}
+
+
+#: R-2b: the last SSE event each protocol emits before the stream closes.
+TERMINAL_EVENTS: dict[str, str] = {
+    "openai_chat": "[DONE]",
+    "anthropic_messages": "message_stop",
+    "openai_responses": "response.completed",
+}
+
+
+def _terminal_event(protocol: str) -> str:
+    return TERMINAL_EVENTS.get(protocol, "[DONE]")
+
+
+def _expand_seat_home(value: str, home: Path) -> str:
+    """Expand the one template variable a conformance env value may carry."""
+
+    return value.replace("{{seat.home}}", str(home))
+
+
+# ---------------------------------------------------------------------------
+# R-2b: the stub answers in the wire format the harness actually speaks
+# ---------------------------------------------------------------------------
+#
+# The stub stands in for a real provider, so it must emit what a real provider
+# emits -- not what SabiRoute's own translators emit. These frames are written
+# by hand for that reason: reusing the gateway's emitters would let a drift in
+# either side pass unnoticed.
+
+
+def _sse(name: str, payload: Mapping[str, Any]) -> bytes:
+    return f"event: {name}\ndata: {json.dumps(payload)}\n\n".encode()
+
+
+def _chat_completion_frames(
+    model: str,
+) -> tuple[bytes, tuple[str, ...]]:
+    """OpenAI chat-completions SSE: two chunks, then ``[DONE]``."""
+    events = [
+        {
+            "id": "conformance-1",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": model,
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {"role": "assistant", "content": STUB_REPLY},
+                    "finish_reason": None,
+                }
+            ],
+        },
+        {
+            "id": "conformance-1",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": model,
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+        },
+    ]
+    chunks = [f"data: {json.dumps(event)}\n\n".encode() for event in events]
+    chunks.append(b"data: [DONE]\n\n")
+    return (
+        b"".join(chunks),
+        tuple(json.dumps(event, sort_keys=True) for event in events) + ("[DONE]",),
+    )
+
+
+def _messages_frames(model: str) -> tuple[bytes, tuple[str, ...]]:
+    """Anthropic Messages SSE: the six-event text-only shape."""
+    message_id = f"msg_{uuid4().hex}"
+    frames = [
+        _sse(
+            "message_start",
+            {
+                "type": "message_start",
+                "message": {
+                    "id": message_id,
+                    "type": "message",
+                    "role": "assistant",
+                    "model": model,
+                    "content": [],
+                    "stop_reason": None,
+                    "stop_sequence": None,
+                    "usage": {"input_tokens": 1, "output_tokens": 0},
+                },
+            },
+        ),
+        _sse(
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "text", "text": ""},
+            },
+        ),
+        _sse(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": STUB_REPLY},
+            },
+        ),
+        _sse(
+            "content_block_stop",
+            {"type": "content_block_stop", "index": 0},
+        ),
+        _sse(
+            "message_delta",
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                "usage": {"output_tokens": 1},
+            },
+        ),
+        _sse("message_stop", {"type": "message_stop"}),
+    ]
+    names = (
+        "message_start",
+        "content_block_start",
+        "content_block_delta",
+        "content_block_stop",
+        "message_delta",
+        "message_stop",
+    )
+    return b"".join(frames), names
+
+
+def _responses_frames(model: str) -> tuple[bytes, tuple[str, ...]]:
+    """OpenAI Responses SSE: created -> text delta -> completed."""
+    response_id = f"resp_{uuid4().hex}"
+    item_id = f"msg_{uuid4().hex}"
+    sequence = 0
+
+    def event(name: str, payload: Mapping[str, Any]) -> bytes:
+        nonlocal sequence
+        sequence += 1
+        return _sse(name, {"type": name, "sequence_number": sequence, **payload})
+
+    def response_object(status: str, *, text: str = "") -> dict[str, Any]:
+        return {
+            "id": response_id,
+            "object": "response",
+            "created_at": 1,
+            "status": status,
+            "error": None,
+            "incomplete_details": None,
+            "instructions": None,
+            "model": model,
+            "output": [],
+            "output_text": text,
+            "parallel_tool_calls": True,
+            "tool_choice": "auto",
+            "tools": [],
+            "usage": (
+                {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+                if status == "completed"
+                else None
+            ),
+        }
+
+    item = {
+        "type": "message",
+        "id": item_id,
+        "status": "in_progress",
+        "role": "assistant",
+        "content": [],
+    }
+    done_item = {
+        **item,
+        "status": "completed",
+        "content": [
+            {"type": "output_text", "text": STUB_REPLY, "annotations": []}
+        ],
+    }
+    frames = [
+        event("response.created", {"response": response_object("in_progress")}),
+        event("response.in_progress", {"response": response_object("in_progress")}),
+        event("response.output_item.added", {"output_index": 0, "item": item}),
+        event(
+            "response.content_part.added",
+            {
+                "item_id": item_id,
+                "output_index": 0,
+                "content_index": 0,
+                "part": {"type": "output_text", "text": "", "annotations": []},
+            },
+        ),
+        event(
+            "response.output_text.delta",
+            {
+                "item_id": item_id,
+                "output_index": 0,
+                "content_index": 0,
+                "delta": STUB_REPLY,
+            },
+        ),
+        event(
+            "response.output_text.done",
+            {
+                "item_id": item_id,
+                "output_index": 0,
+                "content_index": 0,
+                "text": STUB_REPLY,
+            },
+        ),
+        event(
+            "response.content_part.done",
+            {
+                "item_id": item_id,
+                "output_index": 0,
+                "content_index": 0,
+                "part": {
+                    "type": "output_text",
+                    "text": STUB_REPLY,
+                    "annotations": [],
+                },
+            },
+        ),
+        event("response.output_item.done", {"output_index": 0, "item": done_item}),
+        event(
+            "response.completed",
+            {"response": response_object("completed", text=STUB_REPLY)},
+        ),
+    ]
+    names = (
+        "response.created",
+        "response.in_progress",
+        "response.output_item.added",
+        "response.content_part.added",
+        "response.output_text.delta",
+        "response.output_text.done",
+        "response.content_part.done",
+        "response.output_item.done",
+        "response.completed",
+    )
+    return b"".join(frames), names
+
+
+def _messages_body(model: str) -> bytes:
+    """Anthropic Messages, non-streaming: one complete text message."""
+    return json.dumps(
+        {
+            "id": f"msg_{uuid4().hex}",
+            "type": "message",
+            "role": "assistant",
+            "model": model,
+            "content": [{"type": "text", "text": STUB_REPLY}],
+            "stop_reason": "end_turn",
+            "stop_sequence": None,
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+        }
+    ).encode()
+
+
+def _responses_body(model: str) -> bytes:
+    """OpenAI Responses, non-streaming: one complete text message."""
+    return json.dumps(
+        {
+            "id": f"resp_{uuid4().hex}",
+            "object": "response",
+            "created_at": 1,
+            "status": "completed",
+            "error": None,
+            "incomplete_details": None,
+            "instructions": None,
+            "model": model,
+            "output": [
+                {
+                    "type": "message",
+                    "id": f"msg_{uuid4().hex}",
+                    "status": "completed",
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "output_text",
+                            "text": STUB_REPLY,
+                            "annotations": [],
+                        }
+                    ],
+                }
+            ],
+            "output_text": STUB_REPLY,
+            "parallel_tool_calls": True,
+            "tool_choice": "auto",
+            "tools": [],
+            "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        }
+    ).encode()
+
+
+def _chat_body(model: str) -> bytes:
+    """OpenAI chat completions, non-streaming: one complete text message."""
+    return json.dumps(
+        {
+            "id": "conformance-1",
+            "object": "chat.completion",
+            "created": 1,
+            "model": model,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": STUB_REPLY},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 1,
+                "completion_tokens": 1,
+                "total_tokens": 2,
+            },
+        }
+    ).encode()
+
+
+def _stub_frames(
+    path: str, body: bytes
+) -> tuple[str, bytes, tuple[str, ...]]:
+    """Answer in the wire format the request asked for, as a provider would.
+
+    A harness may probe with a non-streaming request first (Claude Code does),
+    so the ``stream`` flag in the body decides between SSE and one JSON body.
+    """
+    try:
+        parsed = json.loads(body) if body else {}
+    except json.JSONDecodeError:
+        parsed = {}
+    if not isinstance(parsed, dict):
+        parsed = {}
+    model = parsed.get("model")
+    model = model if isinstance(model, str) and model else "conformance-model"
+    streaming = parsed.get("stream") is True
+    route = path.split("?", 1)[0]
+
+    if route.endswith("/messages"):
+        if not streaming:
+            return "application/json", _messages_body(model), ()
+        payload, events = _messages_frames(model)
+        return "text/event-stream", payload, events
+    if route.endswith("/responses"):
+        if not streaming:
+            return "application/json", _responses_body(model), ()
+        payload, events = _responses_frames(model)
+        return "text/event-stream", payload, events
+    if not streaming:
+        return "application/json", _chat_body(model), ()
+    payload, events = _chat_completion_frames(model)
+    return "text/event-stream", payload, events
+
 # Any of these in an environment value means the seat could spend real money
 # or impersonate a real operator account. Their *names* are safe to report;
 # their values never are.
@@ -96,6 +452,14 @@ class StubRequest:
     body: bytes
     stream_events: tuple[str, ...] = ()
 
+    def header(self, name: str) -> str | None:
+        """Case-insensitive header lookup: harnesses differ on casing."""
+        wanted = name.lower()
+        for key, value in self.headers.items():
+            if key.lower() == wanted:
+                return value
+        return None
+
     def body_json(self) -> dict[str, Any]:
         parsed = json.loads(self.body)
         if not isinstance(parsed, dict):
@@ -105,9 +469,9 @@ class StubRequest:
     def redacted(self, *, seat_key: str | None = None) -> dict[str, Any]:
         """Evidence-safe projection. Authorization values are never included."""
         body = self.body_json()
-        scheme = _scheme(self.headers.get("Authorization"))
+        scheme = _scheme(self.header("authorization"))
         if seat_key is not None:
-            authorization = self.headers.get("Authorization")
+            authorization = self.header("authorization")
             scheme = "present-and-matched" if authorization == f"Bearer {seat_key}" else (
                 "present-unmatched" if authorization else "absent"
             )
@@ -147,44 +511,17 @@ class _StubHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 - http.server API
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
-        events = [
-            {
-                "id": "conformance-1",
-                "object": "chat.completion.chunk",
-                "created": 1,
-                "model": "conformance-model",
-                "choices": [
-                    {
-                        "index": 0,
-                        "delta": {"role": "assistant", "content": STUB_REPLY},
-                        "finish_reason": None,
-                    }
-                ],
-            },
-            {
-                "id": "conformance-1",
-                "object": "chat.completion.chunk",
-                "created": 1,
-                "model": "conformance-model",
-                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-            },
-        ]
-        chunks = [f"data: {json.dumps(event)}\n\n".encode() for event in events]
-        chunks.append(b"data: [DONE]\n\n")
-        payload = b"".join(chunks)
+        content_type, payload, stream_events = _stub_frames(self.path, body)
         self.server.record(  # type: ignore[attr-defined]
             StubRequest(
                 path=self.path,
                 headers=dict(self.headers),
                 body=body,
-                stream_events=tuple(
-                    json.dumps(event, sort_keys=True) for event in events
-                )
-                + ("[DONE]",),
+                stream_events=stream_events,
             )
         )
         self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
@@ -458,6 +795,111 @@ class OpenCodeRunner:
         )
 
 
+class ClaudeCodeRunner:
+    """R-2b: Claude Code in non-interactive print mode.
+
+    The model and gateway arrive through ``ANTHROPIC_*`` environment
+    variables, so the argv carries only the prompt and the output format.
+    """
+
+    def __init__(self, binary: str = "claude") -> None:
+        self._binary = binary
+
+    @property
+    def name(self) -> str:
+        return "claude-code"
+
+    @property
+    def version(self) -> str:
+        probe = subprocess.run(
+            [self._binary, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        match = re.search(r"(\d+\.\d+\.\d+)", probe.stdout)
+        if match is None:
+            raise ConformanceFailure(
+                "version-unknown", "could not read the pinned harness version"
+            )
+        return match.group(1)
+
+    def binary(self) -> str:
+        return self._binary
+
+    def argv(
+        self, *, model: str, prompt: str, config_path: Path, cwd: Path
+    ) -> tuple[str, ...]:
+        # The model and key travel in the environment; argv carries no secret.
+        return (self._binary, "-p", prompt, "--output-format", "json")
+
+
+class CodexRunner:
+    """R-2b: Codex CLI in non-interactive exec mode.
+
+    The provider block lives in ``$CODEX_HOME/config.toml``; the argv carries
+    only the prompt and the JSON event stream flag.
+    """
+
+    def __init__(self, binary: str = "codex") -> None:
+        self._binary = binary
+
+    @property
+    def name(self) -> str:
+        return "codex"
+
+    @property
+    def version(self) -> str:
+        probe = subprocess.run(
+            [self._binary, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        match = re.search(r"(\d+\.\d+\.\d+)", probe.stdout)
+        if match is None:
+            raise ConformanceFailure(
+                "version-unknown", "could not read the pinned harness version"
+            )
+        return match.group(1)
+
+    def binary(self) -> str:
+        return self._binary
+
+    def argv(
+        self, *, model: str, prompt: str, config_path: Path, cwd: Path
+    ) -> tuple[str, ...]:
+        # The provider block and key travel in CODEX_HOME and the environment.
+        return (
+            self._binary,
+            "exec",
+            "--json",
+            "--skip-git-repo-check",
+            prompt,
+        )
+
+
+#: R-2b: the runner for each builtin manifest id.
+RUNNERS: dict[str, type] = {
+    "opencode": OpenCodeRunner,
+    "claude-code": ClaudeCodeRunner,
+    "codex": CodexRunner,
+}
+
+
+def runner_for(manifest_id: str) -> Any:
+    """Return the conformance runner for a builtin manifest id."""
+
+    factory = RUNNERS.get(manifest_id)
+    if factory is None:
+        raise ConformanceFailure(
+            "runner-unknown", f"no conformance runner for manifest {manifest_id!r}"
+        )
+    return factory()
+
+
 def _global_config_hashes(paths: Sequence[Path]) -> dict[str, str]:
     """sha256 of each caller-nominated global config, or a present/absent tag."""
     result: dict[str, str] = {}
@@ -545,7 +987,16 @@ def run_conformance(
     ``global_config_paths`` are caller-nominated files whose bytes must not
     change. The runner never guesses or writes to the user's real config dirs.
     """
-    harness = runner or OpenCodeRunner()
+    # R-2b: the runner follows the manifest id, so a claude-code or codex
+    # manifest is never launched with OpenCode's argv. An unknown id fails
+    # closed rather than silently running the wrong binary.
+    harness = runner or runner_for(manifest.id)
+    # R-2b: some harnesses reject a model name they do not recognise, so the
+    # manifest may pin the virtual model the run uses. The assertion below
+    # still proves that exact string reached the stub.
+    profile = manifest.conformance
+    if profile is not None and profile.virtual_model:
+        virtual_model = profile.virtual_model
     version = harness.version
     _assert(
         expected_version is None or version == expected_version,
@@ -619,11 +1070,21 @@ def run_conformance(
                     "XDG_CONFIG_HOME": str(home / "xdg-config"),
                     "XDG_DATA_HOME": str(home / "xdg-data"),
                     "XDG_CACHE_HOME": str(home / "xdg-cache"),
-                    "OPENCODE_TEST_HOME": str(home / "opencode-home"),
-                    "OPENCODE_DISABLE_AUTOUPDATE": "true",
-                    "OPENCODE_CONFIG": str(home / "opencode" / "opencode.json"),
                 }
             )
+            # R-2b: the manifest names its own config file and extra env. A
+            # manifest without a conformance block keeps the OpenCode shape
+            # the H4 runner shipped with.
+            if profile is not None and profile.config_path:
+                config_path = home / profile.config_path
+            else:
+                config_path = home / "opencode" / "opencode.json"
+                child_env["OPENCODE_TEST_HOME"] = str(home / "opencode-home")
+                child_env["OPENCODE_DISABLE_AUTOUPDATE"] = "true"
+                child_env["OPENCODE_CONFIG"] = str(config_path)
+            if profile is not None:
+                for name, value in profile.extra_env.items():
+                    child_env[name] = _expand_seat_home(value, home)
             provider_key_in_env = tuple(
                 sorted(name for name in PROVIDER_KEY_NAMES if name in child_env)
             )
@@ -636,7 +1097,7 @@ def run_conformance(
             argv = harness.argv(
                 model=f"sabiroute/{virtual_model}",
                 prompt=prompt,
-                config_path=home / "opencode" / "opencode.json",
+                config_path=config_path,
                 cwd=cwd,
             )
             _assert(
@@ -676,10 +1137,15 @@ def run_conformance(
                 parsed = json.loads(line)
                 if isinstance(parsed, dict) and "type" in parsed:
                     types.append(str(parsed["type"]))
+            completion_event = (
+                profile.completion_event
+                if profile is not None and profile.completion_event
+                else "step_finish"
+            )
             _assert(
-                "step_finish" in types,
+                completion_event in types,
                 "stream-not-completed",
-                f"no step_finish event; saw {sorted(set(types))}",
+                f"no {completion_event} event; saw {sorted(set(types))}",
             )
             _assert(
                 STUB_REPLY in completed.stdout,
@@ -704,33 +1170,36 @@ def run_conformance(
                 "no-upstream-request",
                 "the harness never reached the loopback stub",
             )
-            request = requests[0]
-            _assert(
-                request.path == "/v1/chat/completions",
-                "wrong-protocol",
-                f"stub saw path {request.path!r}, expected /v1/chat/completions",
-            )
-            _assert(
-                request.body_json().get("stream") is True,
-                "stream-not-requested",
-                "the harness did not request a streaming completion",
-            )
-            authorization = dict(request.headers).get("Authorization", "")
-            _assert(
-                authorization == f"Bearer {seat_key}",
-                "seat-key-not-sent",
-                "the stub request did not carry the ephemeral seat key",
-            )
-            _assert(
-                request.stream_events[-1] == "[DONE]",
-                "stub-stream-incomplete",
-                "the stub did not emit a terminal SSE event",
-            )
-            _assert(
-                any("finish_reason" in event for event in request.stream_events),
-                "stub-finish-missing",
-                "the stub stream had no finish_reason event",
-            )
+            expected_path = PROTOCOL_PATHS.get(seat.protocol, "/v1/chat/completions")
+            # A harness may append a query string (Claude Code sends
+            # ``/v1/messages?beta=true``), so only the path component counts.
+            for seen in requests:
+                _assert(
+                    seen.path.split("?", 1)[0] == expected_path,
+                    "wrong-protocol",
+                    f"stub saw path {seen.path!r}, expected {expected_path}",
+                )
+                _assert(
+                    seen.header("authorization") == f"Bearer {seat_key}",
+                    "seat-key-not-sent",
+                    "the stub request did not carry the ephemeral seat key",
+                )
+            streaming = [
+                seen for seen in requests if seen.body_json().get("stream") is True
+            ]
+            if profile is None or profile.stream_required:
+                _assert(
+                    bool(streaming),
+                    "stream-not-requested",
+                    "the harness did not request a streaming completion",
+                )
+            request = streaming[0] if streaming else requests[0]
+            if request.stream_events:
+                _assert(
+                    request.stream_events[-1] == _terminal_event(seat.protocol),
+                    "stub-stream-incomplete",
+                    "the stub did not emit a terminal SSE event",
+                )
             _assert(
                 all(seat_key not in event for event in request.stream_events),
                 "key-in-evidence",

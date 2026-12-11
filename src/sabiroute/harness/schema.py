@@ -285,6 +285,24 @@ def _build_schema() -> dict[str, Any]:
                     "evidence the host provides."
                 ),
             },
+            "conformance": {
+                "type": "object",
+                "description": (
+                    "R-2b: how a conformance run drives this harness. Absent "
+                    "keeps the OpenCode-shaped defaults the H4 runner shipped."
+                ),
+                "additionalProperties": False,
+                "properties": {
+                    "config_path": {"$ref": "#/$defs/seat_relative_path"},
+                    "extra_env": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string"},
+                    },
+                    "completion_event": {"type": "string", "minLength": 1},
+                    "stream_required": {"type": "boolean", "default": True},
+                    "virtual_model": {"type": "string", "minLength": 1},
+                },
+            },
         },
         "$defs": {
             "seat_relative_path": {
