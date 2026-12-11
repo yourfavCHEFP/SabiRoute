@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Literal, Protocol
 
-from ..config.models import HarnessPlaneSettings
+from .host import HarnessPlaneSettings
 
 if TYPE_CHECKING:
     from .seats import SeatKeyBinding, SeatRecord, SeatService
