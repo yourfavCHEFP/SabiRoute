@@ -33,6 +33,12 @@ unsupported API version, or conflicts with another registration of the
 same name aborts discovery with `HarnessPluginError`. Silent skipping is
 forbidden.
 
+`harness/host.py` is the sole module that imports gateway internals
+(host types plus the lazy `seat_cli` dispatch); a test enforces that
+no other harness module does. Severing that one module is the
+physical extraction step.
+
+
 ## Inside the plugin boundary
 
 | Part | Notes |
