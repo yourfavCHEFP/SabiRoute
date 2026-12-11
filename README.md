@@ -349,46 +349,46 @@ Phase 11 note: unknown capabilities are never treated as verified support; only 
 
 Cross-cutting workstreams (not phases — numbers, names, and gates above are unchanged): Free Pool runtime enforcement and usage attribution are implemented and API-tested (stub execution, file-backed database); the SabiChat backend (auth, sessions, conversations, gateway chat) is implemented and API-tested the same way; the SabiChat zero-build frontend (`web/`, served at `/app/`) is implemented with serving/contract tests and an optional Playwright smoke procedure; catalogue mapping, quotas, and shared inference remain gated behind Phase 20. None of this alters the Phase 13 training gates.
 
-### Phases 21–48 (proposed, not approved)
+### Phases 21–48 (built; statuses reconciled 2026-12-11)
 
-[`docs/planning/PHASE_MAP.md`](docs/planning/PHASE_MAP.md) (prepared 2026-11-30) proposes 28 further phases: supply-chain hardening, two read-only discovery spikes, and 25 feature phases holding 27 features (16 core, 11 SabiCrew). **Phases 00–20 above keep their numbers, names, and gates unchanged.**
+[`docs/planning/PHASE_MAP.md`](docs/planning/PHASE_MAP.md) (prepared 2026-11-30) numbers 28 further phases: supply-chain hardening, two read-only discovery spikes, and 25 feature phases holding 27 features (16 core, 11 SabiCrew). The owner accepted the numbering on 2026-12-09 (D-07 accepted), and every specification these phases depend on is `Accepted` in [`docs/planning/APPROVALS.md`](docs/planning/APPROVALS.md). **Phases 00–20 above keep their numbers, names, and gates unchanged.**
 
-This is a proposal, not a plan of record. Its approval block is unsigned, every specification it depends on is still `Proposed` in [`docs/planning/APPROVALS.md`](docs/planning/APPROVALS.md), and the `(proposed)` suffix on each row means exactly that: numbered for discussion, not authorised work. Nothing below may be described as planned, scheduled, or committed.
+Every phase below is built and merged. The status column records the evidence level, not a proposal: **Complete** means implemented, tested, and live-verified; **Implemented** means code and passing tests, with live verification not recorded. The full suite on `main` at `31a4ffc` is 2889 passed / 17 skipped (environment-gated Redis and PostgreSQL only).
 
 | Phase | Focus | Status | Notes |
 |---:|---|---|---|
-| 21 | Supply-chain and CI hygiene | Planned (proposed) | Hardening; no new feature; touches 17 and 19 |
-| 22 | Protocol discovery | Planned (proposed) | Read-only spike; touches 01 |
-| 23 | Capability evidence and an explainable route-decision record | Planned (proposed) | Spans 02, 07, 11, 12, 14, 15 |
-| 24 | Cost provenance and budget reconciliation | Planned (proposed) | Spans 07, 10, 14, 18 |
-| 25 | Failure drills and circuit-breaker state | Planned (proposed) | Spans 05–07, 14, 18 |
-| 26 | Agent-protocol compatibility (`/v1/models`, Anthropic Messages, OpenAI Responses, streaming tool calls) | Planned (proposed) | Spans 01, 09–11, 14, 18 |
-| 27 | Config-as-code policies and a setup CLI | Planned (proposed) | Spans 03–04, 15, 18–19 |
-| 28 | Prompt-cache passthrough and OpenTelemetry export | Planned (proposed) | Spans 01, 07, 15 |
-| 29 | Harness discovery | Planned (proposed) | Read-only spike |
-| 30 | SabiCrew: harness manifest v1 | Planned (proposed) | SabiCrew |
-| 31 | SabiCrew: seats (keys, budgets, capability gate, telemetry, per-seat ledger) | Planned (proposed) | SabiCrew; spans 09–11, 14, 15, 17 |
-| 32 | SabiCrew: Claude Code and Codex manifests | Planned (proposed) | SabiCrew; spans 01, 18 |
-| 33 | Memory trust boundary and poisoning defence | Planned (proposed) | Has a proposed ADR; spans 08–09, 14, 17 |
-| 34 | Memory lifecycle controls | Planned (proposed) | Spans 08, 17, 18, 20 |
-| 35 | Opt-in cross-client memory MVP | Planned (proposed) | Spans 08, 17, 20 |
-| 36 | SabiCrew: seat supervisor, isolated homes, journal and undo | Planned (proposed) | Spans 17–20 |
-| 37 | SabiCrew: team spec, role guidance, shared memory | Planned (proposed) | Spans 08, 17, 20 |
-| 38 | SabiCrew: OpenRig interoperability | Planned (proposed) | Spans 18, 20 |
-| 39 | SabiCrew: community registry and conformance badges | Planned (proposed) | Spans 17, 19 |
-| 40 | Tool-call firewall (controlled MCP proxy) | Planned (proposed) | Spans 17, 18, 20 |
-| 41 | Local-model fallback | Planned (proposed) | Spans 05–06, 17, 18 |
-| 42 | Outcome capture API | Planned (proposed) | Spans 07, 13, 14, 18 |
-| 43 | Shadow evaluation, synthetic harness only | Planned (proposed) | Spans 14, 17 |
-| 44 | Durable offline queue | Planned (proposed) | Spans 17, 18, 20 |
+| 21 | Supply-chain and CI hygiene | Complete (2026-12-05) | Hardening; merged #62; report `reports/SLICE0-2026-12-05.md` |
+| 22 | Protocol discovery | Complete (2026-12-05) | Read-only spike; merged #62; report `reports/D1-PROTOCOL-DISCOVERY-2026-12-05.md` |
+| 23 | Capability evidence and an explainable route-decision record | Implemented | Merged #55, #62; report `reports/FS-002-2026-12-05.md` |
+| 24 | Cost provenance and budget reconciliation | Implemented | Merged #62; report `reports/PHASE24-2026-12-05.md` |
+| 25 | Failure drills and circuit-breaker state | Implemented | Merged #62; report `reports/PHASE25-2026-12-05.md` |
+| 26 | Agent-protocol compatibility (`/v1/models`, Anthropic Messages, OpenAI Responses, streaming tool calls) | Implemented | Merged #58, #62; report `reports/PHASE26-2026-12-05.md` |
+| 27 | Config-as-code policies and a setup CLI | Implemented | Merged #61, #62; report `reports/PHASE27-2026-12-05.md` |
+| 28 | Prompt-cache passthrough and OpenTelemetry export | Implemented | Merged #59, #60 |
+| 29 | Harness discovery | Complete (2026-12-05) | Read-only spike; merged #62; report `reports/R-0-HARNESS-DISCOVERY-2026-12-05.md` |
+| 30 | SabiCrew: harness manifest v1 | Implemented | Merged #62, #70; reports `PHASE29`, `PHASE30` |
+| 31 | SabiCrew: seats (keys, budgets, capability gate, telemetry, per-seat ledger) | Implemented | Merged #65, #70 |
+| 32 | SabiCrew: Claude Code and Codex manifests | Implemented | Manifests in `src/sabiroute/harness/manifests/`; merged #62 |
+| 33 | Memory trust boundary and poisoning defence | Implemented | ADR-001 primitives #63; TBR-10 #71; `memory/trust.py` |
+| 34 | Memory lifecycle controls | Implemented | Merged #77; report `reports/PHASE34-2026-12-07.md` |
+| 35 | Opt-in cross-client memory MVP | Implemented | Merged #88 |
+| 36 | SabiCrew: seat supervisor, isolated homes, journal and undo | Implemented | Merged #87; report `reports/PHASE36-2026-12-08.md` |
+| 37 | SabiCrew: team spec, role guidance, shared memory | Implemented | Merged #87; report `reports/PHASE37-2026-12-08.md` |
+| 38 | SabiCrew: OpenRig interoperability | Implemented | Merged #87; report `reports/PHASE38-2026-12-08.md` |
+| 39 | SabiCrew: community registry and conformance badges | Implemented | Merged #87; report `reports/PHASE39-2026-12-08.md` |
+| 40 | Tool-call firewall (controlled MCP proxy) | Implemented | Merged #87; report `reports/PHASE40-2026-12-08.md` |
+| 41 | Local-model fallback | Implemented | Merged #96; streaming fallback fails closed (recorded gap) |
+| 42 | Outcome capture API | Implemented | Merged #94; report `reports/PHASE42-2026-12-09.md` |
+| 43 | Shadow evaluation, synthetic harness only | Implemented | Merged #95; report `reports/PHASE43-2026-12-09.md` |
+| 44 | Durable offline queue | Implemented | Merged #96; report `reports/PHASE44-2026-12-09.md` |
 | 45 | SabiCrew: seat messaging and queues, or integrate OpenRig | Complete (2026-12-10) | SabiCrew; spans 17, 20. FileTransport reference; OpenRig fail-closed |
 | 46 | SabiCrew: seat TUI or dashboard | Complete (2026-12-10) | SabiCrew; spans 15. Read-only web dashboard extension |
 | 47 | SabiCrew: sandboxed execution platforms | Complete (2026-12-10) | SabiCrew; spans 17, 20. Declare-and-refuse isolation |
 | 48 | SabiCrew: remote hosts for seats | Complete (2026-12-10) | SabiCrew; spans 17, 20. Seats are local-only: `--host` is refused `remote_seats_unsupported`; workaround is running SabiRoute on that host as a separate installation |
 
-The ordering above assumes proposed decision **D-07** (SabiCrew Harness Connect before memory). If D-07 is rejected, phases 29–35 are reassigned and all other numbers hold. Eight further candidates are parked without a number at all (automatic model onboarding, semantic caching for agent traffic, an MCP/skills registry, traffic distillation, hedged requests, tenant RBAC/SSO, a unified batch scheduler, and credits or payment rails); a parked item gets a number only after an owner decision, a written spec, and a threat review.
+The ordering above follows decision **D-07** (accepted 2026-12-09; SabiCrew Harness Connect before memory). Seven further candidates remain parked without a number at all (automatic model onboarding, semantic caching for agent traffic, traffic distillation, hedged requests, tenant RBAC/SSO, a unified batch scheduler, and credits or payment rails); the MCP/skills registry was numbered phase 49 and built. A parked item gets a number only after an owner decision, a written spec, and a threat review.
 
-Phase 13's gates are unaffected by any of this: no proposed phase authorises training.
+Phase 13's gates are unaffected by any of this: no phase authorises training.
 
 ---
 
