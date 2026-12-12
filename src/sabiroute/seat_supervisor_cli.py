@@ -189,7 +189,12 @@ def ps_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     for row in rows:
         state = str(row.get("state") or "unknown")
         by_state[state] = by_state.get(state, 0) + 1
-    return {"total": len(rows), "by_state": dict(sorted(by_state.items()))}
+    needs_you = sum(1 for row in rows if row.get("attention"))
+    return {
+        "total": len(rows),
+        "by_state": dict(sorted(by_state.items())),
+        "needs_you": needs_you,
+    }
 
 
 def _format_uptime(value: Any) -> str:
@@ -230,9 +235,14 @@ def _emit_ps(
             f"{_format_uptime(row.get('uptime_s')):<10} "
             f"{row.get('restart_count', '-')}"
         )
+        attention = row.get("attention")
+        if attention:
+            stdout(f"  ! attention [{attention['kind']}] {attention['reason']}")
     by_state = summary["by_state"]
     detail = ", ".join(f"{k}={v}" for k, v in by_state.items()) or "none=0"
-    stdout(f"seats: total={summary['total']} ({detail})")
+    needs = summary.get("needs_you", 0)
+    suffix = f" needs_you={needs}" if needs else ""
+    stdout(f"seats: total={summary['total']} ({detail}){suffix}")
 
 
 def _option(args: Sequence[str], name: str) -> str | None:

@@ -1017,6 +1017,34 @@ def _write_guidance_block(
     )
 
 
+def _attention_for(
+    row: Any, state: str, inference: Any
+) -> dict[str, Any] | None:
+    """SC-T4-03: "needs you" roll-up for one ps row, or None.
+
+    Reasons are evidence-derived only (row status, ready inference,
+    restart count). An ``unknown`` state with no story is NOT attention:
+    scripted/stub seats must not raise false alarms.
+    """
+    status = getattr(row, "status", None)
+    if status == "blocked":
+        reason = getattr(inference, "reason", None)
+        if not reason:
+            reason = (
+                "seat reported Blocked and is waiting on input or permission; "
+                "inspect logs"
+            )
+        return {"kind": "blocked", "reason": str(reason)}
+    if status == "failed" or (status == "down" and row.restart_count > 0 and state != "up"):
+        return {
+            "kind": "failed",
+            "reason": f"seat stopped after {row.restart_count} restart(s); inspect logs",
+        }
+    if status == "waiting_restart":
+        return {"kind": "restarting", "reason": "seat is waiting to restart"}
+    return None
+
+
 class SupervisorDaemon:
     """Per-project daemon state machine; socket transport is pluggable."""
 
@@ -1649,12 +1677,20 @@ class SupervisorDaemon:
         out: list[dict[str, Any]] = []
         for row in self.store.list_rows(self.options.project):
             state = row.ready_state
+            inference: Any = None
             if row.status in LIVE_STATUSES:
                 state = ready_state(
                     row.seat_id,
                     self.options.telemetry_store,
                     now=self.options.clock(),
                     process_alive=row.pid is not None and row.name in self.handles,
+                    idle_after_seconds=self.options.settings.ready_idle_window_s,
+                    blocked_after_refusals=self.options.settings.ready_blocked_refusals,
+                )
+                inference = infer_state(
+                    row.seat_id,
+                    self.options.telemetry_store.events_for(row.seat_id),
+                    now=self.options.clock(),
                     idle_after_seconds=self.options.settings.ready_idle_window_s,
                     blocked_after_refusals=self.options.settings.ready_blocked_refusals,
                 )
@@ -1670,6 +1706,7 @@ class SupervisorDaemon:
                 {
                     "name": row.name,
                     "state": state,
+                    "attention": _attention_for(row, state, inference),
                     "pid": row.pid,
                     "started_at": row.started_at.isoformat()
                     if row.started_at is not None

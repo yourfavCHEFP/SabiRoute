@@ -303,10 +303,11 @@ def test_ps_summary_and_json_counts(tmp_path: Path, capsys: pytest.CaptureFixtur
     # Tier 1 (SC-T1-03): "how many seats?" answers in text and JSON.
     from sabiroute.seat_supervisor_cli import ps_summary
 
-    assert ps_summary([]) == {"total": 0, "by_state": {}}
+    assert ps_summary([]) == {"total": 0, "by_state": {}, "needs_you": 0}
     assert ps_summary([{"state": "up"}, {"state": "up"}, {"state": "down"}]) == {
         "total": 3,
         "by_state": {"down": 1, "up": 2},
+        "needs_you": 0,
     }
     h = make_harness(tmp_path)
     up_default(h)

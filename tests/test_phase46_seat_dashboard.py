@@ -288,7 +288,7 @@ def test_empty_panel_count_header_never_blank(tmp_path: Path, admin_key: str) ->
     client = _app(tmp_path, enabled=True)
     resp = client.get("/dashboard/seats", headers=_headers(admin_key))
     body: dict[str, Any] = resp.json()
-    assert body["count"] == {"total": 0, "by_state": {}}
+    assert body["count"] == {"total": 0, "by_state": {}, "needs_you": 0}
     assert body["empty_reason"] == "No seats running"
 
 

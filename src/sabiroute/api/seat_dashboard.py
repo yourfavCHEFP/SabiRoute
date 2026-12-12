@@ -293,7 +293,7 @@ def _unknown_panel(request: Request, *, error: str) -> dict[str, Any]:
         "state": "unknown",
         "error": error,
         "seats": [],
-        "count": {"total": 0, "by_state": {}},
+        "count": {"total": 0, "by_state": {}, "needs_you": 0},
         "empty_reason": None,
         **_freshness(request, as_of=datetime.now(UTC)),
     }
@@ -305,7 +305,12 @@ def _seat_count(seats: list[dict[str, Any]]) -> dict[str, Any]:
     for seat in seats:
         state = str(seat.get("state") or "unknown")
         by_state[state] = by_state.get(state, 0) + 1
-    return {"total": len(seats), "by_state": dict(sorted(by_state.items()))}
+    needs_you = sum(1 for seat in seats if seat.get("attention"))
+    return {
+        "total": len(seats),
+        "by_state": dict(sorted(by_state.items())),
+        "needs_you": needs_you,
+    }
 
 
 @router.get("", include_in_schema=False)

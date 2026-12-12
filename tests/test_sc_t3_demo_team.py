@@ -365,3 +365,57 @@ def test_guidance_journaled_for_undo(tmp_path: Path) -> None:
     assert rec["relative_path"] == "guidance.md"
     assert rec["begin_line"] and rec["end_line"] and rec["marker_sha256"]
     assert rec["after_sha256"]
+
+
+def test_attention_surface_blocked_and_failed(tmp_path: Path) -> None:
+    # SC-T4-03: ps rows carry evidence-derived attention; unknown/stub
+    # seats raise none; CLI text names kind+reason; summary counts it.
+    from sabiroute.seat_supervisor_cli import ps_summary
+
+    h = make_harness(tmp_path)
+    up_default(h, name="dev", role="dev")
+    rows = h.daemon.ps()
+    assert rows[0]["attention"] is None
+    assert ps_summary(rows)["needs_you"] == 0
+
+    # Blocked: row status blocked (ready inference agrees in live runs).
+    import dataclasses
+
+    row = dataclasses.replace(h.daemon.store.get_row("dev"), status="blocked")
+    h.daemon.store.save_row(row)
+    rows = h.daemon.ps()
+    att = rows[0]["attention"]
+    assert att is not None and att["kind"] == "blocked" and att["reason"]
+    assert ps_summary(rows)["needs_you"] == 1
+
+    # Failed: restart_count>0 and down after failures.
+    row = dataclasses.replace(
+        h.daemon.store.get_row("dev"), status="down", restart_count=2
+    )
+    h.daemon.store.save_row(row)
+    rows = h.daemon.ps()
+    att = rows[0]["attention"]
+    assert att is not None and att["kind"] == "failed" and "2 restart" in att["reason"]
+    assert ps_summary(rows)["needs_you"] == 1
+
+    # Clean down: no attention.
+    row = dataclasses.replace(
+        h.daemon.store.get_row("dev"), status="down", restart_count=0
+    )
+    h.daemon.store.save_row(row)
+    rows = h.daemon.ps()
+    assert rows[0]["attention"] is None
+
+
+def test_dashboard_count_needs_you_parity() -> None:
+    # Dashboard _seat_count mirrors ps_summary needs_you (SC-T4-03).
+    from sabiroute.api.seat_dashboard import _seat_count
+
+    seats = [
+        {"name": "a", "state": "up", "attention": {"kind": "blocked", "reason": "x"}},
+        {"name": "b", "state": "blocked", "attention": {"kind": "blocked", "reason": "y"}},
+        {"name": "c", "state": "unknown", "attention": None},
+    ]
+    count = _seat_count(seats)
+    assert count["total"] == 3
+    assert count["needs_you"] == 2
