@@ -143,7 +143,7 @@ A **Tier** is a product layer that must be provably done before the next is clai
 | SC-T4-01 | Durable seat messaging queues (send/inbox today → queued delivery with ack, ordering, replay) | queue-*, seat-delivery | build | L | queue survives restart; no loss/dupe in test |
 | SC-T4-02 | `ask` / wake semantics: a seat can ask another seat a question and block/wake on answer | ask-service, ask-wake | build | M | ask→answer round-trip between two stub seats |
 | SC-T4-03 ✅ | Attention surface: `ps` rows carry evidence-derived `attention` (blocked/failed/restarting with reason); `ps_summary.needs_you` + CLI `! attention` lines; dashboard `_seat_count.needs_you` parity | attention-surface | build | M | blocked seat surfaces in `ps --json` + dashboard with reason |
-| SC-T4-04 | Roster & roles view (`sabicrew roster`): who is on the team, their seat, harness, model, state | rosters.md | build | S | roster == team spec ∩ live state |
+| SC-T4-04 ✅ | Roster view (`sabicrew roster`): team spec ∩ live state — declared seats in team order joined to ps rows (name/state/harness/model/attention), absent seats named; no team file = live seats. Degraded-safe, flag-gated | rosters.md | build | S | roster == team spec ∩ live state |
 
 ### Tier 5 — Skills, MCP & context (FS-015)
 
