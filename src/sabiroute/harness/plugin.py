@@ -253,11 +253,156 @@ def sabicrew_main(argv: Sequence[str] | None = None) -> int:
     return run_seat(argv)
 
 
+def _latest_release_version(releases_dir: Path) -> str | None:
+    """Highest ``vX.Y.Z.md`` in a releases folder, or None (Tier 2)."""
+    if not releases_dir.is_dir():
+        return None
+    found: list[tuple[tuple[int, ...], str]] = []
+    for path in releases_dir.glob("v*.md"):
+        raw = path.stem[1:]
+        try:
+            key = tuple(int(part) for part in raw.split("."))
+        except ValueError:
+            continue
+        if len(key) == 3:
+            found.append((key, raw))
+    return max(found)[1] if found else None
+
+
+def _release_commits_since(
+    since_version: str | None, *, cwd: Path | None = None
+) -> list[str]:
+    """Merge-commit subjects since ``v<since_version>``, else recent history."""
+    import subprocess
+
+    repo = cwd or plugins_root().parent
+    rng = f"v{since_version}..HEAD" if since_version else "HEAD"
+    try:
+        out = subprocess.run(
+            ["git", "log", "--merges", "--first-parent", "--format=%s", rng],
+            cwd=str(repo),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if out.returncode != 0:
+        # No tag yet (first release): fall back to recent first-parent merges.
+        try:
+            out = subprocess.run(
+                ["git", "log", "--merges", "--first-parent", "-30", "--format=%s"],
+                cwd=str(repo),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
+    return [line.strip() for line in out.stdout.splitlines() if line.strip()]
+
+
+def draft_release_note(
+    name: str, *, root: Path | None = None, commits: list[str] | None = None
+) -> tuple[Path, str, str]:
+    """Draft ``releases/v<version>.md`` from the folder template (Tier 2).
+
+    Returns ``(target, version, note_text)``. Raises ``ValueError`` with a
+    typed message when the plugin folder/version/template is missing;
+    never overwrites an existing release note.
+    """
+    base = root if root is not None else plugins_root()
+    folder = base / name
+    if not folder.is_dir():
+        raise ValueError(f"plugin folder not found: {folder}")
+    meta_path = folder / "plugin.json"
+    if not meta_path.is_file():
+        raise ValueError(f"plugin.json not found: {meta_path}")
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{meta_path}: {exc}") from exc
+    version = meta.get("version") if isinstance(meta, dict) else None
+    if not isinstance(version, str) or not version.strip():
+        raise ValueError(f"{meta_path}: version must be a non-empty string")
+    version = version.strip()
+    releases = folder / "releases"
+    template = releases / "_template.md"
+    if not template.is_file():
+        raise ValueError(f"release template not found: {template}")
+    target = releases / f"v{version}.md"
+    if target.exists():
+        raise ValueError(f"release note already exists: {target}")
+    text = template.read_text(encoding="utf-8")
+    text = text.replace("vX.Y.Z", f"v{version}", 1)
+    since = _latest_release_version(releases)
+    subjects = commits if commits is not None else _release_commits_since(since)
+    bullets = "\n".join(f"- {s}" for s in subjects) if subjects else "- (fill in)"
+    marker = "- Feature / fix bullets (PR numbers preferred)."
+    if marker in text:
+        text = text.replace(marker, bullets, 1)
+    else:
+        text += f"\n\n## Commits Since v{since or '0.0.0'}\n\n{bullets}\n"
+    commits_marker = "- `<sha>` subject"
+    if commits_marker in text:
+        text = text.replace(commits_marker, bullets, 1)
+    return target, version, text
+
+
+def run_plugins_release_command(argv: Sequence[str] | None = None) -> int:
+    """``sabiroute plugins release <name> [--dry-run]`` (Tier 2, SC-T2-03).
+
+    Dry-run (or no flag) prints the draft note. ``--write`` writes
+    ``plugins/<name>/releases/v<version>.md`` and refuses to overwrite.
+    No tags, no GitHub release, no git writes in this slice.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    positional = [a for a in args if not a.startswith("-")]
+    flags = {a for a in args if a.startswith("-")}
+    if args in (["-h"], ["--help"]):
+        print(
+            "Usage: sabiroute plugins release <name> [--dry-run|--write]\n\n"
+            "Draft a per-plugin release note from merged PRs.\n"
+            "Default (and --dry-run) prints only; --write creates the file."
+        )
+        return 0
+    unknown = flags - {"--dry-run", "--write", "-h", "--help"}
+    if unknown or len(positional) != 1 or len(args) > 3:
+        print(
+            "plugins release: usage: sabiroute plugins release <name> [--dry-run|--write]",
+            file=sys.stderr,
+        )
+        return 2
+    if "--dry-run" in flags and "--write" in flags:
+        print("plugins release: --dry-run and --write are mutually exclusive", file=sys.stderr)
+        return 2
+    try:
+        target, version, text = draft_release_note(positional[0])
+    except ValueError as exc:
+        print(f"plugins release: {exc}", file=sys.stderr)
+        return 2
+    if "--write" in flags:
+        target.write_text(text, encoding="utf-8")
+        print(f"wrote {target} (v{version})")
+        return 0
+    print(f"# dry-run: would write {target} (v{version})")
+    print(text)
+    return 0
+
+
 def run_plugins_command(argv: Sequence[str] | None = None) -> int:
     """``sabiroute plugins``: list discovered harness plugins."""
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "release":
+        return run_plugins_release_command(args[1:])
     if args in (["-h"], ["--help"]):
-        print("Usage: sabiroute plugins [--json]\n\nList harness-plane plugins.")
+        print(
+            "Usage: sabiroute plugins [--json]\n"
+            "       sabiroute plugins release <name> [--dry-run|--write]\n\n"
+            "List harness-plane plugins; draft a per-plugin release note."
+        )
         return 0
     if args not in ([], ["--json"]):
         print(f"plugins: unknown arguments: {' '.join(args)}", file=sys.stderr)
