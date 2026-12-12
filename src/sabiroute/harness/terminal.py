@@ -156,6 +156,51 @@ class TmuxProvider:
         return result
 
 
+#: Desktop adapters probed in S3 (spec §2): probed, never assumed.
+#: ``(name, binary)`` — available() is ``shutil.which(binary) is not None``.
+DESKTOP_PROBES: tuple[tuple[str, str], ...] = (
+    ("cmux", "cmux"),
+    ("herdr", "herdr"),
+)
+
+
+def probe_providers(
+    *, which: Callable[[str], str | None] = shutil.which
+) -> list[dict[str, object]]:
+    """FS-016 S3: probe every known provider; views list matches probes.
+
+    Returns one row per provider (tmux first, then desktops, then the
+    degraded foreground fallback) with the probe result named, so an
+    unavailable ``--provider`` refusal can cite exactly what was probed.
+    """
+    rows: list[dict[str, object]] = [
+        {
+            "name": "tmux",
+            "available": which("tmux") is not None,
+            "probe": "which tmux",
+            "layouts": ["window", "split"],
+        }
+    ]
+    for name, binary in DESKTOP_PROBES:
+        rows.append(
+            {
+                "name": name,
+                "available": which(binary) is not None,
+                "probe": f"which {binary}",
+                "layouts": ["window"],
+            }
+        )
+    rows.append(
+        {
+            "name": "foreground",
+            "available": True,
+            "probe": "always (degraded attach fallback)",
+            "layouts": ["split"],
+        }
+    )
+    return rows
+
+
 def select_provider(
     requested: str | None = None, *, runner: Runner = subprocess.run
 ) -> TmuxProvider | None:
@@ -202,7 +247,9 @@ def resolve_targets(
 
 
 __all__ = [
+    "DESKTOP_PROBES",
     "OPENABLE_STATES",
+    "probe_providers",
     "OpenResult",
     "SeatTerminal",
     "TmuxProvider",
