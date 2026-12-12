@@ -26,6 +26,7 @@ from .api.model_discovery import router as model_discovery_router
 from .api.shutdown import router as shutdown_router
 from .config.remote_access import resolve_bind_host
 from .gateway import GatewayState, build_gateway_state, empty_gateway_state
+from .security.audit import AuditTrail
 from .security.redaction import redact_secrets
 from .security.store import (
     check_sabichat_schema,
@@ -91,9 +92,7 @@ class SecurityHeadersMiddleware:
             (b"strict-transport-security", STRICT_TRANSPORT_SECURITY.encode("ascii")),
         ]
         if not str(scope.get("path", "")).startswith(_CSP_EXEMPT_PREFIXES):
-            headers.append(
-                (b"content-security-policy", CONTENT_SECURITY_POLICY.encode("ascii"))
-            )
+            headers.append((b"content-security-policy", CONTENT_SECURITY_POLICY.encode("ascii")))
 
         async def send_with_headers(message: Any) -> None:
             if message.get("type") == "http.response.start":
@@ -182,16 +181,13 @@ def _seat_dashboard_enabled(state: GatewayState | None = None) -> bool:
     config = getattr(state, "config", None)
     if config is not None:
         return bool(
-            config.harness_plane.enabled
-            and getattr(config.seat_dashboard, "enabled", False)
+            config.harness_plane.enabled and getattr(config.seat_dashboard, "enabled", False)
         )
     try:
         from sabiroute.config.loader import load_config
 
         loaded = load_config(os.environ.get("SABIROUTE_CONFIG_PATH") or None)
-        return bool(
-            loaded.harness_plane.enabled and loaded.seat_dashboard.enabled
-        )
+        return bool(loaded.harness_plane.enabled and loaded.seat_dashboard.enabled)
     except Exception:  # noqa: BLE001 - absence is the safe answer here
         return False
 
@@ -239,9 +235,7 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
             except Exception as exc:
                 # D-R3-3: the schema check talks to PostgreSQL, so its failure
                 # text is a connection-error text and may embed the DSN.
-                logger.warning(
-                    "Gateway schema incompatible: %s", redact_secrets(exc)
-                )
+                logger.warning("Gateway schema incompatible: %s", redact_secrets(exc))
                 gateway.startup_error = redact_secrets(exc)
                 for _name in ("key_store", "chat_store"):
                     setattr(gateway, _name, None)
@@ -323,9 +317,7 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
                         request.state.api_identity = identity
                         return request
 
-                    models = getattr(
-                getattr(batch_gateway, "config", None), "model_list", []
-            )
+                    models = getattr(getattr(batch_gateway, "config", None), "model_list", [])
                     worker = JobWorker(
                         queue=JobQueue(1000, store=job_store, tenant_id=tenant_id),
                         store=job_store,
@@ -449,6 +441,17 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
         app.add_middleware(SeatDashboard405LogMiddleware)
     # TBR-12 / TBR-13: read-only cache status and conversation metadata/delete.
     app.include_router(cache_admin_router)
+    # P-6 slice 3: the admin audit trail's read surface. The middleware that
+    # fills it is added below, and only when SABIROUTE_ADMIN_AUDIT is set.
+    from sabiroute.api.audit_admin import (
+        AdminAuditMiddleware,
+        audit_enabled,
+    )
+    from sabiroute.api.audit_admin import (
+        router as audit_admin_router,
+    )
+
+    app.include_router(audit_admin_router)
     app.include_router(conversations_admin_router)
     app.include_router(radar_admin_router)
     app.include_router(chat_router)
@@ -500,12 +503,14 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
         # Phase 15: read-only admin dashboard over the existing /admin
         # endpoints. Mounted beside, not over, the admin router.
         mount_dashboard(app, web_dir)
-    app.add_middleware(
-        DeadlineMiddleware, deadline_seconds=request_deadline_seconds()
-    )
-    app.add_middleware(
-        BodySizeMiddleware, max_body_bytes=request_max_body_bytes()
-    )
+    app.add_middleware(DeadlineMiddleware, deadline_seconds=request_deadline_seconds())
+    app.add_middleware(BodySizeMiddleware, max_body_bytes=request_max_body_bytes())
+    # P-6 slice 3: audit admin writes when the owner opts in. Off by default,
+    # so an unconfigured deployment's request path is unchanged.
+    if audit_enabled():
+        trail = AuditTrail()
+        app.state.audit_trail = trail
+        app.add_middleware(AdminAuditMiddleware, trail=trail)
     # Added last so it is the outermost user middleware: the headers are
     # attached to responses produced by the body-limit and deadline layers too.
     app.add_middleware(SecurityHeadersMiddleware)
