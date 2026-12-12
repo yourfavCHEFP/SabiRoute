@@ -23,6 +23,8 @@
 - `training_authorized` stays `false`. This spec does not change it.
 - A future training spec must pass the Phase 13 dataset-integrity and training-readiness gates.
 
+Slice 3 documents this gate in full: [P-4_gate.md](P-4_gate.md).
+
 ## 4. Acceptance
 
 - Capture is opt-in and redacted.
