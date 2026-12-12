@@ -419,3 +419,72 @@ def test_dashboard_count_needs_you_parity() -> None:
     count = _seat_count(seats)
     assert count["total"] == 3
     assert count["needs_you"] == 2
+
+
+def test_roster_is_team_spec_intersect_live_state(tmp_path: Path, monkeypatch) -> None:
+    # SC-T4-04: roster rows = declared seats (team order) joined to live
+    # ps rows; a declared-but-absent seat is named, never dropped.
+    import dataclasses
+    import json
+
+    from sabiroute.seat_supervisor_cli import SupervisorCliDependencies, run_supervisor_verb
+
+    h = make_harness(tmp_path)
+    import sabiroute.seat_supervisor_cli as _cli_mod
+
+    monkeypatch.setattr(_cli_mod, "_socket_up", lambda d: True)
+    _write_team(tmp_path)
+    up_default(h, name="lead", role="lead")
+    up_default(h, name="qa", role="qa")
+    lines: list[str] = []
+    cli = SupervisorCliDependencies(
+        deps=_cli_deps(h, tmp_path), stdout=lines.append, daemon=h.daemon
+    )
+    code = run_supervisor_verb(["roster", "--json"], cli)
+    assert code == 0
+    payloads = [json.loads(x) for x in lines if x.startswith("{")]
+    roster = payloads[-1]["roster"]
+    assert [r["name"] for r in roster] == ["lead", "impl", "qa"]
+    by_name = {r["name"]: r for r in roster}
+    assert by_name["lead"]["state"] != "absent"
+    assert by_name["impl"]["state"] == "absent"
+    assert by_name["impl"]["harness"] is None and by_name["impl"]["model"] is None
+    assert by_name["qa"]["model"] == MODEL
+
+    # Text mode names the absent seat and the team header.
+    lines.clear()
+    code = run_supervisor_verb(["roster"], cli)
+    assert code == 0
+    text = "\n".join(lines)
+    assert "roster: demo-team (3 seats)" in text
+    assert "impl" in text and "absent" in text
+
+    # Blocked member surfaces attention in the roster.
+    row = dataclasses.replace(h.daemon.store.get_row("qa"), status="blocked")
+    h.daemon.store.save_row(row)
+    lines.clear()
+    code = run_supervisor_verb(["roster"], cli)
+    assert code == 0
+    assert "! attention [blocked]" in "\n".join(lines)
+
+
+def test_roster_without_team_file_lists_live_seats(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    from sabiroute.seat_supervisor_cli import SupervisorCliDependencies, run_supervisor_verb
+
+    h = make_harness(tmp_path)
+    import sabiroute.seat_supervisor_cli as _cli_mod
+
+    monkeypatch.setattr(_cli_mod, "_socket_up", lambda d: True)
+    # No sabicrew.yaml written into the project dir.
+    up_default(h, name="solo", role="solo")
+    lines: list[str] = []
+    cli = SupervisorCliDependencies(
+        deps=_cli_deps(h, tmp_path), stdout=lines.append, daemon=h.daemon
+    )
+    code = run_supervisor_verb(["roster", "--json"], cli)
+    assert code == 0
+    payloads = [json.loads(x) for x in lines if x.startswith("{")]
+    assert payloads[-1]["team"] == "live"
+    assert [r["name"] for r in payloads[-1]["roster"]] == ["solo"]

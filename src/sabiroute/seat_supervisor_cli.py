@@ -64,6 +64,7 @@ SUPERVISOR_VERBS = frozenset(
         "send",
         "inbox",
  "terminal",
+ "roster",
     }
 )
 
@@ -71,7 +72,7 @@ SUPERVISOR_VERBS = frozenset(
 # ``export`` and ``import`` are file-and-store work with no process to start,
 # so they stay available when the supervisor is down.
 DEGRADED_SAFE_VERBS = frozenset(
-    {"ps", "logs", "undo", "export", "import", "registry", "inbox", "send", "terminal"}
+    {"ps", "logs", "undo", "export", "import", "registry", "inbox", "send", "terminal", "roster"}
 )
 
 
@@ -312,6 +313,8 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
             if not positional:
                 raise SupervisorRefused("usage", "seat attach requires a seat name")
             code = _attach(daemon, rest, positional[0], cli, as_json=as_json)
+        elif verb == "roster":
+            code = _roster_view(daemon, cli, as_json=as_json)
         elif verb == "terminal":
             code = _terminal(daemon, rest, cli, as_json=as_json)
         elif verb == "exec":
@@ -973,6 +976,64 @@ def _down(
     _emit(cli.stdout, row.to_dict(), as_json="--json" in rest)
     return EXIT_OK
 
+
+
+def _roster_view(
+    daemon: SupervisorDaemon,
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """SC-T4-04: roster == team spec \u2229 live state.
+
+    One row per declared seat (team file order), joined to its live ps
+    row when present; absent seats are named ``absent``, never dropped.
+    With no team file, the roster is the live seats alone.
+    """
+    teams = _team_names_for_terminal(cli)
+    rows = daemon.ps()
+    by_name = {str(r.get("name")): r for r in rows}
+    if teams:
+        header, seat_names = next(iter(teams.items()))
+        roster = []
+        for seat_name in seat_names:
+            live = by_name.get(seat_name)
+            roster.append(
+                {
+                    "name": seat_name,
+                    "state": str(live.get("state")) if live else "absent",
+                    "harness": live.get("manifest_id") if live else None,
+                    "model": live.get("virtual_model") if live else None,
+                    "attention": live.get("attention") if live else None,
+                }
+            )
+    else:
+        header = "live"
+        roster = [
+            {
+                "name": str(r.get("name")),
+                "state": str(r.get("state")),
+                "harness": r.get("manifest_id"),
+                "model": r.get("virtual_model"),
+                "attention": r.get("attention"),
+            }
+            for r in rows
+        ]
+    if as_json:
+        _emit(cli.stdout, {"team": header, "roster": roster}, as_json=True)
+    else:
+        cli.stdout(f"roster: {header} ({len(roster)} seats)")
+        for member in roster:
+            harness = member["harness"] or "-"
+            model = member["model"] or "-"
+            cli.stdout(
+                f" {member['name']:<16} {member['state']:<10} "
+                f"harness={harness} model={model}"
+            )
+            attention: Any = member["attention"]
+            if attention:
+                cli.stdout(f"  ! attention [{attention['kind']}] {attention['reason']}")
+    return EXIT_OK
 
 
 def _team_names_for_terminal(cli: SupervisorCliDependencies) -> dict[str, list[str]]:
