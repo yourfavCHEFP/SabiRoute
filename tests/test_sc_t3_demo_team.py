@@ -10,11 +10,12 @@ This fixture is also the FS-016 S2 terminal-open target shape.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
-from fs008_support import MODEL, Harness, make_harness, opencode_manifest, up_default
+from fs008_support import MODEL, PROJECT, Harness, make_harness, opencode_manifest, up_default
 
 from sabiroute.harness.loader import ManifestEntry, ManifestRegistry
 from sabiroute.harness.model import HarnessManifest
@@ -128,3 +129,133 @@ def test_demo_team_partial_live_failure_is_disclosed(tmp_path: Path) -> None:
     assert summary["total"] == 1
     assert list(summary["by_state"].values()) == [1]
     assert rows[0]["name"] == "lead"
+
+
+def _cli_deps(h: Harness, tmp_path: Path):
+    from sabiroute.seat_cli import SeatCliDependencies
+    return SeatCliDependencies(
+        settings=h.daemon.options.settings,
+        registry=_registry(opencode_manifest()),
+        seat_service=h.service,
+        telemetry_store=h.telemetry,
+        state_dir=tmp_path / "state",
+        project_dir=tmp_path / PROJECT,
+        gateway_url="http://127.0.0.1:8000",
+        known_models=frozenset({MODEL}),
+        now=h.clock.now,
+    )
+
+
+def _write_team(tmp_path: Path) -> Path:
+    project = tmp_path / PROJECT
+    project.mkdir(parents=True, exist_ok=True)
+    path = project / "sabicrew.yaml"
+    path.write_text(
+        "format: 1\n"
+        "name: demo-team\n"
+        "project: demo\n"
+        "restart_policy: none\n"
+        "seats:\n"
+        " - {name: lead, harness: opencode, model: sabiroute-coding}\n"
+        " - {name: impl, harness: opencode, model: sabiroute-coding}\n"
+        " - {name: qa, harness: opencode, model: sabiroute-coding}\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_team_summary_shape_discloses_every_seat() -> None:
+    from sabiroute.seat_supervisor_cli import team_summary
+    s = team_summary(["lead"], [], [{"name": "qa", "error": "boom"}], rolled_back=["impl"])
+    assert s["started"] == ["lead"]
+    assert s["failed"] == [{"name": "qa", "error": "boom"}]
+    assert s["rolled_back"] == ["impl"]
+    assert s["counts"] == {"started": 1, "stopped": 0, "failed": 1, "rolled_back": 1}
+    named = s["started"] + s["stopped"] + [f["name"] for f in s["failed"]]
+    assert sorted(named) == ["lead", "qa"]
+
+
+def test_exec_team_success_emits_summary_line_and_json(tmp_path: Path, monkeypatch) -> None:
+    from sabiroute.seat_supervisor_cli import SupervisorCliDependencies, run_supervisor_verb
+    h = make_harness(tmp_path)
+    import sabiroute.seat_supervisor_cli as _cli_mod
+    monkeypatch.setattr(_cli_mod, '_socket_up', lambda d: True)
+    path = _write_team(tmp_path)
+    lines: list[str] = []
+    cli = SupervisorCliDependencies(
+        deps=_cli_deps(h, tmp_path), stdout=lines.append, daemon=h.daemon
+    )
+    code = run_supervisor_verb(["exec-team", "--team", str(path)], cli)
+    assert code == 0
+    text = "\n".join(lines)
+    assert "team: started=3 stopped=0 failed=0 rolled_back=0" in text
+    # JSON mode: summary present, human line suppressed. Fresh harness:
+    # downed rows still collide with a re-plan (seat_name_collision).
+    h2 = make_harness(tmp_path / "v2")
+    cli = SupervisorCliDependencies(
+        deps=_cli_deps(h2, tmp_path / "v2"), stdout=lines.append, daemon=h2.daemon
+    )
+    lines.clear()
+    code = run_supervisor_verb(["exec-team", "--team", str(path), "--json"], cli)
+    assert code == 0
+    payloads = [json.loads(x) for x in lines if x.startswith("{")]
+    assert payloads[-1]["summary"]["counts"] == {
+        "started": 3, "stopped": 0, "failed": 0, "rolled_back": 0
+    }
+    assert payloads[-1]["started"] == ["lead", "impl", "qa"]
+    assert not any(x.startswith("team: started=") for x in lines)
+
+
+def test_exec_team_failure_discloses_rolled_back(tmp_path: Path, monkeypatch) -> None:
+    from sabiroute.harness.supervisor import ScriptedSpawner
+    from sabiroute.seat_supervisor_cli import SupervisorCliDependencies, run_supervisor_verb
+
+    class FailOnSecondSpawner(ScriptedSpawner):
+        """First spawn ok, second fails: lead must roll back, named."""
+
+        def spawn(self, argv, *, cwd, environment, log_path):  # noqa: ANN001
+            if self.spawned:
+                raise RuntimeError("second spawn failed")
+            return super().spawn(argv, cwd=cwd, environment=environment, log_path=log_path)
+
+    h = make_harness(tmp_path, spawner=FailOnSecondSpawner())
+    import sabiroute.seat_supervisor_cli as _cli_mod
+
+    monkeypatch.setattr(_cli_mod, "_socket_up", lambda d: True)
+    path = _write_team(tmp_path)
+    lines: list[str] = []
+    cli = SupervisorCliDependencies(
+        deps=_cli_deps(h, tmp_path), stdout=lines.append, daemon=h.daemon
+    )
+    code = run_supervisor_verb(["exec-team", "--team", str(path), "--json"], cli)
+    assert code != 0
+    text = "\n".join(lines)
+    assert "failed=1" in text and "rolled_back=1" in text and "impl" in text
+    payloads = [json.loads(x) for x in lines if x.startswith("{")]
+    summary = payloads[-1]["summary"]
+    assert summary["counts"]["failed"] == 1
+    assert summary["counts"]["rolled_back"] == 1
+    assert summary["failed"][0]["name"] == "impl"
+    assert summary["rolled_back"] == ["lead"]
+    # Rolled back: lead no longer up in store.
+    assert h.daemon.store.get_row("lead").status == "down"
+    # Never reported as a clean full-team success line.
+    assert "started=3 stopped=0 failed=0" not in text
+
+
+def test_down_all_emits_summary(tmp_path: Path, monkeypatch) -> None:
+    from sabiroute.seat_supervisor_cli import SupervisorCliDependencies, run_supervisor_verb
+    h = make_harness(tmp_path)
+    import sabiroute.seat_supervisor_cli as _cli_mod
+    monkeypatch.setattr(_cli_mod, '_socket_up', lambda d: True)
+    up_default(h, name="lead", role="lead")
+    up_default(h, name="impl", role="impl")
+    lines: list[str] = []
+    cli = SupervisorCliDependencies(
+        deps=_cli_deps(h, tmp_path), stdout=lines.append, daemon=h.daemon
+    )
+    code = run_supervisor_verb(["down", "--all", "--json"], cli)
+    assert code == 0
+    payloads = [json.loads(x) for x in lines if x.startswith("{")]
+    assert payloads[-1]["summary"]["counts"]["stopped"] == 2
+    assert payloads[-1]["stopped"] == 2

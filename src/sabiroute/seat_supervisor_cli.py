@@ -154,6 +154,35 @@ def _emit(stdout: Callable[[str], None], payload: Any, *, as_json: bool) -> None
         stdout(str(payload))
 
 
+def team_summary(
+    started: list[str],
+    stopped: list[str],
+    failed: list[dict[str, str]] | None = None,
+    *,
+    rolled_back: list[str] | None = None,
+) -> dict[str, Any]:
+    """SC-T3-01 slice (b): per-team outcome disclosure.
+
+    One summary shape for team up/down/exec-team text and JSON:
+    every requested seat appears exactly once across up/down/failed,
+    so a partial failure is never reported as "team up".
+    """
+    failures = list(failed or [])
+    rollback = list(rolled_back or [])
+    return {
+        "started": list(started),
+        "stopped": list(stopped),
+        "failed": failures,
+        "rolled_back": rollback,
+        "counts": {
+            "started": len(started),
+            "stopped": len(stopped),
+            "failed": len(failures),
+            "rolled_back": len(rollback),
+        },
+    }
+
+
 def ps_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Tier 1 (SC-T1-03): counts by state so "how many seats?" is one look."""
     by_state: dict[str, int] = {}
@@ -653,14 +682,32 @@ def _exec_team(
                 restart_policy=plan.restart_policy,
             )
             started.append(seat.name)
-    except Exception:
+    except Exception as exc:
+        rolled_back: list[str] = []
         for name in reversed(started):
             try:
                 daemon.down(name)
-            except Exception:  # noqa: BLE001 - rollback must not mask the cause
+                rolled_back.append(name)
+            except Exception: # noqa: BLE001 - rollback must not mask the cause
                 pass
+        summary = team_summary(
+            [],
+            [],
+            [{"name": seat.name, "error": str(exc)}],
+            rolled_back=rolled_back,
+        )
+        cli.stdout(
+            "team: started=0 stopped=0 "
+            f"failed={summary['counts']['failed']} "
+            f"rolled_back={summary['counts']['rolled_back']} "
+            f"({seat.name}: {exc})"
+        )
+        if as_json:
+            _emit(cli.stdout, {"summary": summary}, as_json=True)
         raise
 
+    if not as_json:
+        cli.stdout(f"team: started={len(started)} stopped=0 failed=0 rolled_back=0")
     _emit(
         cli.stdout,
         {
@@ -669,6 +716,7 @@ def _exec_team(
             "restart_policy": plan.restart_policy,
             "started": started,
             "total_budget_usd": str(plan.total_budget_usd),
+            "summary": team_summary(started, []),
         },
         as_json=as_json,
     )
@@ -897,9 +945,13 @@ def _down(
 ) -> int:
     if "--all" in rest:
         count = daemon.down_all()
+        if "--json" not in rest:
+            cli.stdout(f"team: started=0 stopped={count} failed=0 rolled_back=0")
+        summary = team_summary([], [])
+        summary["counts"]["stopped"] = count
         _emit(
             cli.stdout,
-            {"stopped": count, "supervisor": "stopped"},
+            {"stopped": count, "supervisor": "stopped", "summary": summary},
             as_json="--json" in rest,
         )
         return EXIT_OK
@@ -1238,6 +1290,7 @@ __all__ = [
     "SUPERVISOR_VERBS",
     "SupervisorCliDependencies",
     "ps_summary",
+    "team_summary",
     "run_supervisor_verb",
 ]
 
