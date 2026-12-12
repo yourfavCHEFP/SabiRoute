@@ -113,7 +113,7 @@ A **Tier** is a product layer that must be provably done before the next is clai
 
 | ID | Item | From OpenRig | Slice | Effort | Proof gate |
 |---|---|---|---|---|---|
-| SC-T1-01 | `sabicrew terminal open <team\|seat> [--window]` — opens terminal(s) attached to live seats (tmux/herdr/cmux-style providers abstracted; local-only per ADR-006) | `rig terminal open --window` | spec (FS-016) → build | **L** | command opens pane(s) for a running team; absent seat disclosed, exit codes per spec |
+| SC-T1-01 | `sabicrew terminal open <team\|seat> [--window]` — opens terminal(s) attached to live seats (tmux/herdr/cmux-style providers abstracted; local-only per ADR-006) | `rig terminal open --window` | spec (FS-016) → build | **L** | 🟡 S1 shipped: single-seat `terminal open` + tmux provider with honest refusals (FS-016 S1, flag-off covered); S2 team/`--window`, S3 views/`--json` pending; absent seat disclosed, exit codes per spec |
 | SC-T1-02 | Dashboard Seats panel v2: seat count header, per-seat drill-down (journal/undo), budget vs cap, stale/unknown honesty (extends FS-014) | UI `SeatOverviewTable`, Dashboard | build | M | panel renders N seats matching `sabicrew ps`; empty state never blank |
 | SC-T1-03 | `sabicrew ps` UX parity: `--json`, counts by state, uptime; same source as dashboard | `rig ps` | build | S | ✅ DONE (T1 slice): `seats: total=N (by_state)` text + `summary` JSON; read-only bootstrap needs no DATABASE_URL |
 | SC-T1-04 | Optional TUI (`sabicrew tui`) for SSH-only use — *only if owner overturns FS-014's "one surface" decision* | `packages/tui` | advise/decide | M | decision recorded; if built, same honest-states rules as dashboard |

@@ -43,7 +43,7 @@ from .harness.supervisor import (
     undo_path,
     wait_for_ready,
 )
-from .seat_cli import SeatCliDependencies
+from .seat_cli import EXIT_USAGE, SeatCliDependencies
 
 SUPERVISOR_VERBS = frozenset(
     {
@@ -63,6 +63,7 @@ SUPERVISOR_VERBS = frozenset(
         "unquarantine",
         "send",
         "inbox",
+ "terminal",
     }
 )
 
@@ -70,7 +71,7 @@ SUPERVISOR_VERBS = frozenset(
 # ``export`` and ``import`` are file-and-store work with no process to start,
 # so they stay available when the supervisor is down.
 DEGRADED_SAFE_VERBS = frozenset(
-    {"ps", "logs", "undo", "export", "import", "registry", "inbox", "send"}
+    {"ps", "logs", "undo", "export", "import", "registry", "inbox", "send", "terminal"}
 )
 
 
@@ -83,6 +84,8 @@ class SupervisorCliDependencies:
     stdout: Callable[[str], None] = print
     attach_terminal: Callable[[str], int] | None = None
     daemon: Any = None  # injectable SupervisorDaemon for tests
+    # FS-016 S1: injectable terminal provider runner.
+    terminal_runner: Any = None
 
 
 def _bridge(relay_path: str) -> int:
@@ -270,6 +273,8 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
             if not positional:
                 raise SupervisorRefused("usage", "seat attach requires a seat name")
             code = _attach(daemon, rest, positional[0], cli, as_json=as_json)
+        elif verb == "terminal":
+            return _terminal(daemon, rest, cli, as_json=as_json)
         elif verb == "exec":
             code = _exec(daemon, rest, positional, cli)
         elif verb == "exec-team":
@@ -327,7 +332,7 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
         return EXIT_DEGRADED if degraded else code
     except SupervisorRefused as exc:
         cli.stdout(f"{exc.code}: {exc.message}")
-        return EXIT_REFUSED
+        return EXIT_USAGE if exc.code == "usage" else EXIT_REFUSED
     except Exception as exc:  # noqa: BLE001 - §2 exit 4 for internal errors
         cli.stdout(f"internal_error: {exc}")
         return EXIT_INTERNAL
@@ -902,6 +907,69 @@ def _down(
     _emit(cli.stdout, row.to_dict(), as_json="--json" in rest)
     return EXIT_OK
 
+
+
+def _terminal_open(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    cli: SupervisorCliDependencies,
+    *,
+    name: str,
+    as_json: bool,
+) -> dict[str, Any]:
+    """FS-016 S1: open one seat via tmux provider (delegates to attach)."""
+
+    rows = {str(r.get("name")): r for r in daemon.ps()}
+    row = rows.get(name)
+    if row is None:
+        raise SupervisorRefused(
+            "seat_not_found",
+            f"seat {name!r} not found; known seats: {sorted(rows) or 'none'}",
+        )
+    state = row.get("state")
+    if state not in {"up", "running", "starting"}:
+        raise SupervisorRefused(
+            "seat_not_openable",
+            f"seat {name!r} is {state!r}; only running seats open",
+        )
+    provider_name = _option(rest, "--provider") or "tmux"
+    if provider_name != "tmux":
+        raise SupervisorRefused(
+            "provider_unavailable",
+            f"terminal provider {provider_name!r} unavailable (S1: tmux only)",
+        )
+    import shutil as _shutil
+
+    if cli.tmux_available is False or _shutil.which("tmux") is None:
+        raise SupervisorRefused(
+            "provider_unavailable", "terminal provider 'tmux' unavailable"
+        )
+    result = daemon.attach(name, tmux_available=True)
+    cli.stdout(f"terminal: opened {name} ({result.get('mode')})")
+    return {"name": name, "state": state, **result}
+
+
+def _terminal(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """``sabicrew terminal open <seat> [--provider tmux] [--window]`` (FS-016 S1)."""
+    positional = [a for a in rest if not a.startswith("-")]
+    if not positional or positional[0] != "open" or len(positional) != 2:
+        raise SupervisorRefused(
+            "usage", "usage: sabicrew terminal open <seat> [--provider tmux] [--window]"
+        )
+    if "--window" in rest:
+        pass  # S1: single seat; S2 adds team window layout.
+    payload = _terminal_open(
+        daemon, rest, cli, name=positional[1], as_json=as_json
+    )
+    if as_json:
+        _emit(cli.stdout, payload, as_json=True)
+    return EXIT_OK
 
 def _attach(
     daemon: SupervisorDaemon,
