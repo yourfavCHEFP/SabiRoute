@@ -132,7 +132,7 @@ A **Tier** is a product layer that must be provably done before the next is clai
 
 | ID | Item | From OpenRig | Slice | Effort | Proof gate |
 |---|---|---|---|---|---|
-| SC-T3-01 | Team spec v1 hardening: roles, prompts, shared context, per-seat budgets in `sabicrew.yaml`; `up/down` as a unit with partial-failure disclosure | rig-spec, `demo/rig.yaml` | build | M | demo team (lead/impl/qa) up/down in test with stub harness |
+| SC-T3-01 🟡 | Team spec v1 hardening: roles, prompts, shared context, per-seat budgets in `sabicrew.yaml`; `up/down` as a unit with partial-failure disclosure | rig-spec, `demo/rig.yaml` | build | M | 🟡 slice (a) DONE: lead/impl/qa demo team plan→up→ps→down + refusal disclosure (`tests/test_sc_t3_demo_team.py`); slices (b)/(c) pending |
 | SC-T3-02 | Rig bundle import/export (portable team archive + integrity check) beyond current subset | bundle-* domain, BundleInspector | build | L | export→fresh-state import→`ps` parity test |
 | SC-T3-03 | OpenRig interop both ways, conformance-tested (import rig-spec subset; export to OpenRig shape) | `harness/openrig.py` (exists) | build | M | round-trip fixtures green |
 
