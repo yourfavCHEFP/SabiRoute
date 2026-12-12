@@ -115,17 +115,17 @@ A **Tier** is a product layer that must be provably done before the next is clai
 |---|---|---|---|---|---|
 | SC-T1-01 | `sabicrew terminal open <team\|seat> [--window]` — opens terminal(s) attached to live seats (tmux/herdr/cmux-style providers abstracted; local-only per ADR-006) | `rig terminal open --window` | spec (FS-016) → build | **L** | command opens pane(s) for a running team; absent seat disclosed, exit codes per spec |
 | SC-T1-02 | Dashboard Seats panel v2: seat count header, per-seat drill-down (journal/undo), budget vs cap, stale/unknown honesty (extends FS-014) | UI `SeatOverviewTable`, Dashboard | build | M | panel renders N seats matching `sabicrew ps`; empty state never blank |
-| SC-T1-03 | `sabicrew ps` UX parity: `--json`, counts by state, uptime; same source as dashboard | `rig ps` | build | S | CLI count == API `/dashboard/seats` count in test |
+| SC-T1-03 | `sabicrew ps` UX parity: `--json`, counts by state, uptime; same source as dashboard | `rig ps` | build | S | ✅ DONE (T1 slice): `seats: total=N (by_state)` text + `summary` JSON; read-only bootstrap needs no DATABASE_URL |
 | SC-T1-04 | Optional TUI (`sabicrew tui`) for SSH-only use — *only if owner overturns FS-014's "one surface" decision* | `packages/tui` | advise/decide | M | decision recorded; if built, same honest-states rules as dashboard |
 
 ### Tier 2 — Plugins folder + per-plugin releases (the owner's folder)
 
 | ID | Item | From OpenRig | Slice | Effort | Proof gate |
 |---|---|---|---|---|---|
-| SC-T2-01 | `plugins/` folder convention: `plugins/<name>/{README.md, plugin manifest, CHANGELOG.md, releases/}`; SabiCrew itself becomes `plugins/sabicrew/` (metadata move, no code move yet) | `plugins/claude-directory/` | design+docs | S | folder exists; README explains install/use/versioning; links resolve |
-| SC-T2-02 | Per-plugin versioning: each plugin folder carries its own `version`; repo release notes per plugin under `plugins/<name>/releases/vX.Y.Z.md` from a `_template.md` (Summary/Included/User-Facing/Operator Notes/Known Limitations/Verification/Commits) | `docs/releases/_template.md` | design+docs | S | template + first release note for sabicrew (0.1.0 backfill) |
+| SC-T2-01 ✅ | `plugins/` folder convention: `plugins/<name>/{README.md, plugin manifest, CHANGELOG.md, releases/}`; SabiCrew itself becomes `plugins/sabicrew/` (metadata move, no code move yet) | `plugins/claude-directory/` | design+docs | S | folder exists; README explains install/use/versioning; links resolve |
+| SC-T2-02 ✅ | Per-plugin versioning: each plugin folder carries its own `version`; repo release notes per plugin under `plugins/<name>/releases/vX.Y.Z.md` from a `_template.md` (Summary/Included/User-Facing/Operator Notes/Known Limitations/Verification/Commits) | `docs/releases/_template.md` | design+docs | S | template + first release note for sabicrew (0.1.0 backfill) |
 | SC-T2-03 | Release factory: `sabicrew release` (or script) that cuts notes + tag candidate from merged PRs since last version; GitHub Release per plugin version (81-release habit) | `release.ts`, publish workflow | build | M | dry-run produces correct notes from PR history; no hand-edited lockfiles |
-| SC-T2-04 | `sabiroute plugins` catalogue output: list discovered plugins **from the folder + entry points**, with version/README link/status (extends existing `plugins` command) | UI PluginsIndexPage/PluginDetailPage | build | M | output lists sabicrew + any folder-only (not-yet-installed) plugins distinctly |
+| SC-T2-04 ✅ | `sabiroute plugins` catalogue output: list discovered plugins **from the folder + entry points**, with version/README link/status (extends existing `plugins` command) | UI PluginsIndexPage/PluginDetailPage | build | M | output lists sabicrew + any folder-only (not-yet-installed) plugins distinctly |
 | SC-T2-05 | Dashboard **Plugins page**: cards per plugin (icon, version, description, README, "seats using this harness" count) — read-only like Seats | UI specs pages | build | M | page data == `sabiroute plugins --json`; flag-gated like FS-014 |
 
 ### Tier 3 — Team factory

@@ -25,6 +25,7 @@ import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from importlib.metadata import EntryPoint, entry_points
+from pathlib import Path
 from typing import Any
 
 ENTRY_POINT_GROUP = "sabiroute.harness_plugins"
@@ -133,6 +134,113 @@ def discover_plugins(
     return tuple(sorted(found.values(), key=lambda plugin: plugin.name))
 
 
+def plugins_root() -> Path:
+    """Tier 2 (SC-T2-01): repo ``plugins/`` folder, walked up from this file."""
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "pyproject.toml").is_file():
+            return parent / "plugins"
+    return here.parents[2] / "plugins" if len(here.parents) > 2 else Path("plugins")
+
+
+def folder_plugins(root: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Tier 2 (SC-T2-01/04): catalogue entries from ``plugins/<name>/`` folders.
+
+    Each folder may carry ``plugin.json`` with ``name``, ``version`` and
+    ``description``; ``README.md`` presence is reported, never required.
+    A malformed folder is reported, not hidden — but it never breaks
+    entry-point discovery.
+    """
+    base = root if root is not None else plugins_root()
+    found: dict[str, dict[str, Any]] = {}
+    if not base.is_dir():
+        return found
+    for folder in sorted(p for p in base.iterdir() if p.is_dir()):
+        name = folder.name
+        entry: dict[str, Any] = {
+            "name": name,
+            "folder": folder.name,
+            "readme": "README.md" if (folder / "README.md").is_file() else None,
+            "plugin_json": None,
+            "error": None,
+        }
+        manifest = folder / "plugin.json"
+        if manifest.is_file():
+            try:
+                payload = json.loads(manifest.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                entry["error"] = f"{manifest}: {exc}"
+            else:
+                if isinstance(payload, dict):
+                    entry["plugin_json"] = payload
+                    if isinstance(payload.get("name"), str) and payload["name"].strip():
+                        entry["name"] = payload["name"]
+                else:
+                    entry["error"] = f"{manifest}: plugin.json must be an object"
+        found[name] = entry
+    return found
+
+
+def plugin_catalogue(
+    discovered: Iterable[EntryPoint] | None = None,
+    *,
+    root: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Entry-point plugins merged with folder plugins (Tier 2, SC-T2-04).
+
+    Folder-only plugins (present in ``plugins/`` but not yet installed)
+    appear with ``registered: false`` so they are visible, not hidden.
+    """
+    folders = folder_plugins(root)
+    by_name = {entry["name"]: entry for entry in folders.values()}
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for plugin in discover_plugins(discovered):
+        seen.add(plugin.name)
+        folder = folders.get(plugin.name) or by_name.get(plugin.name)
+        row: dict[str, Any] = {
+            "name": plugin.name,
+            "version": plugin.version,
+            "api_version": plugin.api_version,
+            "cli_command": plugin.cli_command,
+            "description": plugin.description,
+            "registered": True,
+            "folder": folder["folder"] if folder else None,
+            "readme": folder["readme"] if folder else None,
+            "error": folder["error"] if folder else None,
+        }
+        if folder and isinstance(folder.get("plugin_json"), dict):
+            meta = folder["plugin_json"]
+            if isinstance(meta.get("version"), str) and meta["version"].strip():
+                row["folder_version"] = meta["version"]
+        rows.append(row)
+    for folder_name, entry in folders.items():
+        if entry["name"] in seen or folder_name in seen:
+            continue
+        raw_meta = entry.get("plugin_json")
+        folder_meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        rows.append(
+            {
+                "name": entry["name"],
+                "version": folder_meta.get("version")
+                if isinstance(folder_meta.get("version"), str)
+                else None,
+                "api_version": None,
+                "cli_command": folder_meta.get("cli_command")
+                if isinstance(folder_meta.get("cli_command"), str)
+                else None,
+                "description": folder_meta.get("description")
+                if isinstance(folder_meta.get("description"), str)
+                else "",
+                "registered": False,
+                "folder": entry["folder"],
+                "readme": entry["readme"],
+                "error": entry["error"],
+            }
+        )
+    return sorted(rows, key=lambda r: str(r["name"]))
+
+
 def run_seat(argv: Sequence[str] | None = None) -> int:
     """Serve the plugin's ``seat`` command (lazy import avoids a cycle)."""
     from .host import run_seat_cli as run
@@ -155,31 +263,21 @@ def run_plugins_command(argv: Sequence[str] | None = None) -> int:
         print(f"plugins: unknown arguments: {' '.join(args)}", file=sys.stderr)
         return 2
     try:
-        plugins = discover_plugins()
+        catalogue = plugin_catalogue()
     except HarnessPluginError as exc:
         print(f"plugins: {exc}", file=sys.stderr)
         return 2
     if args == ["--json"]:
-        print(
-            json.dumps(
-                [
-                    {
-                        "name": plugin.name,
-                        "version": plugin.version,
-                        "api_version": plugin.api_version,
-                        "cli_command": plugin.cli_command,
-                        "description": plugin.description,
-                    }
-                    for plugin in plugins
-                ],
-                indent=2,
-                sort_keys=True,
-            )
-        )
+        print(json.dumps(catalogue, indent=2, sort_keys=True))
         return 0
-    for plugin in plugins:
+    for plugin in catalogue:
+        status = "registered" if plugin["registered"] else "folder-only"
+        version = plugin["version"] or "-"
+        api = plugin["api_version"] if plugin["api_version"] is not None else "-"
+        command = plugin["cli_command"] or "-"
+        readme = plugin["readme"] or "-"
         print(
-            f"{plugin.name}\t{plugin.version}\tapi={plugin.api_version}"
-            f"\tcommand={plugin.cli_command}\t{plugin.description}"
+            f"{plugin['name']}\t{version}\tapi={api}"
+            f"\tcommand={command}\t{status}\treadme={readme}\t{plugin['description']}"
         )
     return 0

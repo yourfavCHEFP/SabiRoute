@@ -3266,9 +3266,22 @@
     }
     if (!payload.seats.length) {
       tierEmpty(panel, seatCell(payload.empty_reason || "No seats running"),
-        "The supervisor state file answered and lists no seats.");
+        "The supervisor state file answered and lists no seats. " +
+        "Count: seats total=0 (same source as `sabicrew ps`).");
       return panel;
     }
+    var byState = {};
+    payload.seats.forEach(function (r) {
+      var s = seatCell(pick(r, ["state", "status"]) || "unknown");
+      byState[s] = (byState[s] || 0) + 1;
+    });
+    var counts = Object.keys(byState).sort().map(function (k) {
+      return k + "=" + byState[k];
+    }).join(", ");
+    var countBox = el("div", "panel-note",
+      "Seats: total=" + payload.seats.length + " (" + counts +
+      ") — same source as `sabicrew ps`.");
+    panel.appendChild(countBox);
     radarTable(panel, payload.seats, [
       { label: "Seat", value: function (r) { return seatCell(pick(r, ["name"])); } },
       { label: "State", value: function (r) { return seatCell(pick(r, ["state", "status"])); } },

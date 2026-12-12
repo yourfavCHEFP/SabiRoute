@@ -151,6 +151,58 @@ def _emit(stdout: Callable[[str], None], payload: Any, *, as_json: bool) -> None
         stdout(str(payload))
 
 
+def ps_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Tier 1 (SC-T1-03): counts by state so "how many seats?" is one look."""
+    by_state: dict[str, int] = {}
+    for row in rows:
+        state = str(row.get("state") or "unknown")
+        by_state[state] = by_state.get(state, 0) + 1
+    return {"total": len(rows), "by_state": dict(sorted(by_state.items()))}
+
+
+def _format_uptime(value: Any) -> str:
+    if not isinstance(value, (int, float)):
+        return "-"
+    seconds = int(value)
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m{seconds % 60:02d}s"
+    return f"{seconds // 3600}h{(seconds % 3600) // 60:02d}m"
+
+
+def _emit_ps(
+    stdout: Callable[[str], None], rows: list[dict[str, Any]], *, as_json: bool
+) -> None:
+    summary = ps_summary(rows)
+    if as_json:
+        stdout(
+            json.dumps(
+                {"summary": summary, "seats": rows},
+                indent=2,
+                sort_keys=True,
+                default=str,
+            )
+        )
+        return
+    if not rows:
+        stdout("No seats running")
+        stdout("seats: total=0")
+        return
+    stdout(f"{'NAME':<24} {'STATE':<14} {'MODEL':<28} {'UPTIME':<10} RESTARTS")
+    for row in rows:
+        stdout(
+            f"{str(row.get('name') or '-'):<24} "
+            f"{str(row.get('state') or 'unknown'):<14} "
+            f"{str(row.get('virtual_model') or '-'):<28} "
+            f"{_format_uptime(row.get('uptime_s')):<10} "
+            f"{row.get('restart_count', '-')}"
+        )
+    by_state = summary["by_state"]
+    detail = ", ".join(f"{k}={v}" for k, v in by_state.items()) or "none=0"
+    stdout(f"seats: total={summary['total']} ({detail})")
+
+
 def _option(args: Sequence[str], name: str) -> str | None:
     args = list(args)
     if name in args:
@@ -208,7 +260,7 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
             row = daemon.restart(positional[0])
             _emit(cli.stdout, row.to_dict(), as_json=as_json)
         elif verb == "ps":
-            _emit(cli.stdout, daemon.ps(), as_json=as_json)
+            _emit_ps(cli.stdout, daemon.ps(), as_json=as_json)
         elif verb == "logs":
             if not positional:
                 raise SupervisorRefused("usage", "seat logs requires a seat name")
@@ -999,7 +1051,12 @@ def _revoke(daemon: SupervisorDaemon, key_id: str | None) -> bool:
         return False
 
 
-__all__ = ["SUPERVISOR_VERBS", "SupervisorCliDependencies", "run_supervisor_verb"]
+__all__ = [
+    "SUPERVISOR_VERBS",
+    "SupervisorCliDependencies",
+    "ps_summary",
+    "run_supervisor_verb",
+]
 
 
 if __name__ == "__main__":  # pragma: no cover - exercised via subprocess
