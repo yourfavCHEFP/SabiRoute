@@ -65,6 +65,7 @@ SUPERVISOR_VERBS = frozenset(
         "ask",
         "answer",
         "pending",
+        "context-pack",
         "inbox",
  "terminal",
  "roster",
@@ -343,6 +344,8 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
                 },
                 as_json=as_json,
             )
+        elif verb == "context-pack":
+            code = _context_pack(daemon, rest, cli, as_json=as_json)
         elif verb == "ask":
             code = _ask(daemon, rest, positional, cli, as_json=as_json)
         elif verb == "answer":
@@ -830,6 +833,94 @@ def _team_budget_cap(settings: object) -> Decimal | None:
         raise SupervisorRefused(
             "invalid_budget", f"team_budget_cap_usd is not a number: {raw!r}"
         ) from exc
+
+
+def _context_pack(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """SC-T5-03: ``seat context-pack [--write|--check] [--out DIR]``.
+
+    Generates one pack per planned seat from ``sabicrew.yaml``. Default
+    (and ``--check``) only compares: check mode exits 3 on any drift and
+    names the stale/missing seats. ``--write`` regenerates the files.
+    Packs never carry key material (the seat key is a placeholder).
+    """
+    from .harness.context_pack import build_context_packs, check_packs, render_pack
+    from .harness.team import TEAM_FILE_NAME, TeamSpecError, parse_team_spec, plan_team
+
+    write_mode = "--write" in rest
+    check_mode = "--check" in rest
+    if write_mode and check_mode:
+        raise SupervisorRefused("usage", "--write and --check are mutually exclusive")
+    base = Path(cli.deps.project_dir)
+    path = base / TEAM_FILE_NAME if base.is_dir() else base
+    if not path.exists():
+        raise SupervisorRefused("team_not_found", f"no team file at {path}")
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise SupervisorRefused("invalid_yaml", f"{path}: {exc}") from exc
+    try:
+        spec = parse_team_spec(document, path=str(path))
+        plan = plan_team(
+            spec,
+            registry=cli.deps.registry,
+            gate=lambda manifest, model: cli.deps.seat_service.check_gate(
+                manifest, virtual_model=model
+            ),
+            live_seat_names=(row.name for row in daemon.store.list_rows()),
+            budget_cap_usd=_team_budget_cap(cli.deps.settings),
+            path=str(path),
+        )
+    except TeamSpecError as exc:
+        raise SupervisorRefused(exc.code, exc.detail) from exc
+    manifests = {}
+    for seat in plan.seats:
+        entry = cli.deps.registry.entries.get(seat.harness)
+        if entry is None:
+            raise SupervisorRefused(
+                "unknown_harness", f"harness {seat.harness!r} vanished"
+            )
+        manifests[seat.harness] = entry.manifest
+    packs = build_context_packs(plan, manifests)
+    out_dir = Path(_option(rest, "--out") or str(path.parent / "context-packs"))
+    if write_mode:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for pack in packs:
+            (out_dir / f"{pack.seat_name}.md").write_text(
+                render_pack(pack), encoding="utf-8"
+            )
+        _emit(
+            cli.stdout,
+            {"written": [p.seat_name for p in packs], "out": str(out_dir)},
+            as_json=as_json,
+        )
+        return EXIT_OK
+    existing: dict[str, str] = {}
+    for pack in packs:
+        candidate = out_dir / f"{pack.seat_name}.md"
+        if candidate.exists():
+            existing[pack.seat_name] = candidate.read_text(encoding="utf-8")
+    drift = check_packs(packs, existing)
+    code = EXIT_DEGRADED if drift else EXIT_OK
+    if as_json:
+        _emit(
+            cli.stdout,
+            {"drift": drift, "packs": [p.seat_name for p in packs]},
+            as_json=True,
+        )
+    else:
+        if drift:
+            for item in drift:
+                cli.stdout(f"context-pack: {item['kind']} {item['seat']}")
+            cli.stdout(f"context-pack: {len(drift)} drifted; regenerate with --write")
+        else:
+            cli.stdout(f"context-pack: {len(packs)} pack(s) in sync")
+    return code
 
 
 def _exec_team(

@@ -589,3 +589,76 @@ def test_ask_usage_and_unknown_refusals(tmp_path: Path, monkeypatch) -> None:
     assert run_supervisor_verb(["ask", "dev", "--to", "ghost", "--body", "hi"], cli) == 2
     assert run_supervisor_verb(["pending"], cli) == 64
     assert run_supervisor_verb(["answer", "dev", "--to", "qa"], cli) == 64
+
+
+def test_context_pack_write_check_and_drift(tmp_path: Path, monkeypatch) -> None:
+    # SC-T5-03: packs generate from the team spec; --check fails on
+    # drift (exit 3, named), passes after --write; no key material.
+    from sabiroute.seat_supervisor_cli import SupervisorCliDependencies, run_supervisor_verb
+
+    h = make_harness(tmp_path)
+    import sabiroute.seat_supervisor_cli as _cli_mod
+
+    monkeypatch.setattr(_cli_mod, "_socket_up", lambda d: True)
+    _write_team(tmp_path)
+    project = tmp_path / PROJECT
+    lines: list[str] = []
+    cli = SupervisorCliDependencies(
+        deps=_cli_deps(h, tmp_path), stdout=lines.append, daemon=h.daemon
+    )
+    # Nothing checked in yet: all three missing.
+    code = run_supervisor_verb(["context-pack"], cli)
+    assert code == 3
+    text = "\n".join(lines)
+    assert "missing lead" in text and "missing qa" in text
+
+    lines.clear()
+    code = run_supervisor_verb(["context-pack", "--write"], cli)
+    assert code == 0
+    out_dir = project / "context-packs"
+    assert sorted(p.name for p in out_dir.glob("*.md")) == ["impl.md", "lead.md", "qa.md"]
+    lead_text = (out_dir / "lead.md").read_text(encoding="utf-8")
+    assert "seat: lead" in lead_text and "model: sabiroute-coding" in lead_text
+    assert "sr_live_" not in lead_text
+
+    lines.clear()
+    code = run_supervisor_verb(["context-pack", "--check"], cli)
+    assert code == 0
+    assert "in sync" in "\n".join(lines)
+
+    # Drift: hand-edit one pack; check fails naming it.
+    (out_dir / "qa.md").write_text("tampered\n", encoding="utf-8")
+    lines.clear()
+    code = run_supervisor_verb(["context-pack", "--check"], cli)
+    assert code == 3
+    text = "\n".join(lines)
+    assert "stale qa" in text
+
+    # Mutually exclusive flags are usage.
+    assert run_supervisor_verb(["context-pack", "--write", "--check"], cli) == 64
+
+
+def test_context_pack_guidance_included(tmp_path: Path, monkeypatch) -> None:
+    from sabiroute.harness.guidance import BEGIN_MARKER
+    from sabiroute.seat_supervisor_cli import SupervisorCliDependencies, run_supervisor_verb
+
+    h = make_harness(tmp_path)
+    import sabiroute.seat_supervisor_cli as _cli_mod
+
+    monkeypatch.setattr(_cli_mod, "_socket_up", lambda d: True)
+    project = tmp_path / PROJECT
+    project.mkdir(parents=True, exist_ok=True)
+    (project / "sabicrew.yaml").write_text(
+        "format: 1\nname: demo-team\nproject: demo\nrestart_policy: none\n"
+        "seats:\n"
+        " - {name: lead, harness: opencode, model: sabiroute-coding,\n"
+        "   guidance: 'Own the plan.'}\n",
+        encoding="utf-8",
+    )
+    lines: list[str] = []
+    cli = SupervisorCliDependencies(
+        deps=_cli_deps(h, tmp_path), stdout=lines.append, daemon=h.daemon
+    )
+    assert run_supervisor_verb(["context-pack", "--write"], cli) == 0
+    text = (project / "context-packs" / "lead.md").read_text(encoding="utf-8")
+    assert BEGIN_MARKER in text and "Own the plan." in text
