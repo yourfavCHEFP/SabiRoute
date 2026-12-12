@@ -63,10 +63,16 @@ class OpenResult:
 
 @dataclass(frozen=True)
 class TmuxProvider:
-    """tmux provider: one window, one pane per seat (FS-016 S1)."""
+    """tmux provider: one window, one pane per seat (FS-016 S1/S2).
+
+    ``layout`` is ``"split"`` by default (panes in the shared session
+    window) and ``"window"`` with ``--window`` (a fresh tmux window,
+    named after the session, holding one pane per seat).
+    """
 
     runner: Runner = subprocess.run
     bridge_command: str = "sabicrew attach"
+    session: str = "sabicrew"
 
     @property
     def name(self) -> str:
@@ -92,7 +98,8 @@ class TmuxProvider:
         if not targets:
             return result
 
-        session = "sabicrew"
+        session = self.session
+        window = layout == "window"
         # Reuse the session if present; otherwise create it with first pane.
         probe = self.runner(
             ["tmux", "has-session", "-t", session],
@@ -101,24 +108,25 @@ class TmuxProvider:
             check=False,
         )
         first = targets[0]
+        # In --window layout the seats go into a brand-new window of the
+        # session (named after it), so the team has its own window even
+        # when the session already exists for other seats.
+        # A fresh window still has to be created in an existing session;
+        # only panes 2..n of a window layout split into that window.
         window_created = False
         if probe.returncode != 0:
-            created = self.runner(
-                [
-                    "tmux", "new-session", "-d", "-s", session,
-                    f"{self.bridge_command} {shlex.quote(first.name)} --bridge",
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            argv = ["tmux", "new-session", "-d", "-s", session]
+            if window:
+                argv += ["-n", session]
+            argv.append(f"{self.bridge_command} {shlex.quote(first.name)} --bridge")
+            created = self.runner(argv, capture_output=True, text=True, check=False)
             if created.returncode != 0:
                 reason = (created.stderr or "tmux new-session failed").strip()
                 for seat in targets:
                     result.refused.append({"name": seat.name, "reason": reason})
                 return result
             result.opened.append(first.name)
-            window_created = True
+            window_created = window
             rest = targets[1:]
         else:
             rest = targets
@@ -127,7 +135,7 @@ class TmuxProvider:
             cmd = f"{self.bridge_command} {shlex.quote(seat.name)} --bridge"
             if not window_created:
                 made = self.runner(
-                    ["tmux", "new-window", "-t", session, cmd],
+                    ["tmux", "new-window", "-t", session, "-n", session, cmd],
                     capture_output=True,
                     text=True,
                     check=False,
@@ -158,10 +166,46 @@ def select_provider(
     return provider if provider.available() else None
 
 
+def resolve_targets(
+    rows: Sequence[dict[str, object]],
+    team_seats: Sequence[str] | None,
+    name: str,
+) -> list[SeatTerminal] | None:
+    """FS-016 S2 target resolution (§1): live seat → team → refused.
+
+    ``rows`` are ``daemon.ps()`` dicts; relay paths are filled from the
+    ``relay``/``relay_path`` key when present (the CLI fills them from
+    ``daemon._relay_path``). ``team_seats`` is the roster of the team
+    named ``name`` (``None`` when no such team exists). Returns ``None``
+    when neither a live seat nor a team matches (refuse with candidates).
+    Ambiguity (a live seat shadowing a team name) resolves to the seat,
+    never guessed (FS-016 §1 last bullet).
+    """
+    by_name = {str(r.get("name")): r for r in rows}
+    def build(seat_name: str, row: dict[str, object] | None) -> SeatTerminal:
+        if row is None:
+            return SeatTerminal(seat_name, None, None, "absent")
+        relay = row.get("relay") or row.get("relay_path")
+        return SeatTerminal(
+            seat_name,
+            str(relay) if relay else None,
+            str(row.get("seat_home") or row.get("cwd") or "") or None,
+            str(row.get("state") or "unknown"),
+        )
+    if name in by_name:
+        return [build(name, by_name[name])]
+    if team_seats:
+        # ``name`` is the team name; resolve_targets is called with the
+        # team name, so team_seats is the roster for that team.
+        return [build(s, by_name.get(s)) for s in team_seats]
+    return None
+
+
 __all__ = [
     "OPENABLE_STATES",
     "OpenResult",
     "SeatTerminal",
     "TmuxProvider",
+    "resolve_targets",
     "select_provider",
 ]
