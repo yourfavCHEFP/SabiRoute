@@ -151,7 +151,7 @@ A **Tier** is a product layer that must be provably done before the next is clai
 |---|---|---|---|---|---|
 | SC-T5-01 | Shipped skill packs per harness (install into seat homes; Claude/Codex/OpenCode projections) | `skills/rigs`, `_canonical/*` | build | M | seat home contains projected skills; harness smoke test |
 | SC-T5-02 | MCP server surface for seats (tools: send/inbox/ps/journal) with tool-firewall policy (ADR-003) | `rig mcp serve`, mcp-requests | build | L | MCP client lists tools; denied tool call audited |
-| SC-T5-03 | Context packs per role (generated, checked in CI like OpenRig's `--check`) | context-packs-src | build | M | `--check` fails on drift, passes on regen |
+| SC-T5-03 ✅ | Context packs per role: `sabicrew context-pack` generates per-seat packs from the team spec (role/harness/model/budget/permission/files/guidance block, no key material); default/`--check` fails exit 3 naming stale/missing seats, `--write` regenerates | context-packs-src | build | M | `--check` fails on drift, passes on regen |
 
 ### Tier 6 — Trust: health, conformance, sandbox
 
