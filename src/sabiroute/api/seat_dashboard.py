@@ -293,9 +293,19 @@ def _unknown_panel(request: Request, *, error: str) -> dict[str, Any]:
         "state": "unknown",
         "error": error,
         "seats": [],
+        "count": {"total": 0, "by_state": {}},
         "empty_reason": None,
         **_freshness(request, as_of=datetime.now(UTC)),
     }
+
+
+def _seat_count(seats: list[dict[str, Any]]) -> dict[str, Any]:
+    """SC-T1-02 count header: same shape as CLI ``ps_summary`` (SC-T1-03)."""
+    by_state: dict[str, int] = {}
+    for seat in seats:
+        state = str(seat.get("state") or "unknown")
+        by_state[state] = by_state.get(state, 0) + 1
+    return {"total": len(seats), "by_state": dict(sorted(by_state.items()))}
 
 
 @router.get("", include_in_schema=False)
@@ -325,6 +335,7 @@ def list_seats(request: Request, response: Response) -> dict[str, Any]:
     return {
         "state": "known",
         "seats": seats,
+        "count": _seat_count(seats),
         "empty_reason": "No seats running" if not seats else None,
         **_freshness(request, as_of=as_of),
     }
@@ -382,7 +393,26 @@ def seat_journal(name: str, request: Request, response: Response) -> dict[str, A
             "state": "unknown", "error": error, "entries": [], "empty_reason": None,
             **_freshness(request, as_of=datetime.now(UTC)),
         }
-    newest_first = list(reversed(records))[:limit]
+    undone = {
+        int(r["undo_of"])
+        for r in records
+        if isinstance(r.get("undo_of"), int)
+    }
+    entries: list[dict[str, Any]] = []
+    for record in reversed(records):
+        entry = dict(record)
+        seq = entry.get("seq")
+        # Journal write records carry after_sha256 (supervisor.undo_path
+        # pending definition); a record already reversed by an undo_of
+        # entry is final, not undoable.
+        entry["undoable"] = bool(
+            isinstance(seq, int)
+            and "after_sha256" in entry
+            and "undo_of" not in entry
+            and seq not in undone
+        )
+        entries.append(entry)
+    newest_first = entries[:limit]
     as_of = _last_journal_at(records) if records else datetime.now(UTC)
     return {
         "state": "known",
@@ -403,9 +433,26 @@ def seat_budget(name: str, request: Request, response: Response) -> dict[str, An
  if ledger_path.exists()
  else datetime.now(UTC)
  )
+    spent = ledger.get("estimated_cost_usd") if ledger.get("state") == "known" else None
+    cap = row.get("budget_usd")
+    try:
+        vs_cap: dict[str, Any] | None = (
+            {
+                "spent_usd": str(spent) if spent is not None else None,
+                "cap_usd": str(cap) if cap is not None else None,
+                "over_cap": bool(
+                    spent is not None and cap is not None and float(spent) > float(cap)
+                ),
+            }
+            if spent is not None or cap is not None
+            else None
+        )
+    except (TypeError, ValueError):
+        vs_cap = None
     return {
         "name": name,
         "budget_usd": row.get("budget_usd"),
+        "budget_vs_cap": vs_cap,
         "ledger": ledger,
         "empty_reason": None
         if ledger.get("state") == "known" and ledger.get("request_count")
