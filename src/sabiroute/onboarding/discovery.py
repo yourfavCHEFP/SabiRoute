@@ -42,6 +42,9 @@ Read-only by default. Compares a provider /models listing (a fixture, or a
 live fetch with --live) against the configured model_list and prints the
 diff plus a proposed patch.
 
+ --api-key-env <VAR> read the provider key from environment variable VAR
+            (preferred; the key never appears in argv or JSON output).
+ --help  print this usage and exit 0.
   --probe   send one minimal real request per new model; only a successful
             probe may label a model "verified". Costs a token per model.
   --apply   write the proposed patch to the config file, after taking a
@@ -330,6 +333,9 @@ def run_models_discover(argv: Sequence[str]) -> int:
     import sys
 
     args = list(argv)
+    if args and args[0] in ("--help", "-h"):
+        print(USAGE)
+        return 0
     if not args or args[0] != "discover":
         print(USAGE, file=sys.stderr)
         return 2
@@ -338,6 +344,7 @@ def run_models_discover(argv: Sequence[str]) -> int:
     config_path: str | None = None
     base_url: str | None = None
     api_key: str | None = None
+    api_key_env: str | None = None
     as_json = False
     live = False
     do_probe = False
@@ -358,6 +365,9 @@ def run_models_discover(argv: Sequence[str]) -> int:
         elif token == "--api-key" and i + 1 < len(rest):
             api_key = rest[i + 1]
             i += 2
+        elif token == "--api-key-env" and i + 1 < len(rest):
+            api_key_env = rest[i + 1]
+            i += 2
         elif token == "--json":
             as_json = True
             i += 1
@@ -375,6 +385,18 @@ def run_models_discover(argv: Sequence[str]) -> int:
             i += 1
         else:
             print(USAGE, file=sys.stderr)
+            return 2
+    if api_key and api_key_env:
+        print("models discover: --api-key and --api-key-env are exclusive", file=sys.stderr)
+        return 2
+    if api_key_env:
+        import os
+
+        api_key = os.environ.get(api_key_env)
+        if not api_key:
+            print(
+                f"models discover: environment variable {api_key_env!r} is not set", file=sys.stderr
+            )
             return 2
     if live and input_path is not None:
         print("models discover: --live and --input are exclusive", file=sys.stderr)
@@ -437,7 +459,9 @@ def run_models_discover(argv: Sequence[str]) -> int:
         print(f"applied to {written}")
         return 0
     if as_json:
-        print(json.dumps(report.as_dict(), indent=2, sort_keys=True))
+        document = report.as_dict()
+        document["provider"] = {"api_base": base_url, "authenticated": bool(api_key)}
+        print(json.dumps(document, indent=2, sort_keys=True))
     else:
         print(render_report(report))
     return 0
