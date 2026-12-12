@@ -58,14 +58,14 @@ Phases 29 to 35 are reassigned; all others keep their numbers.
 The owner approved all seven remaining candidates on 2026-12-11 ("Approve all"); each has a written spec in `docs/planning/parking-lot/` and an Accepted entry in `APPROVALS.md`. Phase numbers 50-56 are assigned below. P-3 was numbered 49 and is built.
 | ID | Candidate | Phase | Catalog score | Status |
 |---|---|---:|---:|---|
-| P-1 | Automatic model onboarding / capability metadata | 50 | 55 | Accepted 2026-12-11 - spec `parking-lot/P-1_automatic_model_onboarding.md` | Needs verified probes; the capability registry (phase 23) comes first |
-| P-2 | Semantic caching for agent traffic | 51 | 50 | Accepted 2026-12-11 - spec `parking-lot/P-2_semantic_caching.md` | False-hit and isolation risk |
+| P-1 | Automatic model onboarding / capability metadata | 50 | 55 | Accepted 2026-12-11 - spec `parking-lot/P-1_automatic_model_onboarding.md` | COMPLETE 2026-12-12 — slices 1-3 merged (#123, #136, #143): read-only discovery diff, live fetch + capability probe + reviewed apply, CLI polish with `--api-key-env` |
+| P-2 | Semantic caching for agent traffic | 51 | 50 | Accepted 2026-12-11 - spec `parking-lot/P-2_semantic_caching.md` | COMPLETE 2026-12-12 — slices 1-3 merged (#127, #137, #144): exact-cache admin surface, semantic layer (off by default), per-layer hit rate / saved tokens / saved cost |
 | P-3 | MCP / skills registry | 49 | - | Built (#115-#117); acceptance disputed 2026-12-11, under review | COMPLETE 2026-12-10 — FS-015 slices 1-3 merged (#115 loader, #116 derivation+registry section, #117 badges+acceptance); suite 2889 passed |
-| P-4 | Traffic distillation | 52 | 47 | Accepted 2026-12-11 - spec `parking-lot/P-4_traffic_distillation.md` | Compute, data governance and evaluation constraints |
-| P-5 | Hedged / speculative requests | 53 | 48 | Accepted 2026-12-11 - spec `parking-lot/P-5_hedged_requests.md` | Cost and side-effect risk |
-| P-6 | Tenant RBAC, SSO, compliance pack | 54 | 44 | Accepted 2026-12-11 - spec `parking-lot/P-6_tenant_rbac_sso.md` | Not needed for D-01 |
-| P-7 | Unified batch scheduler | 55 | 42 | Accepted 2026-12-11 - spec `parking-lot/P-7_batch_scheduler.md` | No async workload |
-| P-8 | Credits, reseller margins, A2A payments | 56 | 28 | Accepted 2026-12-11 - spec `parking-lot/P-8_credits_payments.md` | Contracts, tax and fraud review |
+| P-4 | Traffic distillation | 52 | 47 | Accepted 2026-12-11 - spec `parking-lot/P-4_traffic_distillation.md` | COMPLETE 2026-12-12 — slices 1-3 merged (#132, #138, #150): opt-in capture, chronological read-only export, gate documented in `parking-lot/P-4_gate.md`; `training_authorized` stays false |
+| P-5 | Hedged / speculative requests | 53 | 48 | Accepted 2026-12-11 - spec `parking-lot/P-5_hedged_requests.md` | COMPLETE 2026-12-12 — slices 1-3 merged (#129, #139, #145): hedge trigger, first-wins race with cancellation, metering + per-request / per-window cost caps |
+| P-6 | Tenant RBAC, SSO, compliance pack | 54 | 44 | Accepted 2026-12-11 - spec `parking-lot/P-6_tenant_rbac_sso.md` | COMPLETE 2026-12-12 — slices 1-3 merged (#131, #140, #148): viewer/operator/admin roles, OIDC with local fallback, append-only admin audit trail (opt-in) |
+| P-7 | Unified batch scheduler | 55 | 42 | Accepted 2026-12-11 - spec `parking-lot/P-7_batch_scheduler.md` | COMPLETE 2026-12-12 — slices 1-3 merged (#134, #141, #154): job facade over FS-013, bounded scheduler, submit/poll/cancel/pause HTTP API (off unless `queue.enabled`) |
+| P-8 | Credits, reseller margins, A2A payments | 56 | 28 | Accepted 2026-12-11 - spec `parking-lot/P-8_credits_payments.md` | COMPLETE 2026-12-12 — slices 1-3 merged (#133, #142, #156): append-only credit ledger, margin over cost provenance, A2A hook interface (off by default, review-gated) |
 
 ## Integration into the main architecture (additive only)
 Before any build step, add phases 21 to 48 to the project's roadmap documents. Only append; never edit or renumber phases 00 to 20 or change any existing status.
