@@ -19,6 +19,7 @@ from sabiroute.harness.plugin import (
     HarnessPlugin,
     HarnessPluginError,
     discover_plugins,
+    draft_release_note,
     folder_plugins,
     plugin_catalogue,
     run_plugins_command,
@@ -183,6 +184,58 @@ def test_plugins_folder_ships_sabicrew_layout() -> None:
     meta = json.loads((base / "plugin.json").read_text(encoding="utf-8"))
     assert meta["name"] == "sabicrew"
     assert meta["api_version"] == PLUGIN_API_VERSION
+
+
+def test_release_factory_drafts_and_refuses_overwrite(tmp_path: Path) -> None:
+    # Tier 2 (SC-T2-03): draft from template + commits; never overwrite.
+    root = tmp_path / "plugins"
+    folder = root / "demo"
+    (folder / "releases").mkdir(parents=True)
+    (folder / "plugin.json").write_text(
+        json.dumps({"name": "demo", "version": "1.2.0"}), encoding="utf-8"
+    )
+    (folder / "releases" / "_template.md").write_text(
+        "# Demo vX.Y.Z\n\n## Included In This Release\n\n"
+        "- Feature / fix bullets (PR numbers preferred).\n\n"
+        "## Commits Included\n\n- `<sha>` subject\n",
+        encoding="utf-8",
+    )
+    target, version, text = draft_release_note(
+        "demo", root=root, commits=["feat(x): thing (#9)"]
+    )
+    assert version == "1.2.0"
+    assert target == folder / "releases" / "v1.2.0.md"
+    assert "# Demo v1.2.0" in text
+    assert "- feat(x): thing (#9)" in text
+    assert not target.exists()
+
+    target.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="already exists"):
+        draft_release_note("demo", root=root, commits=[])
+
+
+def test_release_command_dry_run_and_usage(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Tier 2 (SC-T2-03): --dry-run prints and writes nothing; bad usage -> 2.
+    root = tmp_path / "plugins"
+    folder = root / "demo"
+    (folder / "releases").mkdir(parents=True)
+    (folder / "plugin.json").write_text(
+        json.dumps({"name": "demo", "version": "2.0.0"}), encoding="utf-8"
+    )
+    (folder / "releases" / "_template.md").write_text(
+        "# Demo vX.Y.Z\n\n- Feature / fix bullets (PR numbers preferred).\n",
+        encoding="utf-8",
+    )
+    with patch("sabiroute.harness.plugin.plugins_root", return_value=root):
+        assert run_plugins_command(["release", "demo", "--dry-run"]) == 0
+        assert run_plugins_command(["release", "demo", "--bogus"]) == 2
+        assert run_plugins_command(["release"]) == 2
+    out = capsys.readouterr().out
+    assert "dry-run" in out
+    assert "# Demo v2.0.0" in out
+    assert not (folder / "releases" / "v2.0.0.md").exists()
 
 
 def test_plugins_command_surfaces_discovery_failure(
