@@ -1,0 +1,214 @@
+# SabiCrew Tier Register — the Tier Factory
+
+- **Status:** DRAFT for owner review (2026-12-12) — nothing here is built by this document
+- **Source investigated:** `openrig-main.zip` — OpenRig 0.7.31 (6,416 files, ~84 MB unzipped, TypeScript monorepo)
+- **Rule carried over:** OpenRig is *reference-only*. No OpenRig code is embedded in SabiRoute/SabiCrew; we learn the *shape* and re-implement in our stack (Python/FastAPI) behind our own specs (FS-007…FS-015, ADR-002…006).
+- **Purpose:** one register to **design → plan → advise → build → review → quantify** every SabiCrew capability as a numbered Tier item, so "COMPLETE" always means a specific, provable slice — never a vibe.
+
+---
+
+## 0. Direct answers (owner questions, 2026-12-12)
+
+### 0.1 "I want to see the UI — how many seats have we got?"
+
+OpenRig's equivalent is `rig terminal open "<rig name>" --window` (opens a desktop/tmux window tiled with that rig's seats; `packages/cli/src/commands/terminal.ts`).
+
+**SabiCrew does not have that command yet.** Today the seats UI is the gateway web dashboard, already built (FS-014, phase 46):
+
+| Step | Command / URL |
+|---|---|
+| 1. Enable (both flags, in your config e.g. `sabicrew.local.yaml`) | `harness_plane.enabled: true` **and** `seat_dashboard.enabled: true` |
+| 2. Start the gateway | `sabiroute` (server entry point) |
+| 3. Open the dashboard | `http://127.0.0.1:8000/admin/dashboard` → **Seats** view (paste admin key; stored in tab `sessionStorage` only) |
+| 4. Count seats from CLI instead | `sabicrew ps` (supervisor verb; reads the same state) |
+
+How seats are counted: the dashboard is **read-only** (FS-014/D-08 carry-over — it observes, the CLI acts). It renders one row per seat from the supervisor state file + journals + telemetry ledger under `~/.local/state/sabiroute/harness/` (`seats.json`, `journals/<seat-id>.jsonl`), with state vocabulary `running | starting | stopped | failed | quarantined | unknown`. `unknown` renders as `unknown`, never as stopped/zero. API: `GET /dashboard/seats[/{name}[/journal|/budget]]` (`src/sabiroute/api/seat_dashboard.py`), gated in `src/sabiroute/main.py::_seat_dashboard_enabled` (both flags must be on; flag-off = routes absent).
+
+> **Gap → Tier 1:** no `sabicrew terminal open … --window` equivalent, no live tail, no seat count badge anywhere a non-operator sees. Registered as SC-T1-01…03 below.
+
+### 0.2 "Are we not going to have a plugin folder with a README per plugin and its own releases?"
+
+Not yet physically. Today registration is **metadata-only**:
+
+- `pyproject.toml:75` — entry point `sabicrew = sabiroute.harness.plugin:sabicrew_plugin`, group `sabiroute.harness_plugins`, `PLUGIN_API_VERSION = 1`.
+- Built-in harness manifests (the closest thing to "plugins" today): `src/sabiroute/harness/manifests/` — `claude-code.harness.yaml`, `codex.harness.yaml`, `opencode.harness.yaml`.
+- Package version is still `0.1.0`; there is **no `docs/releases/` folder and no per-plugin release notes** in SabiRoute as of `74daedc`.
+
+OpenRig's shape (screenshot: *Releases 81, OpenRig 0.7.31 Latest*): one GitHub Release per version, backed by `docs/releases/vX.Y.Z.md` (40 files in the zip, from a `_template.md`), a `plugins/<name>/` folder carrying `README.md` + `.claude-plugin/plugin.json` (name, version, description, homepage, license), a top-level `.claude-plugin/marketplace.json` listing plugins, and a publish workflow (`.github/workflows/publish-npm.yml`) with integrity/hash gates.
+
+> **Gap → Tier 2 + Tier 7:** a real `plugins/` folder (one folder per plugin, README + manifest + version + changelog + releases subfolder) and a release factory that cuts a versioned release per plugin on every feature/fix. Registered as SC-T2-01…05 and SC-T7-01…04.
+
+---
+
+## 1. What OpenRig actually is (investigation summary)
+
+OpenRig 0.7.31 is a multi-agent **control plane**: persistent teams ("rigs") of coding-agent seats with roles, shared context, queues and owned work, runnable from Claude Code / Codex / Pi / OMP and others.
+
+| Package | Files | Role (per `ARCHITECTURE.md`) |
+|---|---:|---|
+| `packages/daemon` | 3,729 | Hono HTTP daemon (port 7433): routes → domain services → SQLite + tmux + runtime adapters (claude-code, codex, pi, omp, terminal, stub) |
+| `packages/cli` | 765 | `rig` CLI (~100 command files) + MCP server over stdio |
+| `packages/ui` | 555 | React web UI (Vite/Tailwind): Dashboard, Feed ("For You"), Specs Library, Skills/Plugins index + detail pages, Files workspace, Settings/Policies/Log/Status, topology scope pages |
+| `packages/tui` | 235 | Terminal UI (`openrig-tui` bin): navigator, attention, health, cost, crash-cart |
+| `packages/acp` | 6 | Agent Client Protocol registry package |
+| `packages/test-system` | 109 | Scenario library, CI harness, live-model evals (not shipped) |
+
+Notable systems around the packages:
+
+- **CLI surface** (`packages/cli/src/commands/`): `rig up/down/ps/status/doctor/health`, `seat` fleet ops, `send/ask/broadcast`, `queue` + import/export/transfer, `bundle`/`package`/`plugin`/`skill` install+inspect, `terminal open/attach/views`, `workflow`, `snapshot/restore`, `gateway` (Slack etc.), `telemetry/usage`, `release`, `tui`, `ui`.
+- **Specs as contracts:** `docs/reference/` (~80 docs) — rig-spec, agent-spec, harness-runner-contract (80 KB), execution-platform-contract, seat-pools/scaling, queue-*, bundle-formats; machine schemas under `docs/reference/schemas/`.
+- **Bundles & skills:** rig bundles (portable team definitions, `demo/rig.yaml` + 6 agent yamls), shipped skills (`skills/rigs/SKILL.md` + references; canonical packs under `skills/_canonical/{core,pm,pods,process}`), context packs generated + checked in CI.
+- **Plugin distribution:** `plugins/claude-directory/` (plugin.json + README + skills), `.claude-plugin/marketplace.json` + `.cursor-plugin/marketplace.json`, npm publish workflow with sha512 integrity + staged releases.
+- **Release discipline:** `CHANGELOG.md` (957 KB), `docs/releases/_template.md` (Summary / Included / User-Facing / Operator Notes / Known Limitations / Verification / Commits), `docs/reference/project-release-profile.yaml` (release-boundary lifecycle), 81 GitHub releases.
+- **Testing culture:** vitest per package, behavioural scenarios (`packages/test-system/scenarios`), conformance fixtures (`docs/reference/runner-conformance`), docs guards + skill-mirror checks in CI (`test:repo`).
+
+## 2. What SabiCrew already is (baseline, `74daedc`)
+
+| Capability | Where | State |
+|---|---|---|
+| Plugin registration + fail-closed discovery | `pyproject.toml`, `harness/plugin.py::discover_plugins` | ✅ shipped (PR #124) |
+| Plugin-owned host contract (frozen types, no gateway imports) | `harness/host.py` | ✅ shipped (PR #128) |
+| Gateway adapters isolated in `seat_host.py`; CLI only wires | `seat_host.py`, `seat_cli.py` | ✅ shipped (PR #130) |
+| Seat connect (dry-run default), ephemeral key, budgets | `seat_cli.py connect` | ✅ shipped (PR #135) |
+| Headless exec `--message` (+ `launch.prompt_argv` in manifests/schema) | `seat_cli.py`, manifests | ✅ shipped (PR #135) |
+| Supervisor verbs: `up down restart ps logs attach exec exec-team export import registry undo prune-journal unquarantine send inbox` | `seat_supervisor_cli.py` | ✅ shipped |
+| Team spec format 1 (`sabicrew.yaml`) + OpenRig import/export subset | `harness/team.py`, `harness/openrig.py` | ✅ shipped (subset) |
+| Seat dashboard API + Seats panel (read-only, gated) | `api/seat_dashboard.py`, `web/dashboard/` | ✅ shipped, **off by default** |
+| Manifest schema + validator + conformance badges scaffold | `harness/schema.py`, `validator.py`, `badges.py`, `conformance.py` | 🟡 partial |
+| MCP/skills registry | FS-015 spec only | ⬜ spec'd, not built |
+| Sandboxed execution | ADR-005 (declare-and-refuse) | 🟡 declared, platforms pending |
+| Separate plugin distribution (own package) | `SABICREW_PLUGIN_BOUNDARY.md` | ⬜ deferred by design |
+
+**Honest baseline:** Tier 0 core is genuinely complete *as an in-tree plugin*. Everything below is about becoming a *globally accepted product*: visible, installable, versioned, community-extensible.
+
+## 3. Tier definitions
+
+A **Tier** is a product layer that must be provably done before the next is claimed. Items are `SC-T<tier>-<nn>`. Effort: **S** ≤1 slice, **M** 2–3 slices, **L** 4+ slices / new subsystem. Every item's proof gate is the *only* way it moves to Done (evidence: tests + command output, per repo rules).
+
+| Tier | Name | One-line promise | OpenRig precedent |
+|---|---|---|---|
+| **T0** | Core plugin (shipped) | Registered, discovered, isolated, executable headlessly | harness-runner-contract |
+| **T1** | See your seats | Any user can open the UI and count/see every seat, live | `rig terminal open --window`, TUI, UI Dashboard/SeatOverviewTable |
+| **T2** | Plugins folder + per-plugin releases | Every plugin lives in `plugins/<name>/` with README, version, changelog, release notes | `plugins/claude-directory/`, `docs/releases/v*.md`, GitHub Releases |
+| **T3** | Team factory | Define a whole team once (`sabicrew.yaml`/rig-spec), bring it up/down as a unit; import/export bundles | rig-spec, bundles, demo rig |
+| **T4** | Control plane & messaging | Seats ask, answer, queue, wake and hand off work without polling | queue-*, ask/wake, gateway-relay, seat-delivery |
+| **T5** | Skills, MCP & context | Shipped skills/context packs per harness; MCP surface for seats | skills/, context-packs, mcp-requests |
+| **T6** | Trust: health, conformance, sandbox | `doctor`-style diagnosis, conformance badges earned in CI, isolation actually enforced | health-diagnosis, runner-conformance, doctor |
+| **T7** | Distribution & community registry | Installable packages, marketplace index, community harness submissions (FS-009) | publish-npm.yml, marketplace.json, community-harness-examples |
+| **T8** | Beyond OpenRig (SabiRoute edge) | Gateway-native advantages OpenRig doesn't have: model routing/cache/credits per seat, distillation, cost provenance | — (our differentiators; SabiRoute P-1…P-8 feeds) |
+
+## 4. Tier items
+
+### Tier 0 — Core plugin ✅ (complete, locked)
+
+| ID | Item | Proof (already green) |
+|---|---|---|
+| SC-T0-01 | Entry-point registration + fail-closed discovery, API v1 | `discover_plugins()` returns `sabicrew`; broken EP refuses |
+| SC-T0-02 | Plugin-owned frozen host contract; zero gateway modules on plugin import | import-isolation test |
+| SC-T0-03 | `seat_host.py` gateway adapters; `seat_cli.py` wiring only | wiring tests |
+| SC-T0-04 | `connect` dry-run + `--exec` ephemeral key + budgets | 312 harness tests @ PR #135 |
+| SC-T0-05 | Headless `--message` via `launch.prompt_argv` (claude `-p`, codex `exec`, opencode `run`) | live stub-exec proof, key revoked on exit |
+
+### Tier 1 — See your seats (the UI the owner asked for)
+
+| ID | Item | From OpenRig | Slice | Effort | Proof gate |
+|---|---|---|---|---|---|
+| SC-T1-01 | `sabicrew terminal open <team\|seat> [--window]` — opens terminal(s) attached to live seats (tmux/herdr/cmux-style providers abstracted; local-only per ADR-006) | `rig terminal open --window` | spec (FS-016) → build | **L** | command opens pane(s) for a running team; absent seat disclosed, exit codes per spec |
+| SC-T1-02 | Dashboard Seats panel v2: seat count header, per-seat drill-down (journal/undo), budget vs cap, stale/unknown honesty (extends FS-014) | UI `SeatOverviewTable`, Dashboard | build | M | panel renders N seats matching `sabicrew ps`; empty state never blank |
+| SC-T1-03 | `sabicrew ps` UX parity: `--json`, counts by state, uptime; same source as dashboard | `rig ps` | build | S | CLI count == API `/dashboard/seats` count in test |
+| SC-T1-04 | Optional TUI (`sabicrew tui`) for SSH-only use — *only if owner overturns FS-014's "one surface" decision* | `packages/tui` | advise/decide | M | decision recorded; if built, same honest-states rules as dashboard |
+
+### Tier 2 — Plugins folder + per-plugin releases (the owner's folder)
+
+| ID | Item | From OpenRig | Slice | Effort | Proof gate |
+|---|---|---|---|---|---|
+| SC-T2-01 | `plugins/` folder convention: `plugins/<name>/{README.md, plugin manifest, CHANGELOG.md, releases/}`; SabiCrew itself becomes `plugins/sabicrew/` (metadata move, no code move yet) | `plugins/claude-directory/` | design+docs | S | folder exists; README explains install/use/versioning; links resolve |
+| SC-T2-02 | Per-plugin versioning: each plugin folder carries its own `version`; repo release notes per plugin under `plugins/<name>/releases/vX.Y.Z.md` from a `_template.md` (Summary/Included/User-Facing/Operator Notes/Known Limitations/Verification/Commits) | `docs/releases/_template.md` | design+docs | S | template + first release note for sabicrew (0.1.0 backfill) |
+| SC-T2-03 | Release factory: `sabicrew release` (or script) that cuts notes + tag candidate from merged PRs since last version; GitHub Release per plugin version (81-release habit) | `release.ts`, publish workflow | build | M | dry-run produces correct notes from PR history; no hand-edited lockfiles |
+| SC-T2-04 | `sabiroute plugins` catalogue output: list discovered plugins **from the folder + entry points**, with version/README link/status (extends existing `plugins` command) | UI PluginsIndexPage/PluginDetailPage | build | M | output lists sabicrew + any folder-only (not-yet-installed) plugins distinctly |
+| SC-T2-05 | Dashboard **Plugins page**: cards per plugin (icon, version, description, README, "seats using this harness" count) — read-only like Seats | UI specs pages | build | M | page data == `sabiroute plugins --json`; flag-gated like FS-014 |
+
+### Tier 3 — Team factory
+
+| ID | Item | From OpenRig | Slice | Effort | Proof gate |
+|---|---|---|---|---|---|
+| SC-T3-01 | Team spec v1 hardening: roles, prompts, shared context, per-seat budgets in `sabicrew.yaml`; `up/down` as a unit with partial-failure disclosure | rig-spec, `demo/rig.yaml` | build | M | demo team (lead/impl/qa) up/down in test with stub harness |
+| SC-T3-02 | Rig bundle import/export (portable team archive + integrity check) beyond current subset | bundle-* domain, BundleInspector | build | L | export→fresh-state import→`ps` parity test |
+| SC-T3-03 | OpenRig interop both ways, conformance-tested (import rig-spec subset; export to OpenRig shape) | `harness/openrig.py` (exists) | build | M | round-trip fixtures green |
+
+### Tier 4 — Control plane & messaging
+
+| ID | Item | From OpenRig | Slice | Effort | Proof gate |
+|---|---|---|---|---|---|
+| SC-T4-01 | Durable seat messaging queues (send/inbox today → queued delivery with ack, ordering, replay) | queue-*, seat-delivery | build | L | queue survives restart; no loss/dupe in test |
+| SC-T4-02 | `ask` / wake semantics: a seat can ask another seat a question and block/wake on answer | ask-service, ask-wake | build | M | ask→answer round-trip between two stub seats |
+| SC-T4-03 | Attention surface: "needs you" roll-up across seats (who is blocked, on what) in CLI + dashboard | attention-surface, TUI attention | build | M | blocked seat surfaces in `ps --json` + dashboard with reason |
+| SC-T4-04 | Roster & roles view (`sabicrew roster`): who is on the team, their seat, harness, model, state | rosters.md | build | S | roster == team spec ∩ live state |
+
+### Tier 5 — Skills, MCP & context (FS-015)
+
+| ID | Item | From OpenRig | Slice | Effort | Proof gate |
+|---|---|---|---|---|---|
+| SC-T5-01 | Shipped skill packs per harness (install into seat homes; Claude/Codex/OpenCode projections) | `skills/rigs`, `_canonical/*` | build | M | seat home contains projected skills; harness smoke test |
+| SC-T5-02 | MCP server surface for seats (tools: send/inbox/ps/journal) with tool-firewall policy (ADR-003) | `rig mcp serve`, mcp-requests | build | L | MCP client lists tools; denied tool call audited |
+| SC-T5-03 | Context packs per role (generated, checked in CI like OpenRig's `--check`) | context-packs-src | build | M | `--check` fails on drift, passes on regen |
+
+### Tier 6 — Trust: health, conformance, sandbox
+
+| ID | Item | From OpenRig | Slice | Effort | Proof gate |
+|---|---|---|---|---|---|
+| SC-T6-01 | `sabicrew doctor`: checks gateway reachable, flags on, DB, harness binaries, seat homes; each check names the fix | `rig doctor`, health-diagnosis | build | M | doctor on broken env exits non-zero naming each fault |
+| SC-T6-02 | Conformance badges earned by CI runs (FS-009 levels), published with fixtures | runner-conformance, badges | build | M | stub + real harness runs produce badge records |
+| SC-T6-03 | Sandbox backends per ADR-005 Option C (delegate: seatbelt/landlock/containers) behind declared isolation | execution-platform-contract | build | L | seat escapes fail in test; declared==enforced |
+
+### Tier 7 — Distribution & community (globally accepted product)
+
+| ID | Item | From OpenRig | Slice | Effort | Proof gate |
+|---|---|---|---|---|---|
+| SC-T7-01 | Physical packaging: SabiCrew as its own distribution (sever the 2 seams: lazy `run_seat_cli` dispatch + `seat_host.py` adapters); external consumer installs it | boundary doc (deferred) | build | L | fresh venv installs plugin; host discovers it; zero in-tree imports |
+| SC-T7-02 | Marketplace index: signed/checked `plugins/index.json` (or marketplace.json shape) listing every plugin + version + README URL | `.claude-plugin/marketplace.json` | build | M | index validates against schema; dashboard Plugins page can render from it |
+| SC-T7-03 | Community registry submission path (FS-009): manifest review, conformance run, badge, listing | community-harness-examples (10+ presets) | build | L | a third-party-style manifest goes submission→listed in test |
+| SC-T7-04 | Publish workflow: per-plugin GitHub Releases with hashes/integrity, staged (never overwrite a published version) | publish-npm.yml | build | M | workflow dry-run on a test plugin; release cannot mutate after publish |
+
+### Tier 8 — Beyond OpenRig (SabiRoute edge — build on our gateway)
+
+| ID | Item | Advantage | Slice | Effort | Proof gate |
+|---|---|---|---|---|---|
+| SC-T8-01 | Per-seat model routing through SabiRoute (virtual model → route, cache layers P-2) with per-seat cost/token budgets enforced gateway-side | OpenRig seats bring their own provider keys; ours are metered by the gateway | design | M | seat key spend attributed per seat in ledger |
+| SC-T8-02 | Credits/margin provenance per seat (P-8 ledger) shown in dashboard budget panel | cost truth OpenRig approximates | build | M | dashboard budget == ledger sum |
+| SC-T8-03 | Opt-in distillation capture per seat (P-4) feeding team memory (ADR-001 shared project memory) | learning loop between seats | build | L | redacted export only; consent flag required |
+| SC-T8-04 | Queue/scheduler integration (P-7 jobs) for team `up` ordering and seat pools | scaling beyond one machine's tmux | advise | L | decision doc; pools respect budgets |
+
+## 5. Quantification (planning numbers, re-estimate at each slice gate)
+
+| Tier | Items | S | M | L | Reading |
+|---|---:|---:|---:|---:|---|
+| T0 Core | 5 | — | — | — | ✅ done |
+| T1 See seats | 4 | 1 | 2 | 1 | Owner-visible win first |
+| T2 Plugins folder/releases | 5 | 2 | 3 | 0 | Cheap, high trust payoff |
+| T3 Team factory | 3 | 0 | 2 | 1 | |
+| T4 Control plane | 4 | 1 | 2 | 1 | |
+| T5 Skills/MCP/context | 3 | 0 | 2 | 1 | FS-015 already spec'd |
+| T6 Trust | 3 | 0 | 2 | 1 | |
+| T7 Distribution/community | 4 | 0 | 2 | 2 | "Globally accepted" tier |
+| T8 Beyond OpenRig | 4 | 0 | 2 | 2 | Differentiators |
+| **Total** | **35** | **4** | **15** | **9** (+7 shipped in T0*) | *T0 counted separately |
+
+Suggested factory order (owner to confirm): **T1-02/T1-03 → T2-01/T2-02 → T1-01 spec → T3-01 → T2-03/T2-04 → T4 → T5 → T6 → T7-01 (packaging) → T8.**
+
+## 6. The Factory process (per item, no exceptions)
+
+1. **Design** — spec in `docs/planning/harness-plane/` (FS-###/ADR-###), owner-reviewed.
+2. **Plan** — slices ≤ PR size; acceptance tests written first where behaviour changes.
+3. **Advise** — red-team pass: what breaks, what's the rollback, which flag gates it (default-off discipline).
+4. **Build** — PR-based only; no direct main edits; ruff/mypy/`git diff --check` clean.
+5. **Review** — proof gate evidence attached (test output, command transcripts); CI green.
+6. **Quantify** — update this register: item → Done with commit/PR + date; release note cut (T2-03) and version bumped. *An item is not done until the register and the release notes say so.*
+
+## 7. Owner decisions needed
+
+1. Tier order above — approve, or re-prioritise?
+2. T1-04: overturn FS-014 ("no TUI") or stay web-only + terminal-open (T1-01)?
+3. Plugins folder home: repo-root `plugins/` (as registered here) — confirm.
+4. Release cadence: per-merge (working-tree habit, OpenRig-style, many small releases) vs batched?
+5. T7-01 packaging timing: now, or after T1+T2 so the packaged plugin ships with the folder/releases shape from day one? *(Recommendation: after T2.)*
