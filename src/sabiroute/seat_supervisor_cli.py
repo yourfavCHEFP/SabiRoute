@@ -680,6 +680,7 @@ def _exec_team(
                 cwd=Path(seat.cwd) if seat.cwd != "." else None,
                 budget_usd=str(seat.budget_usd) if seat.budget_usd is not None else None,
                 restart_policy=plan.restart_policy,
+                guidance=seat.guidance,
             )
             started.append(seat.name)
     except Exception as exc:

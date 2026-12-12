@@ -132,7 +132,7 @@ A **Tier** is a product layer that must be provably done before the next is clai
 
 | ID | Item | From OpenRig | Slice | Effort | Proof gate |
 |---|---|---|---|---|---|
-| SC-T3-01 🟡 | Team spec v1 hardening: roles, prompts, shared context, per-seat budgets in `sabicrew.yaml`; `up/down` as a unit with partial-failure disclosure | rig-spec, `demo/rig.yaml` | build | M | 🟡 slices (a)+(b) DONE: demo team plan→up→ps→down; `team_summary` disclosure on exec-team success/failure (failed seat named, rolled-back seats listed, never 'team up') + `down --all` summary line/JSON (`tests/test_sc_t3_demo_team.py`); slice (c) pending |
+| SC-T3-01 ✅ | Team spec v1 hardening: roles, prompts, shared context, per-seat budgets in `sabicrew.yaml`; `up/down` as a unit with partial-failure disclosure | rig-spec, `demo/rig.yaml` | build | M | 🟡 slices (a)+(b) DONE: demo team plan→up→ps→down; `team_summary` disclosure on exec-team success/failure (failed seat named, rolled-back seats listed, never 'team up') + `down --all` summary line/JSON (`tests/test_sc_t3_demo_team.py`); slices (a)(b)(c) DONE — (c): per-seat `guidance:` text written into each seat home `guidance.md` managed block at up (journaled, undoable), no file when undeclared |
 | SC-T3-02 | Rig bundle import/export (portable team archive + integrity check) beyond current subset | bundle-* domain, BundleInspector | build | L | export→fresh-state import→`ps` parity test |
 | SC-T3-03 | OpenRig interop both ways, conformance-tested (import rig-spec subset; export to OpenRig shape) | `harness/openrig.py` (exists) | build | M | round-trip fixtures green |
 
