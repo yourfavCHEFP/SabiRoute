@@ -39,6 +39,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .cache_metrics import SEMANTIC_LAYER, CacheMetrics
+
 #: The value the response header carries for a semantic hit.
 SEMANTIC_HIT = "semantic"
 #: The header carrying the similarity score of a semantic hit.
@@ -129,6 +131,7 @@ class SemanticCache:
         # scope digest -> (key digest -> entry), insertion-ordered for LRU.
         self._scopes: dict[str, OrderedDict[str, SemanticEntry]] = {}
         self.stats = SemanticStats()
+        self.metrics = CacheMetrics()
 
     @property
     def enabled(self) -> bool:
@@ -140,9 +143,7 @@ class SemanticCache:
     def _live(self, entries: OrderedDict[str, SemanticEntry], now: float) -> None:
         """Drop expired entries in place, counting each."""
         expired = [
-            key
-            for key, entry in entries.items()
-            if now - entry.stored_at > self.policy.ttl_seconds
+            key for key, entry in entries.items() if now - entry.stored_at > self.policy.ttl_seconds
         ]
         for key in expired:
             del entries[key]
@@ -275,6 +276,7 @@ class SemanticCache:
                 "embed_failures": self.stats.embed_failures,
                 "below_threshold": self.stats.below_threshold,
                 "oldest_entry_age_seconds": round(max(ages), 3) if ages else None,
+                "metrics": self.metrics.snapshot()[SEMANTIC_LAYER],
             }
 
 

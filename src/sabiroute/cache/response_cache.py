@@ -33,6 +33,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .cache_metrics import EXACT_LAYER, CacheMetrics
+
 #: The only observable difference between a hit, a miss and a bypass.
 CACHE_HEADER = "x-sabiroute-cache"
 
@@ -146,6 +148,7 @@ class ResponseCache:
         self._lock = threading.Lock()
         self._entries: OrderedDict[str, CacheEntry] = OrderedDict()
         self.stats = CacheStats()
+        self.metrics = CacheMetrics()
 
     @property
     def enabled(self) -> bool:
@@ -249,6 +252,7 @@ class ResponseCache:
                 "expirations": self.stats.expirations,
                 "bypasses": dict(sorted(self.stats.bypasses.items())),
                 "oldest_entry_age_seconds": (round(oldest, 3) if oldest is not None else None),
+                "metrics": self.metrics.snapshot()[EXACT_LAYER],
             }
 
 

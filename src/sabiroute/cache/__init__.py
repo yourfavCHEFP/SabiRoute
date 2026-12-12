@@ -1,5 +1,6 @@
 """TBR-12 response cache, TBR-16 media cache, P-2 semantic layer (all off)."""
 
+from .cache_metrics import CacheMetrics, LayerMetrics
 from .media_cache import (
     MEDIA_CACHE_HEADER,
     MediaCache,
@@ -30,6 +31,8 @@ __all__ = [
     "media_digest",
     "ResponseCache",
     "ResponseCachePolicy",
+    "CacheMetrics",
+    "LayerMetrics",
     "SEMANTIC_HIT",
     "SIMILARITY_HEADER",
     "SemanticCache",
