@@ -441,6 +441,12 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
         app.add_middleware(SeatDashboard405LogMiddleware)
     # TBR-12 / TBR-13: read-only cache status and conversation metadata/delete.
     app.include_router(cache_admin_router)
+    # P-7 slice 3: submit / poll / cancel / pause over HTTP. The routes refuse
+    # with a typed 503 unless queue.enabled is set, so an unconfigured
+    # deployment has no job surface.
+    from sabiroute.api.jobs_admin import router as jobs_admin_router
+
+    app.include_router(jobs_admin_router)
     # P-6 slice 3: the admin audit trail's read surface. The middleware that
     # fills it is added below, and only when SABIROUTE_ADMIN_AUDIT is set.
     from sabiroute.api.audit_admin import (
