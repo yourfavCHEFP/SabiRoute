@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 from .errors import HarnessManifestError
+from .guidance import apply_guidance
 from .host import HarnessPlaneView, SeatKeyRateLimit
 from .model import FULL_ACCESS_MODES, HarnessManifest
 from .render import (
@@ -973,6 +974,49 @@ class DaemonOptions:
     isolation_probe: Callable[[], Any] | None = None
 
 
+def _write_guidance_block(
+    home: Path, seat_name: str, guidance: str, journal: Journal
+) -> None:
+    """SC-T3-01(c): write team guidance into the seat home managed block.
+
+    Default target is ``guidance.md`` inside the seat home (FS-008 §10).
+    The content pointer/copied text lives inside the marked block only;
+    outside bytes are never read or written. Journaled like render writes
+    so ``undo`` restores the previous file. ``GuidanceRefused`` propagates
+    and the caller rolls the seat back (key revoked).
+    """
+    from .render import _sha256_bytes
+
+    target = home / "guidance.md"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        current = target.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        current = ""
+    write = apply_guidance(current, guidance)
+    data = write.text.encode("utf-8")
+    before_bytes = current.encode("utf-8") if current else None
+    before = journal.save_before(before_bytes) if before_bytes is not None else None
+    atomic_write(target, data, "0600")
+    journal.record(
+        {
+            "row_id": home.name,
+            "kind": "guidance",
+            "seat_name": seat_name,
+            "relative_path": target.relative_to(home.resolve()).as_posix()
+            if target.exists()
+            else "guidance.md",
+            "mode": "0600",
+            "before_sha256": before,
+            "after_sha256": _sha256_bytes(data),
+            "begin_line": write.begin_line,
+            "end_line": write.end_line,
+            "marker_sha256": write.marker_sha256,
+            "body_sha256": write.body_sha256,
+        }
+    )
+
+
 class SupervisorDaemon:
     """Per-project daemon state machine; socket transport is pluggable."""
 
@@ -1129,6 +1173,7 @@ class SupervisorDaemon:
         rate_limit: str | None = None,
         restart_policy: str = "none",
         role: str | None = None,
+        guidance: str | None = None,
         restart_count: int = 0,
         cumulative_restarts: int = 0,
     ) -> SupervisorSeatRow:
@@ -1225,6 +1270,8 @@ class SupervisorDaemon:
             )
             journal = Journal(self._journal_dir / f"{seat.id}.jsonl")
             render_manifest(manifest, context, journal)
+            if guidance:
+                _write_guidance_block(home, name, guidance, journal)
 
             argv = list(manifest.launch_argv)
             mode = manifest.mode(profile)

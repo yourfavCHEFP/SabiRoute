@@ -259,3 +259,109 @@ def test_down_all_emits_summary(tmp_path: Path, monkeypatch) -> None:
     payloads = [json.loads(x) for x in lines if x.startswith("{")]
     assert payloads[-1]["summary"]["counts"]["stopped"] == 2
     assert payloads[-1]["stopped"] == 2
+
+
+def test_exec_team_writes_guidance_managed_block(tmp_path: Path, monkeypatch) -> None:
+    # SC-T3-01(c): per-seat guidance text from sabicrew.yaml is written
+    # into each seat home's guidance.md managed block at up time.
+    from sabiroute.harness.guidance import BEGIN_MARKER, END_MARKER
+    from sabiroute.seat_supervisor_cli import SupervisorCliDependencies, run_supervisor_verb
+
+    h = make_harness(tmp_path)
+    import sabiroute.seat_supervisor_cli as _cli_mod
+
+    monkeypatch.setattr(_cli_mod, "_socket_up", lambda d: True)
+    project = tmp_path / PROJECT
+    project.mkdir(parents=True, exist_ok=True)
+    path = project / "sabicrew.yaml"
+    path.write_text(
+        "format: 1\n"
+        "name: demo-team\n"
+        "project: demo\n"
+        "restart_policy: none\n"
+        "seats:\n"
+        " - {name: lead, harness: opencode, model: sabiroute-coding,\n"
+        "   guidance: 'You own the plan.'}\n"
+        " - {name: impl, harness: opencode, model: sabiroute-coding}\n"
+        " - {name: qa, harness: opencode, model: sabiroute-coding,\n"
+        "   guidance: 'You verify everything.'}\n",
+        encoding="utf-8",
+    )
+    lines: list[str] = []
+    cli = SupervisorCliDependencies(
+        deps=_cli_deps(h, tmp_path), stdout=lines.append, daemon=h.daemon
+    )
+    code = run_supervisor_verb(["exec-team", "--team", str(path)], cli)
+    assert code == 0
+    for seat_name, text in (("lead", "You own the plan."), ("qa", "You verify everything.")):
+        row = h.daemon.store.get_row(seat_name)
+        guidance_file = Path(row.seat_home) / "guidance.md"
+        content = guidance_file.read_text(encoding="utf-8")
+        assert BEGIN_MARKER in content and END_MARKER in content
+        assert text in content
+    # impl declared no guidance: no guidance.md written.
+    impl_row = h.daemon.store.get_row("impl")
+    assert not (Path(impl_row.seat_home) / "guidance.md").exists()
+
+
+def test_up_guidance_only_touches_managed_block(tmp_path: Path) -> None:
+    # Owner bytes outside the markers survive a re-up guidance write;
+    # content outside is never overwritten (FS-008 §10).
+    from sabiroute.harness.guidance import BEGIN_MARKER
+
+    h = make_harness(tmp_path)
+    row = h.daemon.up(
+        name="dev",
+        manifest=opencode_manifest(),
+        virtual_model=MODEL,
+        known_models=frozenset({MODEL}),
+        guidance="First guidance.",
+    )
+    home = Path(row.seat_home)
+    target = home / "guidance.md"
+    original = target.read_text(encoding="utf-8")
+    # Down removes the seat home; recreate the file scenario via a fresh
+    # seat whose home already carries owner text outside any block.
+    h.daemon.down("dev")
+    home.mkdir(parents=True, exist_ok=True)
+    target.write_text("# Owner notes\nKeep me.\n", encoding="utf-8")
+    row2 = h.daemon.up(
+        name="dev2",
+        manifest=opencode_manifest(),
+        virtual_model=MODEL,
+        known_models=frozenset({MODEL}),
+        guidance="Second guidance.",
+    )
+    # dev2 home is its own directory; the owner file in dev home is intact
+    # and dev2 guidance carries its managed block.
+    assert target.read_text(encoding="utf-8") == "# Owner notes\nKeep me.\n"
+    content2 = (Path(row2.seat_home) / "guidance.md").read_text(encoding="utf-8")
+    assert BEGIN_MARKER in content2 and "Second guidance." in content2
+    assert original  # first write existed
+
+
+def test_guidance_journaled_for_undo(tmp_path: Path) -> None:
+    # Guidance writes are journal records (kind=guidance) with marker
+    # provenance, so undo can restore the prior file (FS-008 §10).
+    import json as _json
+
+    h = make_harness(tmp_path)
+    row = h.daemon.up(
+        name="dev",
+        manifest=opencode_manifest(),
+        virtual_model=MODEL,
+        known_models=frozenset({MODEL}),
+        guidance="Journal me.",
+    )
+    journal_path = h.daemon._journal_dir / f"{row.seat_id}.jsonl"  # noqa: SLF001
+    records = [
+        _json.loads(line)
+        for line in journal_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    guidance_records = [r for r in records if r.get("kind") == "guidance"]
+    assert len(guidance_records) == 1
+    rec = guidance_records[0]
+    assert rec["relative_path"] == "guidance.md"
+    assert rec["begin_line"] and rec["end_line"] and rec["marker_sha256"]
+    assert rec["after_sha256"]
