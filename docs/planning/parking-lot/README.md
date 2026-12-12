@@ -28,3 +28,23 @@ fallback and health paths (already built). P-4 depends on FS-011 (built) and
 the Phase 13 gate (closed). P-6 depends on phase 09 (built). P-7 depends on
 FS-013 (built) and should wait for a real async workload. P-8 depends on
 phase 24 (built) and the contracts/tax/fraud review (not started).
+
+## Build status (2026-12-12)
+
+All seven accepted specs are built, three slices each, one PR per slice. Every
+feature is off by default or read-only; nothing here changes the client `/v1`
+path, and the Phase 13 training gate stays closed.
+
+| ID | Phase | Slices (PRs) | Default |
+|---|---:|---|---|
+| P-1 | 50 | #123, #136, #143 | read-only discovery; `--apply` needs `--yes` |
+| P-2 | 51 | #127, #137, #144 | exact cache off; semantic layer off |
+| P-4 | 52 | #132, #138, #150 | capture off; export read-only; training not authorized |
+| P-5 | 53 | #129, #139, #145 | hedging off per route |
+| P-6 | 54 | #131, #140, #148 | roles unchanged when unconfigured; OIDC off; audit off |
+| P-7 | 55 | #134, #141, #154 | job API refuses unless `queue.enabled` |
+| P-8 | 56 | #133, #142, #156 | ledger only; A2A hook off and review-gated |
+
+P-3 (phase 49, FS-015 MCP/skills registry) is **not** in this list: its
+acceptance is disputed and under owner review. Its code is built and stays off
+by default; no further work happens on it until the owner decides.
