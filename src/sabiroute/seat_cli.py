@@ -764,7 +764,16 @@ def _bootstrap_supervisor_deps(args: list[str]) -> SeatCliDependencies:
         execute=True,
         json_output="--json" in args,
     )
-    return _build_dependencies(options, require_key=True)
+    # Tier 1 (SC-T1-03): read-only verbs must answer "how many seats?"
+    # without a gateway database. Only verbs that issue/own keys need one.
+    # Callers pass either the verb as args[0] or the verb-stripped rest,
+    # so find the verb token wherever it is; default to requiring a key.
+    from .seat_supervisor_cli import DEGRADED_SAFE_VERBS, SUPERVISOR_VERBS
+
+    verb = next((item for item in args if item in SUPERVISOR_VERBS), "")
+    return _build_dependencies(
+        options, require_key=verb not in DEGRADED_SAFE_VERBS
+    )
 
 
 def _connect(options: ConnectOptions, deps: SeatCliDependencies) -> int:
@@ -893,7 +902,7 @@ def run(argv: Sequence[str] | None = None, *, deps: SeatCliDependencies | None =
                     file=sys.stderr,
                 )
                 return EXIT_REFUSED
-            bootstrap = _bootstrap_supervisor_deps(args[1:])
+            bootstrap = _bootstrap_supervisor_deps(args)
             return run_supervisor_verb(
                 args, SupervisorCliDependencies(deps=bootstrap)
             )

@@ -1611,11 +1611,29 @@ class SupervisorDaemon:
                     idle_after_seconds=self.options.settings.ready_idle_window_s,
                     blocked_after_refusals=self.options.settings.ready_blocked_refusals,
                 )
+            uptime_s: int | None = None
+            if row.started_at is not None:
+                try:
+                    uptime_s = max(
+                        0, int((self.options.clock() - row.started_at).total_seconds())
+                    )
+                except Exception: # noqa: BLE001 - ps must not fail on clock skew
+                    uptime_s = None
             out.append(
                 {
                     "name": row.name,
                     "state": state,
                     "pid": row.pid,
+                    "started_at": row.started_at.isoformat()
+                    if row.started_at is not None
+                    else None,
+                    "uptime_s": uptime_s,
+                    "virtual_model": row.virtual_model,
+                    "manifest_id": row.manifest_id,
+                    "role": row.role,
+                    "seat_home": row.seat_home,
+                    "budget_usd": row.budget_usd,
+                    "last_activity": None,
                     "restart_count": row.restart_count,
                     "no_restart_reason": row.no_restart_reason,
                     "exit_code": row.exit_code,

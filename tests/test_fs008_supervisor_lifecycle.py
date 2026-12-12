@@ -299,6 +299,56 @@ def test_degraded_mode_ps_and_logs(tmp_path: Path, capsys: pytest.CaptureFixture
     assert len(h.spawner.handles) == 1
 
 
+def test_ps_summary_and_json_counts(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    # Tier 1 (SC-T1-03): "how many seats?" answers in text and JSON.
+    from sabiroute.seat_supervisor_cli import ps_summary
+
+    assert ps_summary([]) == {"total": 0, "by_state": {}}
+    assert ps_summary([{"state": "up"}, {"state": "up"}, {"state": "down"}]) == {
+        "total": 3,
+        "by_state": {"down": 1, "up": 2},
+    }
+    h = make_harness(tmp_path)
+    up_default(h)
+    deps = _cli_deps(h, tmp_path)
+    code = run(["ps", "--json"], deps=deps)
+    captured = capsys.readouterr()
+    assert code == 3
+    payload = json.loads(captured.out.split("\n", 1)[1])
+    assert payload["summary"]["total"] == 1
+    assert payload["seats"][0]["name"] == "dev"
+    assert "virtual_model" in payload["seats"][0]
+    assert "uptime_s" in payload["seats"][0]
+
+
+def test_readonly_bootstrap_needs_no_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Tier 1 (SC-T1-03): ps/logs bootstrap must not demand DATABASE_URL;
+    # verbs that issue keys still must.
+    from sabiroute.seat_cli import CliError, _bootstrap_supervisor_deps
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    empty = tmp_path / "empty.yaml"
+    empty.write_text(
+        "model_list:\n"
+        "  - model_name: test-model\n"
+        "    litellm_params:\n"
+        "      model: openai/gpt-4o-mini\n"
+        "harness_plane:\n  enabled: true\n",
+        encoding="utf-8",
+    )
+    deps = _bootstrap_supervisor_deps(
+        ["ps", "--config", str(empty), "--state-dir", str(tmp_path / "state")]
+    )
+    assert deps.settings.enabled is True
+    with pytest.raises(CliError) as refused:
+        _bootstrap_supervisor_deps(
+            ["up", "x", "--config", str(empty), "--state-dir", str(tmp_path / "state")]
+        )
+    assert refused.value.code == "database_url_required"
+
+
 # ---------------------------------------------------------------------------
 # §17 row 11: attach names a tmux session after the seat
 # ---------------------------------------------------------------------------

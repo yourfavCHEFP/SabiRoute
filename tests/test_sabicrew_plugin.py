@@ -19,6 +19,8 @@ from sabiroute.harness.plugin import (
     HarnessPlugin,
     HarnessPluginError,
     discover_plugins,
+    folder_plugins,
+    plugin_catalogue,
     run_plugins_command,
     sabicrew_plugin,
 )
@@ -136,6 +138,51 @@ def test_plugins_command_json_text_and_unknown(
 
     assert run_plugins_command(["--bogus"]) == 2
     assert "unknown arguments" in capsys.readouterr().err
+
+
+def test_plugins_catalogue_merges_folder_and_entry_points(tmp_path: Path) -> None:
+    # Tier 2 (SC-T2-01/04): folder-only plugins stay visible; a folder
+    # matching a registered plugin attaches README/version without
+    # hiding the entry-point truth.
+    root = tmp_path / "plugins"
+    (root / "sabicrew").mkdir(parents=True)
+    (root / "sabicrew" / "README.md").write_text("# sabicrew\n", encoding="utf-8")
+    (root / "sabicrew" / "plugin.json").write_text(
+        json.dumps({"name": "sabicrew", "version": "0.1.0"}), encoding="utf-8"
+    )
+    (root / "drafty").mkdir()
+    (root / "drafty" / "plugin.json").write_text(
+        json.dumps({"name": "drafty", "version": "0.0.1", "description": "draft"}),
+        encoding="utf-8",
+    )
+    (root / "broken").mkdir()
+    (root / "broken" / "plugin.json").write_text("{nope", encoding="utf-8")
+
+    folders = folder_plugins(root)
+    assert folders["sabicrew"]["readme"] == "README.md"
+    assert folders["broken"]["error"]
+
+    rows = {row["name"]: row for row in plugin_catalogue([], root=root)}
+    assert rows["sabicrew"]["registered"] is True
+    assert rows["sabicrew"]["readme"] == "README.md"
+    assert rows["sabicrew"]["folder_version"] == "0.1.0"
+    assert rows["drafty"]["registered"] is False
+    assert rows["drafty"]["version"] == "0.0.1"
+    assert rows["broken"]["registered"] is False
+    assert rows["broken"]["error"]
+
+
+def test_plugins_folder_ships_sabicrew_layout() -> None:
+    # Tier 2 (SC-T2-01/02): the repo plugins/ folder itself is the
+    # contract — README, plugin.json, CHANGELOG, releases template+note.
+    base = REPO / "plugins" / "sabicrew"
+    assert (base / "README.md").is_file()
+    assert (base / "CHANGELOG.md").is_file()
+    assert (base / "releases" / "_template.md").is_file()
+    assert (base / "releases" / "v0.1.0.md").is_file()
+    meta = json.loads((base / "plugin.json").read_text(encoding="utf-8"))
+    assert meta["name"] == "sabicrew"
+    assert meta["api_version"] == PLUGIN_API_VERSION
 
 
 def test_plugins_command_surfaces_discovery_failure(
