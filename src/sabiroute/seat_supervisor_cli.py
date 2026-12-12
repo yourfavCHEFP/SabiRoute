@@ -274,7 +274,7 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
                 raise SupervisorRefused("usage", "seat attach requires a seat name")
             code = _attach(daemon, rest, positional[0], cli, as_json=as_json)
         elif verb == "terminal":
-            return _terminal(daemon, rest, cli, as_json=as_json)
+            code = _terminal(daemon, rest, cli, as_json=as_json)
         elif verb == "exec":
             code = _exec(daemon, rest, positional, cli)
         elif verb == "exec-team":
@@ -328,7 +328,10 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
                 as_json=as_json,
             )
         # §2 exit codes: a degraded direct operation that succeeded is still
-        # degraded — exit 3, never a silent 0.
+        # degraded — exit 3, never a silent 0. Terminal partial success
+        # (FS-016 §3) is also 3, and must not be masked by degraded mode.
+        if code == 3:
+            return 3
         return EXIT_DEGRADED if degraded else code
     except SupervisorRefused as exc:
         cli.stdout(f"{exc.code}: {exc.message}")
@@ -909,6 +912,30 @@ def _down(
 
 
 
+def _team_names_for_terminal(cli: SupervisorCliDependencies) -> dict[str, list[str]]:
+    """Map team name -> seat names from ``sabicrew.yaml`` beside the project.
+
+    FS-016 S2: a team name resolves to its seats only when the file's
+    ``name:`` matches; a missing/unparseable file means no teams, never
+    a guessed resolution.
+    """
+    try:
+        from .harness.team import TEAM_FILE_NAME, parse_team_spec
+    except Exception:  # noqa: BLE001 - team lookup degraded, seat lookup stands
+        return {}
+    for base in (cli.deps.project_dir, Path.cwd()):
+        path = base / TEAM_FILE_NAME
+        if not path.exists():
+            continue
+        try:
+            document = yaml.safe_load(path.read_text(encoding="utf-8"))
+            spec = parse_team_spec(document, path=str(path))
+        except Exception:  # noqa: BLE001 - broken file: no team, honest refusal
+            return {}
+        return {spec.name: [seat.name for seat in spec.seats]}
+    return {}
+
+
 def _terminal_open(
     daemon: SupervisorDaemon,
     rest: Sequence[str],
@@ -916,27 +943,43 @@ def _terminal_open(
     *,
     name: str,
     as_json: bool,
-) -> dict[str, Any]:
-    """FS-016 S1: open one seat via tmux provider (delegates to attach)."""
+    layout: str,
+) -> tuple[dict[str, Any], int]:
+    """FS-016 S1/S2: open one seat or a whole team (tmux provider).
 
-    rows = {str(r.get("name")): r for r in daemon.ps()}
-    row = rows.get(name)
-    if row is None:
+    Returns ``(payload, exit_code)``: 0 all opened, 3 partial, 2 none.
+    """
+    import subprocess
+
+    from .harness.terminal import SeatTerminal, TmuxProvider, resolve_targets
+
+    rows = daemon.ps()
+    by_name = {str(r.get("name")): r for r in rows}
+    teams = _team_names_for_terminal(cli)
+    team_seats = teams.get(name)
+    targets = resolve_targets(rows, team_seats, name)
+    if targets is None:
+        candidates = sorted(set(by_name) | set(teams))
         raise SupervisorRefused(
             "seat_not_found",
-            f"seat {name!r} not found; known seats: {sorted(rows) or 'none'}",
+            f"{name!r} not found; known seats/teams: {candidates or 'none'}",
         )
-    state = row.get("state")
-    if state not in {"up", "running", "starting"}:
-        raise SupervisorRefused(
-            "seat_not_openable",
-            f"seat {name!r} is {state!r}; only running seats open",
-        )
+    filled: list[SeatTerminal] = []
+    for target in targets:
+        relay = target.relay_path
+        if target.state in {"up", "running", "starting"} and relay is None:
+            try:
+                relay_path = daemon._relay_path(target.name)  # noqa: SLF001
+            except Exception:  # noqa: BLE001 - no relay probe -> honest refusal
+                relay_path = None
+            if relay_path is not None and Path(relay_path).exists():
+                relay = str(relay_path)
+        filled.append(SeatTerminal(target.name, relay, target.cwd, target.state))
     provider_name = _option(rest, "--provider") or "tmux"
     if provider_name != "tmux":
         raise SupervisorRefused(
             "provider_unavailable",
-            f"terminal provider {provider_name!r} unavailable (S1: tmux only)",
+            f"terminal provider {provider_name!r} unavailable (tmux only in S2)",
         )
     import shutil as _shutil
 
@@ -944,9 +987,23 @@ def _terminal_open(
         raise SupervisorRefused(
             "provider_unavailable", "terminal provider 'tmux' unavailable"
         )
-    result = daemon.attach(name, tmux_available=True)
-    cli.stdout(f"terminal: opened {name} ({result.get('mode')})")
-    return {"name": name, "state": state, **result}
+    runner = getattr(cli, "terminal_runner", None) or subprocess.run
+    provider = TmuxProvider(runner=runner)
+    result = provider.open(filled, layout=layout)
+    for opened in result.opened:
+        cli.stdout(f"opened {opened} via tmux {layout}")
+    for refused in result.refused:
+        cli.stdout(f"skipped {refused['name']}: {refused['reason']}")
+    cli.stdout(
+        f"terminal: opened={len(result.opened)} "
+        f"refused={len(result.refused)} provider=tmux"
+    )
+    payload: dict[str, Any] = {
+        "target": name,
+        "team": team_seats is not None and name not in by_name,
+        **result.as_dict(),
+    }
+    return payload, result.exit_code
 
 
 def _terminal(
@@ -956,20 +1013,25 @@ def _terminal(
     *,
     as_json: bool,
 ) -> int:
-    """``sabicrew terminal open <seat> [--provider tmux] [--window]`` (FS-016 S1)."""
+    """``sabicrew terminal open <seat|team> [--window|--split]`` (FS-016 S2)."""
     positional = [a for a in rest if not a.startswith("-")]
     if not positional or positional[0] != "open" or len(positional) != 2:
         raise SupervisorRefused(
-            "usage", "usage: sabicrew terminal open <seat> [--provider tmux] [--window]"
+            "usage",
+            "usage: sabicrew terminal open <seat|team> [--window|--split] "
+            "[--provider tmux]",
         )
-    if "--window" in rest:
-        pass  # S1: single seat; S2 adds team window layout.
-    payload = _terminal_open(
-        daemon, rest, cli, name=positional[1], as_json=as_json
+    if "--window" in rest and "--split" in rest:
+        raise SupervisorRefused(
+            "usage", "terminal open: --window and --split are mutually exclusive"
+        )
+    layout = "window" if "--window" in rest else "split"
+    payload, code = _terminal_open(
+        daemon, rest, cli, name=positional[1], as_json=as_json, layout=layout
     )
     if as_json:
         _emit(cli.stdout, payload, as_json=True)
-    return EXIT_OK
+    return code
 
 def _attach(
     daemon: SupervisorDaemon,
