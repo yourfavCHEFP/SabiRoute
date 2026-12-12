@@ -69,6 +69,9 @@ def test_flag_off_all_seat_ops_refuse(tmp_path: Path) -> None:
         "inbox": ["inbox", "qa"],
         "terminal": ["terminal", "open", "dev"],
         "roster": ["roster"],
+        "ask": ["ask", "dev"],
+        "answer": ["answer", "dev"],
+        "pending": ["pending", "dev"],
         "prune-journal": ["prune-journal"],
         "unquarantine": [
             "unquarantine",

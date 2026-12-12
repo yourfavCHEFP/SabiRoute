@@ -62,6 +62,9 @@ SUPERVISOR_VERBS = frozenset(
         "prune-journal",
         "unquarantine",
         "send",
+        "ask",
+        "answer",
+        "pending",
         "inbox",
  "terminal",
  "roster",
@@ -340,6 +343,12 @@ def run_supervisor_verb(argv: Sequence[str], cli: SupervisorCliDependencies) -> 
                 },
                 as_json=as_json,
             )
+        elif verb == "ask":
+            code = _ask(daemon, rest, positional, cli, as_json=as_json)
+        elif verb == "answer":
+            code = _answer(daemon, rest, positional, cli, as_json=as_json)
+        elif verb == "pending":
+            code = _pending(daemon, positional, cli, as_json=as_json)
         elif verb == "send":
             code = _send(daemon, rest, positional, cli, as_json=as_json)
         elif verb == "inbox":
@@ -407,6 +416,208 @@ def _transport(daemon: SupervisorDaemon, cli: SupervisorCliDependencies) -> Any:
     return FileTransport(root, max_body_bytes=int(settings.max_body_bytes))
 
 
+def _ask(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    positional: list[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """SC-T4-01: ``seat ask <from> --to <seat> --body <text>``.
+
+    Sends a ``kind=question`` envelope; the correlation id is the join
+    key the answer carries back. Blocking wait lives in ``pending`` /
+    the caller's poll loop (no long-held CLI), by design.
+    """
+    from .harness.messaging import KIND_QUESTION, MessagingRefused, build_envelope
+
+    if not positional:
+        raise SupervisorRefused("usage", "seat ask requires a sender seat name")
+    to_target = _option(rest, "--to")
+    body = _option(rest, "--body")
+    if body is None and _option(rest, "--body-file"):
+        try:
+            body = Path(_option(rest, "--body-file") or "").read_text(encoding="utf-8")
+        except OSError as exc:
+            raise SupervisorRefused("usage", f"--body-file unreadable: {exc}") from exc
+    if not to_target or body is None:
+        raise SupervisorRefused("usage", "seat ask requires --to and --body or --body-file")
+    sender = daemon.store.get_row(positional[0])
+    if sender is None:
+        raise SupervisorRefused("unknown_recipient", f"sender seat {positional[0]!r} is unknown")
+    rows = daemon.store.list_rows(daemon.options.project)
+    known = {row.name: row.seat_id for row in rows}
+    known.update({row.seat_id: row.seat_id for row in rows})
+    role_members: dict[str, list[str]] = {}
+    for row in rows:
+        if row.role:
+            role_members.setdefault(row.role, []).append(row.seat_id)
+    from .harness.messaging import resolve_recipients
+
+    try:
+        recipients = list(
+            resolve_recipients(to_target, known_seats=known, role_members=role_members)
+        )
+    except MessagingRefused as exc:
+        raise SupervisorRefused(exc.code, exc.message) from exc
+    if len(recipients) != 1:
+        raise SupervisorRefused(
+            "usage", f"--to must resolve to exactly one seat for ask (got {len(recipients)})"
+        )
+    transport = _transport(daemon, cli)
+    envelope = build_envelope(
+        from_seat=sender.seat_id,
+        to_seat=recipients[0],
+        body=body,
+        sent_at=daemon.options.clock(),
+        kind=KIND_QUESTION,
+    )
+    try:
+        receipt = transport.send(envelope)
+    except MessagingRefused as exc:
+        raise SupervisorRefused(exc.code, exc.message) from exc
+    _emit(
+        cli.stdout,
+        {
+            "from_seat": sender.seat_id,
+            "receipt": receipt.as_dict(),
+            "correlation_id": receipt.correlation_id,
+        },
+        as_json=as_json,
+    )
+    return EXIT_OK
+
+
+def _answer(
+    daemon: SupervisorDaemon,
+    rest: Sequence[str],
+    positional: list[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """SC-T4-01: ``seat answer <from> --to <seat> --correlation <id> --body <t>``."""
+    from .harness.messaging import MessagingRefused, answer_question
+
+    if not positional:
+        raise SupervisorRefused("usage", "seat answer requires a sender seat name")
+    to_target = _option(rest, "--to")
+    body = _option(rest, "--body")
+    correlation = _option(rest, "--correlation")
+    if not to_target or body is None or not correlation:
+        raise SupervisorRefused(
+            "usage", "seat answer requires --to, --correlation and --body"
+        )
+    sender = daemon.store.get_row(positional[0])
+    if sender is None:
+        raise SupervisorRefused("unknown_recipient", f"sender seat {positional[0]!r} is unknown")
+    rows = daemon.store.list_rows(daemon.options.project)
+    known = {row.name: row.seat_id for row in rows}
+    known.update({row.seat_id: row.seat_id for row in rows})
+    role_members: dict[str, list[str]] = {}
+    for row in rows:
+        if row.role:
+            role_members.setdefault(row.role, []).append(row.seat_id)
+    from .harness.messaging import resolve_recipients
+
+    try:
+        recipients = list(
+            resolve_recipients(to_target, known_seats=known, role_members=role_members)
+        )
+    except MessagingRefused as exc:
+        raise SupervisorRefused(exc.code, exc.message) from exc
+    if len(recipients) != 1:
+        raise SupervisorRefused(
+            "usage", f"--to must resolve to exactly one seat for answer (got {len(recipients)})"
+        )
+    transport = _transport(daemon, cli)
+    try:
+        receipt = answer_question(
+            transport,
+            from_seat=sender.seat_id,
+            to_seat=recipients[0],
+            question_correlation=correlation,
+            body=body,
+            sent_at=daemon.options.clock(),
+        )
+    except MessagingRefused as exc:
+        raise SupervisorRefused(exc.code, exc.message) from exc
+    _emit(
+        cli.stdout,
+        {
+            "from_seat": sender.seat_id,
+            "receipt": receipt.as_dict(),
+            "correlation_id": correlation,
+        },
+        as_json=as_json,
+    )
+    return EXIT_OK
+
+
+def _pending(
+    daemon: SupervisorDaemon,
+    positional: list[str],
+    cli: SupervisorCliDependencies,
+    *,
+    as_json: bool,
+) -> int:
+    """SC-T4-01: ``seat pending <seat>`` — questions awaiting answers.
+
+    Reads the seat's mailbox (non-consuming): own questions with no
+    answer yet, each joined to its answer when one has arrived.
+    """
+    from .harness.messaging import KIND_ANSWER, KIND_QUESTION, AskRecord
+
+    if not positional:
+        raise SupervisorRefused("usage", "seat pending requires a seat name")
+    row = daemon.store.get_row(positional[0])
+    if row is None:
+        raise SupervisorRefused("seat_not_found", f"seat {positional[0]!r} is unknown")
+    transport = _transport(daemon, cli)
+    messages = transport.inbox(row.seat_id, consume=False, limit=500)
+    # Own sent copies: a question the seat asked lives in the target's
+    # mailbox; scan sent boxes so pending/answered joins for the asker.
+    if hasattr(transport, "root"):
+        from .harness.messaging import FileTransport as _FT
+
+        probe = _FT(transport.root)
+        sent = probe.sent_inbox(row.seat_id, limit=500)
+        seen = {m.correlation_id + m.kind for m in messages}
+        messages = messages + [m for m in sent if m.correlation_id + m.kind not in seen]
+    answers = {
+        m.correlation_id: m for m in messages if m.kind == KIND_ANSWER
+    }
+    records: list[AskRecord] = []
+    for msg in messages:
+        if msg.kind == KIND_QUESTION and msg.from_seat == row.seat_id:
+            records.append(
+                AskRecord(question=msg, answer=answers.get(msg.correlation_id))
+            )
+    pending_list = [r.as_dict() for r in records if not r.answered]
+    answered_list = [r.as_dict() for r in records if r.answered]
+    payload: dict[str, Any] = {
+        "seat": row.seat_id,
+        "pending": pending_list,
+        "answered": answered_list,
+    }
+    if as_json:
+        _emit(cli.stdout, payload, as_json=True)
+    else:
+        cli.stdout(
+            f"pending: {len(pending_list)} awaiting answer(s)"
+            f" for {row.name}"
+        )
+        for rec in pending_list:
+            q = rec["question"]
+            cli.stdout(f" ? [{q['correlation_id'][:12]}] to={q['to_seat']}: {q['body']}")
+        for rec in answered_list:
+            q = rec["question"]
+            a = rec["answer"]
+            cli.stdout(f" = [{q['correlation_id'][:12]}] answered: {a['body'] if a else ''}")
+    return EXIT_OK
+
+
 def _send(
     daemon: SupervisorDaemon,
     rest: Sequence[str],
@@ -457,7 +668,9 @@ def _send(
         if row.role:
             role_members.setdefault(row.role, []).append(row.seat_id)
     try:
-        recipients = resolve_recipients(to_target, known_seats=known, role_members=role_members)
+        recipients = list(
+            resolve_recipients(to_target, known_seats=known, role_members=role_members)
+        )
     except MessagingRefused as exc:
         raise SupervisorRefused(exc.code, exc.message) from exc
     transport = _transport(daemon, cli)
