@@ -433,9 +433,11 @@ def create_app(state: GatewayState | None = None) -> FastAPI:
     # Flag off means the routes are absent entirely (404), exactly the
     # phase-15 dashboard.
     if _seat_dashboard_enabled(state):
+        from sabiroute.api.seat_dashboard import plugins_router as seat_plugins_router
         from sabiroute.api.seat_dashboard import router as seat_dashboard_router
 
         app.include_router(seat_dashboard_router)
+        app.include_router(seat_plugins_router)
         from sabiroute.api.seat_dashboard import SeatDashboard405LogMiddleware
 
         app.add_middleware(SeatDashboard405LogMiddleware)

@@ -6,6 +6,7 @@ Routes (all GET, admin-authenticated, read-only by construction):
 - ``GET /dashboard/seats/{name}``
 - ``GET /dashboard/seats/{name}/journal``
 - ``GET /dashboard/seats/{name}/budget``
+- ``GET /dashboard/plugins`` (SC-T2-05: catalogue == ``sabiroute plugins --json``)
 
 This router never imports or calls the supervisor process: it reads the
 supervisor state file, the per-seat journals and the telemetry ledger only,
@@ -30,6 +31,66 @@ from .freshness import HEALTH_MAX_AGE_SECONDS, declare_freshness
 
 logger = logging.getLogger(__name__)
 
+#: Manifest ids that count as "seats using this harness" per plugin card.
+#: sabicrew is the harness plane itself; its seats are the live seats.
+_PLUGIN_MANIFEST_IDS: dict[str, tuple[str, ...]] = {
+    "sabicrew": ("opencode", "claude-code", "codex"),
+}
+
+
+def _plugins_view(request: Request) -> dict[str, Any]:
+    """SC-T2-05 Plugins page data: catalogue + per-plugin seat counts.
+
+    ``plugins`` is exactly ``plugin_catalogue()`` (what
+    ``sabiroute plugins --json`` prints); each card adds
+    ``seats_using`` counted from supervisor state rows by manifest id.
+    A catalogue failure is an honest unknown panel, never a fake empty.
+    """
+    from ..harness.plugin import HarnessPluginError, plugin_catalogue
+
+    state_dir = dashboard_state_dir(request)
+    rows, error = _read_state_file(state_dir)
+    seat_counts: dict[str, int] = {}
+    if rows is not None:
+        for row in rows.values():
+            if isinstance(row, dict):
+                mid = str(row.get("manifest_id") or "")
+                seat_counts[mid] = seat_counts.get(mid, 0) + 1
+    try:
+        catalogue = plugin_catalogue()
+    except HarnessPluginError as exc:
+        return {
+            "state": "unknown",
+            "error": str(exc),
+            "plugins": [],
+            "empty_reason": None,
+            **_freshness(request, as_of=datetime.now(UTC)),
+        }
+    cards: list[dict[str, Any]] = []
+    for plugin in catalogue:
+        name = str(plugin.get("name") or "")
+        manifest_ids = _PLUGIN_MANIFEST_IDS.get(name, (name,))
+        using = sum(seat_counts.get(mid, 0) for mid in manifest_ids)
+        cards.append(
+            {
+                **plugin,
+                "seats_using": using,
+                "seats_state": "known" if rows is not None else "unknown",
+            }
+        )
+    path = state_dir / "supervisor" / "supervisor.json"
+    as_of = (
+        datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+        if path.exists()
+        else datetime.now(UTC)
+    )
+    return {
+        "state": "known" if rows is not None else "unknown",
+        "plugins": cards,
+        "empty_reason": "No plugins discovered" if not cards else None,
+        **_freshness(request, as_of=as_of),
+    }
+
 
 class SeatDashboard405LogMiddleware:
     """ASGI middleware: log mutating attempts on /dashboard/seats (405s are
@@ -41,7 +102,9 @@ class SeatDashboard405LogMiddleware:
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         path = str(scope.get("path", ""))
-        if scope.get("type") == "http" and path.startswith("/dashboard/seats"):
+        if scope.get("type") == "http" and (
+            path.startswith("/dashboard/seats") or path == "/dashboard/plugins"
+        ):
             method = str(scope.get("method", "GET"))
             if method not in ("GET", "HEAD", "OPTIONS"):
                 logger.warning(
@@ -52,6 +115,11 @@ class SeatDashboard405LogMiddleware:
 
 router = APIRouter(
     prefix="/dashboard/seats", tags=["seat-dashboard"],
+    dependencies=[Depends(require_admin_key)],
+)
+
+plugins_router = APIRouter(
+    prefix="/dashboard", tags=["seat-dashboard"],
     dependencies=[Depends(require_admin_key)],
 )
 
@@ -344,3 +412,10 @@ def seat_budget(name: str, request: Request, response: Response) -> dict[str, An
         else ("No spend recorded" if ledger.get("state") == "known" else None),
         **_freshness(request, as_of=budget_as_of),
     }
+
+
+@plugins_router.get("/plugins")
+def list_plugins(request: Request, response: Response) -> dict[str, Any]:
+    """SC-T2-05: plugin cards; data == ``sabiroute plugins --json`` + counts."""
+    declare_freshness(response, HEALTH_MAX_AGE_SECONDS)
+    return _plugins_view(request)

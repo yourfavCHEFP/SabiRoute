@@ -234,3 +234,40 @@ def test_malformed_state_renders_unknown_never_stopped(
     assert body["state"] == "unknown"
     assert body["state"] != "stopped"
     assert body["seats"] == []
+
+
+def test_plugins_flag_off_absent(tmp_path: Path, admin_key: str) -> None:
+    client = _app(tmp_path, enabled=False)
+    resp = client.get("/dashboard/plugins", headers=_headers(admin_key))
+    assert resp.status_code == 404
+
+
+def test_plugins_page_matches_catalogue_with_seat_counts(
+    tmp_path: Path, admin_key: str
+) -> None:
+    _seed_state(tmp_path)
+    client = _app(tmp_path, enabled=True)
+    resp = client.get("/dashboard/plugins", headers=_headers(admin_key))
+    assert resp.status_code == 200
+    body: dict[str, Any] = resp.json()
+    assert body["state"] == "known"
+    assert "as_of" in body and "stale" in body
+
+    from sabiroute.harness.plugin import plugin_catalogue
+
+    catalogue = plugin_catalogue()
+    cards = body["plugins"]
+    # Page data == `sabiroute plugins --json` (same catalogue rows).
+    assert [c["name"] for c in cards] == [row["name"] for row in catalogue]
+    for card, row in zip(cards, catalogue, strict=True):
+        for key in ("name", "version", "api_version", "description", "registered", "readme"):
+            assert card[key] == row[key], key
+        assert isinstance(card["seats_using"], int)
+    # The seeded seat uses manifest opencode -> sabicrew card counts it.
+    sabicrew_card = next((c for c in cards if c["name"] == "sabicrew"), None)
+    assert sabicrew_card is None or sabicrew_card["seats_using"] == 1
+
+
+def test_plugins_page_requires_admin(tmp_path: Path, admin_key: str) -> None:
+    client = _app(tmp_path, enabled=True)
+    assert client.get("/dashboard/plugins").status_code in {401, 403}
