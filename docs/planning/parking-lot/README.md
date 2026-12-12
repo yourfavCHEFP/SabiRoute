@@ -9,7 +9,7 @@ to build until the owner signs its decision block in
 |---|---|---:|---|---|
 | P-1 | [Automatic model onboarding](P-1_automatic_model_onboarding.md) | 55 | TBD | Yes — read-only discovery, patch-only |
 | P-2 | [Semantic caching](P-2_semantic_caching.md) | 50 | TBD | Yes — exact-match first, semantic off |
-| P-4 | [Traffic distillation](P-4_traffic_distillation.md) | 47 | TBD | Capture only; training stays gated |
+| P-4 | [Traffic distillation](P-4_traffic_distillation.md) | 47 | TBD | Capture only; training stays gated ([gate](P-4_gate.md)) |
 | P-5 | [Hedged requests](P-5_hedged_requests.md) | 48 | TBD | Yes — off by default |
 | P-6 | [Tenant RBAC, SSO](P-6_tenant_rbac_sso.md) | 44 | TBD | Yes — roles + OIDC + audit |
 | P-7 | [Batch scheduler](P-7_batch_scheduler.md) | 42 | TBD | Only when an async workload exists |
