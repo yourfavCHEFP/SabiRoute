@@ -23,6 +23,11 @@ from pathlib import Path
 from typing import Any, Protocol
 
 ENVELOPE_FORMAT = 1
+KIND_MESSAGE = "message"
+KIND_QUESTION = "question"
+KIND_ANSWER = "answer"
+# SC-T4-01 ask/wake kinds; empty kind reads as a plain message.
+ASK_KINDS = frozenset({KIND_MESSAGE, KIND_QUESTION, KIND_ANSWER})
 DELIVERY_DURABLE_LOG = "durable-log"
 #: Back-compat alias (deprecated name; value is the honest one).
 DELIVERY_AT_MOST_ONCE = DELIVERY_DURABLE_LOG
@@ -53,6 +58,7 @@ class MessageEnvelope:
     delivery: str
     body: str
     sent_at: str = ""
+    kind: str = KIND_MESSAGE
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -66,6 +72,7 @@ class MessageEnvelope:
             "delivery": self.delivery,
             "body": self.body,
             "sent_at": self.sent_at,
+            "kind": self.kind,
         }
 
     @classmethod
@@ -81,6 +88,7 @@ class MessageEnvelope:
             delivery=str(raw.get("delivery", DELIVERY_DURABLE_LOG)),
             body=str(raw.get("body", "")),
             sent_at=str(raw.get("sent_at", "")),
+            kind=str(raw.get("kind") or KIND_MESSAGE),
         )
 
 
@@ -111,6 +119,12 @@ class Transport(Protocol):
     def available(self) -> bool: ...
 
 
+def _sent_path(root: Path, seat_id: str) -> Path:
+    """SC-T4-01: sender-copy mailbox (``sent/<seat>.jsonl``)."""
+    safe = "".join(c if c.isalnum() or c == "-" else f"%{ord(c):02X}" for c in seat_id)
+    return root / "sent" / f"{safe}.jsonl"
+
+
 def _inbox_path(root: Path, seat_id: str) -> Path:
     # Percent-encode every non-alphanumeric/``-`` char so distinct seat ids
     # never collide on one file (``a/b`` vs ``a_b``).
@@ -138,7 +152,6 @@ class FileTransport:
 
     def send(self, envelope: MessageEnvelope) -> MessageReceipt:
         self._check_body(envelope)
-        path = _inbox_path(self.root, envelope.to_seat)
         existing = self._all(envelope.to_seat)
         if any(m.correlation_id == envelope.correlation_id for m in existing):
             return MessageReceipt(
@@ -149,6 +162,20 @@ class FileTransport:
                 charged_to=envelope.from_seat,
             )
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._append(_inbox_path(self.root, envelope.to_seat), envelope)
+        # SC-T4-01: keep a sender copy so the asker's pending scan can
+        # join question->answer without touching the recipient mailbox.
+        self._append(_sent_path(self.root, envelope.from_seat), envelope)
+        return MessageReceipt(
+            correlation_id=envelope.correlation_id,
+            to_seat=envelope.to_seat,
+            delivered=True,
+            duplicate=False,
+            charged_to=envelope.from_seat,
+        )
+
+    def _append(self, path: Path, envelope: MessageEnvelope) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with open(path, "a", encoding="utf-8") as stream:
             stream.write(json.dumps(envelope.as_dict(), sort_keys=True) + "\n")
             stream.flush()
@@ -157,12 +184,6 @@ class FileTransport:
             os.chmod(path, 0o600)
         except OSError:
             pass
-        return MessageReceipt(
-            correlation_id=envelope.correlation_id,
-            to_seat=envelope.to_seat,
-            delivered=True,
-            charged_to=envelope.from_seat,
-        )
 
     def _all(self, seat_id: str) -> list[MessageEnvelope]:
         path = _inbox_path(self.root, seat_id)
@@ -221,6 +242,24 @@ class FileTransport:
         except OSError:
             pass
         return out
+
+    def sent_inbox(
+        self, seat_id: str, *, limit: int = 50
+    ) -> list[MessageEnvelope]:
+        """SC-T4-01: sender copies for ``seat_id`` (asker's questions)."""
+        path = _sent_path(self.root, seat_id)
+        if not path.exists():
+            return []
+        out: list[MessageEnvelope] = []
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.strip():
+                continue
+            try:
+                out.append(MessageEnvelope.from_dict(json.loads(line)))
+            except (ValueError, TypeError):
+                continue
+        return out[-limit:] if limit else out
+
 
 class OpenRigTransport:
     """Fail-closed adapter: refuses with a stated reason when OpenRig is absent."""
@@ -308,6 +347,7 @@ def build_envelope(
     journal_ref: str | None = None,
     correlation_id: str | None = None,
     sent_at: datetime | None = None,
+    kind: str = KIND_MESSAGE,
 ) -> MessageEnvelope:
     """Build an envelope; attribution is always the sender, never transferred."""
 
@@ -324,6 +364,54 @@ def build_envelope(
         journal_ref=journal_ref,
         correlation_id=cid,
         delivery=DELIVERY_DURABLE_LOG,
+        kind=kind,
         body=body,
         sent_at=now.isoformat(),
+    )
+
+
+@dataclass(frozen=True)
+class AskRecord:
+    """SC-T4-01: one pending question and its answer state."""
+
+    question: MessageEnvelope
+    answer: MessageEnvelope | None = None
+
+    @property
+    def answered(self) -> bool:
+        return self.answer is not None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "question": self.question.as_dict(),
+            "answer": self.answer.as_dict() if self.answer else None,
+            "answered": self.answered,
+        }
+
+
+def answer_question(
+    transport: Transport,
+    *,
+    from_seat: str,
+    to_seat: str,
+    question_correlation: str,
+    body: str,
+    team_id: str = "",
+    sent_at: datetime | None = None,
+) -> MessageReceipt:
+    """SC-T4-01: answer a question over the transport.
+
+    The answer envelope carries the question's correlation id, so the
+    asker's pending scan joins question->answer by correlation.
+    """
+    return transport.send(
+        build_envelope(
+            from_seat=from_seat,
+            to_seat=to_seat,
+            body=body,
+            team_id=team_id,
+            correlation_id=question_correlation,
+            sent_at=sent_at,
+            kind=KIND_ANSWER,
+        )
     )

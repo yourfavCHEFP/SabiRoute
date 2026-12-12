@@ -488,3 +488,104 @@ def test_roster_without_team_file_lists_live_seats(tmp_path: Path, monkeypatch) 
     payloads = [json.loads(x) for x in lines if x.startswith("{")]
     assert payloads[-1]["team"] == "live"
     assert [r["name"] for r in payloads[-1]["roster"]] == ["solo"]
+
+
+def _messaging_cli(h: Harness, tmp_path: Path):
+    from sabiroute.config.models import SeatMessagingSettings
+    from sabiroute.seat_cli import SeatCliDependencies
+    from sabiroute.seat_supervisor_cli import SupervisorCliDependencies
+
+    base = _cli_deps(h, tmp_path)
+    deps = SeatCliDependencies(
+        settings=base.settings,
+        registry=base.registry,
+        seat_service=base.seat_service,
+        telemetry_store=base.telemetry_store,
+        state_dir=base.state_dir,
+        project_dir=base.project_dir,
+        gateway_url=base.gateway_url,
+        known_models=base.known_models,
+        now=base.now,
+        seat_messaging=SeatMessagingSettings(enabled=True, transport="file"),
+    )
+    lines: list[str] = []
+    return (
+        SupervisorCliDependencies(deps=deps, stdout=lines.append, daemon=h.daemon),
+        lines,
+    )
+
+
+def test_ask_answer_round_trip_between_stub_seats(tmp_path: Path, monkeypatch) -> None:
+    # SC-T4-01 proof gate: ask -> pending (1 awaiting) -> answer ->
+    # pending shows answered, joined by the question correlation id.
+    import json
+
+    from sabiroute.seat_supervisor_cli import run_supervisor_verb
+
+    h = make_harness(tmp_path)
+    import sabiroute.seat_supervisor_cli as _cli_mod
+
+    monkeypatch.setattr(_cli_mod, "_socket_up", lambda d: True)
+    up_default(h, name="dev")
+    up_default(h, name="qa", role="reviewer")
+    cli, lines = _messaging_cli(h, tmp_path)
+
+    code = run_supervisor_verb(
+        ["ask", "dev", "--to", "qa", "--body", "Is the build green?", "--json"], cli
+    )
+    assert code == 0
+    payloads = [json.loads(x) for x in lines if x.startswith("{")]
+    correlation = payloads[-1]["correlation_id"]
+    assert correlation
+
+    # Role-targeted ask resolves the reviewer seat too.
+    lines.clear()
+    code = run_supervisor_verb(
+        ["ask", "dev", "--to", "role:reviewer", "--body", "Second?", "--json"], cli
+    )
+    assert code == 0
+
+    # dev has 2 pending questions; qa (recipient) has none of its own.
+    lines.clear()
+    code = run_supervisor_verb(["pending", "dev", "--json"], cli)
+    assert code == 0
+    payloads = [json.loads(x) for x in lines if x.startswith("{")]
+    assert len(payloads[-1]["pending"]) == 2
+    assert payloads[-1]["answered"] == []
+
+    # qa answers the first question with its correlation id.
+    lines.clear()
+    code = run_supervisor_verb(
+        [
+            "answer", "qa", "--to", "dev", "--correlation", correlation,
+            "--body", "Yes, green.", "--json",
+        ],
+        cli,
+    )
+    assert code == 0
+
+    lines.clear()
+    code = run_supervisor_verb(["pending", "dev", "--json"], cli)
+    assert code == 0
+    payloads = [json.loads(x) for x in lines if x.startswith("{")]
+    answered = payloads[-1]["answered"]
+    assert len(answered) == 1 and len(payloads[-1]["pending"]) == 1
+    assert answered[0]["question"]["correlation_id"] == correlation
+    assert answered[0]["answer"]["body"] == "Yes, green."
+    assert answered[0]["answer"]["kind"] == "answer"
+    assert answered[0]["question"]["kind"] == "question"
+
+
+def test_ask_usage_and_unknown_refusals(tmp_path: Path, monkeypatch) -> None:
+    from sabiroute.seat_supervisor_cli import run_supervisor_verb
+
+    h = make_harness(tmp_path)
+    import sabiroute.seat_supervisor_cli as _cli_mod
+
+    monkeypatch.setattr(_cli_mod, "_socket_up", lambda d: True)
+    up_default(h, name="dev")
+    cli, lines = _messaging_cli(h, tmp_path)
+    assert run_supervisor_verb(["ask", "dev"], cli) == 64
+    assert run_supervisor_verb(["ask", "dev", "--to", "ghost", "--body", "hi"], cli) == 2
+    assert run_supervisor_verb(["pending"], cli) == 64
+    assert run_supervisor_verb(["answer", "dev", "--to", "qa"], cli) == 64
