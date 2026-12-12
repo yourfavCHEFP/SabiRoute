@@ -189,3 +189,72 @@ def test_terminal_open_window_and_split_conflict_is_usage(tmp_path: Path) -> Non
         ["terminal", "open", "dev", "--window", "--split"], cli
     ) == 64
     assert any("mutually exclusive" in line for line in lines)
+
+
+def test_terminal_views_lists_probed_providers(tmp_path: Path) -> None:
+    h = make_harness(tmp_path)
+    lines: list[str] = []
+    cli = SupervisorCliDependencies(
+        deps=_cli_deps(h, tmp_path), stdout=lines.append, daemon=h.daemon
+    )
+    code = run_supervisor_verb(["terminal", "views"], cli)
+    assert code in {0, 3, 2}
+    text = "\n".join(lines)
+    # Every probed provider is named with its probe; tmux present always.
+    assert "tmux:" in text and "probe:" in text
+    assert "terminal views:" in text
+
+
+def test_terminal_views_json_is_parseable(tmp_path: Path) -> None:
+    import json
+
+    h = make_harness(tmp_path)
+    lines: list[str] = []
+    cli = SupervisorCliDependencies(
+        deps=_cli_deps(h, tmp_path), stdout=lines.append, daemon=h.daemon
+    )
+    code = run_supervisor_verb(["terminal", "views", "--json"], cli)
+    assert code in {0, 3, 2}
+    payloads = [json.loads(line) for line in lines if line.startswith("{")]
+    assert payloads
+    providers = payloads[-1]["providers"]
+    assert any(row["name"] == "tmux" for row in providers)
+
+
+def test_terminal_open_json_emits_open_result(tmp_path: Path) -> None:
+    import json
+
+    h = make_harness(tmp_path)
+    up_default(h, name="dev")
+    lines: list[str] = []
+    cli = SupervisorCliDependencies(
+        deps=_cli_deps(h, tmp_path),
+        stdout=lines.append,
+        daemon=h.daemon,
+        tmux_available=True,
+        terminal_runner=_fake_runner([]),  # type: ignore[arg-type]
+    )
+    code = run_supervisor_verb(["terminal", "open", "dev", "--json"], cli)
+    assert code in {0, 2, 3}
+    payloads = [json.loads(line) for line in lines if line.startswith("{")]
+    assert payloads
+    result = payloads[-1]
+    assert result["provider"] == "tmux"
+    assert "opened" in result and "refused" in result and "counts" in result
+    # --json suppresses the human text lines.
+    assert not any(line.startswith("terminal: opened=") for line in lines)
+
+
+def test_terminal_open_unavailable_provider_refused_by_name(tmp_path: Path) -> None:
+    h = make_harness(tmp_path)
+    up_default(h, name="dev")
+    lines: list[str] = []
+    cli = SupervisorCliDependencies(
+        deps=_cli_deps(h, tmp_path), stdout=lines.append, daemon=h.daemon
+    )
+    code = run_supervisor_verb(
+        ["terminal", "open", "dev", "--provider", "cmux"], cli
+    )
+    assert code == 2
+    text = "\n".join(lines)
+    assert "provider_unavailable" in text and "cmux" in text and "probe" in text

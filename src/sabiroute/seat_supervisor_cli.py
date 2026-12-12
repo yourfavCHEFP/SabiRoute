@@ -975,11 +975,22 @@ def _terminal_open(
             if relay_path is not None and Path(relay_path).exists():
                 relay = str(relay_path)
         filled.append(SeatTerminal(target.name, relay, target.cwd, target.state))
+    from .harness.terminal import probe_providers
+
+    probes = probe_providers()
+    probe_by_name = {str(r["name"]): r for r in probes}
     provider_name = _option(rest, "--provider") or "tmux"
     if provider_name != "tmux":
+        row = probe_by_name.get(provider_name)
+        detail = (
+            f"probe {row['probe']!r} -> unavailable"
+            if row is not None
+            else "not a known provider"
+        )
         raise SupervisorRefused(
             "provider_unavailable",
-            f"terminal provider {provider_name!r} unavailable (tmux only in S2)",
+            f"terminal provider {provider_name!r} unavailable: {detail} "
+            f"(tmux only in S3; known: {sorted(probe_by_name)})",
         )
     import shutil as _shutil
 
@@ -990,20 +1001,45 @@ def _terminal_open(
     runner = getattr(cli, "terminal_runner", None) or subprocess.run
     provider = TmuxProvider(runner=runner)
     result = provider.open(filled, layout=layout)
-    for opened in result.opened:
-        cli.stdout(f"opened {opened} via tmux {layout}")
-    for refused in result.refused:
-        cli.stdout(f"skipped {refused['name']}: {refused['reason']}")
-    cli.stdout(
-        f"terminal: opened={len(result.opened)} "
-        f"refused={len(result.refused)} provider=tmux"
-    )
+    if not as_json:
+        for opened in result.opened:
+            cli.stdout(f"opened {opened} via tmux {layout}")
+        for refused in result.refused:
+            cli.stdout(f"skipped {refused['name']}: {refused['reason']}")
+        cli.stdout(
+            f"terminal: opened={len(result.opened)} "
+            f"refused={len(result.refused)} provider=tmux"
+        )
     payload: dict[str, Any] = {
         "target": name,
         "team": team_seats is not None and name not in by_name,
         **result.as_dict(),
     }
     return payload, result.exit_code
+
+
+def _terminal_views(cli: SupervisorCliDependencies, *, as_json: bool) -> int:
+    """``sabicrew terminal views [--json]`` (FS-016 S3): probed providers."""
+    from .harness.terminal import probe_providers
+
+    probes = probe_providers()
+    if as_json:
+        _emit(
+            cli.stdout,
+            {"providers": probes, "count": len(probes)},
+            as_json=True,
+        )
+    else:
+        for row in probes:
+            state = "available" if row["available"] else "unavailable"
+            raw_layouts = row["layouts"]
+            if isinstance(raw_layouts, list):
+                layouts = ",".join(str(x) for x in raw_layouts)
+            else:
+                layouts = str(raw_layouts)
+            cli.stdout(f"{row['name']}: {state} (probe: {row['probe']}; layouts={layouts})")
+        cli.stdout(f"terminal views: {len(probes)} providers probed")
+    return EXIT_OK
 
 
 def _terminal(
@@ -1013,13 +1049,30 @@ def _terminal(
     *,
     as_json: bool,
 ) -> int:
-    """``sabicrew terminal open <seat|team> [--window|--split]`` (FS-016 S2)."""
-    positional = [a for a in rest if not a.startswith("-")]
+    """``sabicrew terminal open <seat|team>`` / ``views`` (FS-016 S2/S3)."""
+    # Option values (e.g. ``--provider cmux``) are not positionals.
+    skip_next = False
+    positional: list[str] = []
+    for item in rest:
+        if skip_next:
+            skip_next = False
+            continue
+        if item in ("--provider",):
+            skip_next = True
+            continue
+        if not item.startswith("-"):
+            positional.append(item)
+    if positional and positional[0] == "views":
+        if len(positional) != 1:
+            raise SupervisorRefused(
+                "usage", "usage: sabicrew terminal views [--json]"
+            )
+        return _terminal_views(cli, as_json=as_json)
     if not positional or positional[0] != "open" or len(positional) != 2:
         raise SupervisorRefused(
             "usage",
             "usage: sabicrew terminal open <seat|team> [--window|--split] "
-            "[--provider tmux]",
+            "[--provider tmux] | sabicrew terminal views",
         )
     if "--window" in rest and "--split" in rest:
         raise SupervisorRefused(
