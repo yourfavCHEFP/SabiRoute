@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..cache.cache_metrics import EXACT_LAYER, SEMANTIC_LAYER
 from ..cache.media_cache import (
     BYPASS_NO_MEDIA,
     MEDIA_CACHE_HEADER,
@@ -468,6 +469,7 @@ def _cache_key_for(
     )
     if reason is not None:
         cache.record_bypass(reason)
+        cache.metrics.record_bypass(EXACT_LAYER)
         return None
     assert deployment is not None
     return cache_key(
@@ -588,6 +590,33 @@ def _store_conversation_turn(
             )
     except Exception as exc:
         logger.error("Conversation storage failed: %s", redact_secrets(exc))
+
+
+def _credit_cache_hit(state: GatewayState, layer: str, cached: Any) -> None:
+    """P-2 slice 3: credit a served hit with what its stored body would
+    have cost at the stored deployment's recorded prices.
+
+    Fail-soft by contract: a metrics fault must never fail traffic, and a
+    body without usage (or a deployment without recorded prices) counts
+    as an unpriced hit inside the accumulator, never as invented savings.
+    """
+    cache = state.response_cache if layer == EXACT_LAYER else getattr(state, "semantic_cache", None)
+    if cache is None:
+        return
+    registered = None
+    try:
+        registered = state.registry.get(cached.deployment)
+    except Exception:
+        registered = None
+    try:
+        cache.metrics.record_hit(
+            layer,
+            body=cached.body,
+            input_price=getattr(registered, "input_cost_per_million_tokens", None),
+            output_price=getattr(registered, "output_cost_per_million_tokens", None),
+        )
+    except Exception:
+        return
 
 
 def _cache_hit_decision(deployment: str) -> Any:
@@ -2067,6 +2096,7 @@ async def chat_completions(
         semantic_vector: tuple[float, ...] | None = None
         if cache_key_value is not None:
             cached = state.response_cache.get(cache_key_value)
+            state.response_cache.metrics.record_lookup(EXACT_LAYER)
             if cached is None:
                 # P-2 slice 2: only after an exact miss, and only for a
                 # request the exact layer would have cached. A semantic hit
@@ -2080,7 +2110,10 @@ async def chat_completions(
                 )
                 if semantic_hit is not None:
                     cached = semantic_hit.entry
+                    _credit_cache_hit(state, SEMANTIC_LAYER, cached)
             if cached is not None:
+                if semantic_hit is None:
+                    _credit_cache_hit(state, EXACT_LAYER, cached)
                 body = cached.body
                 last_deployment = cached.deployment
                 success_usage = _actual_tokens(body)
