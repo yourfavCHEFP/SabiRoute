@@ -271,3 +271,85 @@ def test_plugins_page_matches_catalogue_with_seat_counts(
 def test_plugins_page_requires_admin(tmp_path: Path, admin_key: str) -> None:
     client = _app(tmp_path, enabled=True)
     assert client.get("/dashboard/plugins").status_code in {401, 403}
+
+
+def test_seats_panel_count_header_matches_rows(tmp_path: Path, admin_key: str) -> None:
+    _seed_state(tmp_path)
+    client = _app(tmp_path, enabled=True)
+    resp = client.get("/dashboard/seats", headers=_headers(admin_key))
+    assert resp.status_code == 200
+    body: dict[str, Any] = resp.json()
+    # SC-T1-02: count header mirrors CLI ps_summary shape.
+    assert body["count"]["total"] == len(body["seats"]) == 1
+    assert body["count"]["by_state"] == {"running": 1}
+
+
+def test_empty_panel_count_header_never_blank(tmp_path: Path, admin_key: str) -> None:
+    client = _app(tmp_path, enabled=True)
+    resp = client.get("/dashboard/seats", headers=_headers(admin_key))
+    body: dict[str, Any] = resp.json()
+    assert body["count"] == {"total": 0, "by_state": {}}
+    assert body["empty_reason"] == "No seats running"
+
+
+def test_budget_panel_vs_cap(tmp_path: Path, admin_key: str) -> None:
+    _seed_state(tmp_path)
+    client = _app(tmp_path, enabled=True)
+    resp = client.get("/dashboard/seats/dev/budget", headers=_headers(admin_key))
+    assert resp.status_code == 200
+    body: dict[str, Any] = resp.json()
+    # Cap is the row's budget; spend unknown (no ledger samples) -> no fake $0.
+    assert body["budget_usd"] == "5.00"
+    vs = body.get("budget_vs_cap")
+    assert vs is not None
+    assert vs["cap_usd"] == "5.00"
+    assert vs["over_cap"] is False  # unknown spend is never over-cap fake
+
+
+def test_journal_entries_carry_undoable_flag(tmp_path: Path, admin_key: str) -> None:
+    _seed_state(tmp_path)
+    journals = tmp_path / "journals"
+    (journals / "seat-1.jsonl").write_text(
+        json.dumps(
+            {
+                "seq": 1,
+                "ts": "2026-12-10T10:01:00+00:00",
+                "kind": "write",
+                "relative_path": "config.json",
+                "before_sha256": None,
+                "after_sha256": "abc123",
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "seq": 2,
+                "ts": "2026-12-10T10:02:00+00:00",
+                "kind": "write",
+                "relative_path": "config.json",
+                "before_sha256": "abc123",
+                "after_sha256": "def456",
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "seq": 3,
+                "ts": "2026-12-10T10:03:00+00:00",
+                "undo_of": 2,
+                "relative_path": "config.json",
+                "outcome": "restored",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    client = _app(tmp_path, enabled=True)
+    resp = client.get("/dashboard/seats/dev/journal", headers=_headers(admin_key))
+    assert resp.status_code == 200
+    entries = resp.json()["entries"]
+    by_seq = {e["seq"]: e for e in entries}
+    # seq1 still pending (undoable); seq2 already undone; seq3 is the undo.
+    assert by_seq[1]["undoable"] is True
+    assert by_seq[2]["undoable"] is False
+    assert by_seq[3]["undoable"] is False
